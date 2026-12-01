@@ -523,7 +523,7 @@ export function BenchmarkTables() {
                       <span className="tool-cell">
                         <img src={row.logo} alt="" width={16} height={16} />
                         <span>{row.tool}</span>
-                        <span className="tool-version">{row.version}</span>
+                        <span className="tool-version">{row.editorVersion ?? row.version}</span>
                       </span>
                     </td>
                     <td
@@ -560,10 +560,11 @@ export function BenchmarkTables() {
             </table>
           </div>
           <p className="docs-note">
-            Tools marked with a dash draw directly on the capture overlay without opening a
-            separate editor window. Enquadre ranks #1 on memory after closing the editor (3.8 MB),
-            #2 on installed disk size behind Lightshot (4.1 MB), and #3 on editor open time and
-            memory while editing.
+            Editor columns were measured on November 28, 2026 (enquadre 0.1.1) on the same Windows
+            10 Pro machine. Tools marked with a dash draw directly on the capture overlay without
+            opening a separate editor window. Enquadre ranks #1 on memory after closing the editor
+            (3.8 MB), #2 on installed disk size behind Lightshot (4.1 MB), and #3 on editor open
+            time and memory while editing.
           </p>
         </div>
       ) : null}

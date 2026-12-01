@@ -231,7 +231,7 @@ export function FeaturesShowcase() {
                   color: '#222222',
                 }}
               >
-                <div>enquadre 0.1.8 (Windows x64)</div>
+                <div>enquadre 0.1.5 (Windows x64)</div>
                 <div style={{ color: '#737373' }}>Capture median: 94 ms · Idle RAM: 1.2 MB</div>
                 <div>Shortcut: Ctrl+Shift+C to copy recognized text</div>
               </div>

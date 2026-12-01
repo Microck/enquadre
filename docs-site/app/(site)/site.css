@@ -758,6 +758,10 @@ button:disabled {
   background: rgba(0, 0, 0, 0.05);
 }
 
+.docs-copy.is-failed {
+  color: #b42318;
+}
+
 .docs-code-copy {
   position: absolute;
   top: 7px;

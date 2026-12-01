@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
@@ -24,10 +24,13 @@ const DEFAULT_RECT: Rect = { x: 16, y: 34, w: 294, h: 186 };
 
 export function CaptureDemo() {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const badgeRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<'capture' | 'editor'>('capture');
   const [rect, setRect] = useState<Rect>(DEFAULT_RECT);
   const [hasDragged, setHasDragged] = useState(false);
   const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
+  const [metrics, setMetrics] = useState({ stageW: 544, stageH: 292, barW: 204, badgeW: 88 });
   const [barFeedback, setBarFeedback] = useState<string | null>(null);
   const [showArrow, setShowArrow] = useState(true);
   const [showRedact, setShowRedact] = useState(false);
@@ -35,6 +38,41 @@ export function CaptureDemo() {
   const [showFrame, setShowFrame] = useState(false);
   const [ocrNote, setOcrNote] = useState<string | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sync floating toolbar and dimension badge bounds with the real stage width,
+  // including viewport resizes and Copy/Save button label changes.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const measure = () => {
+      setMetrics((prev) => {
+        const next = {
+          stageW: stage.clientWidth || prev.stageW,
+          stageH: stage.clientHeight || prev.stageH,
+          barW: barRef.current?.offsetWidth || prev.barW,
+          badgeW: badgeRef.current?.offsetWidth || prev.badgeW,
+        };
+        if (
+          prev.stageW === next.stageW &&
+          prev.stageH === next.stageH &&
+          prev.barW === next.barW &&
+          prev.badgeW === next.badgeW
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(stage);
+    if (barRef.current) ro.observe(barRef.current);
+    if (badgeRef.current) ro.observe(badgeRef.current);
+    return () => ro.disconnect();
+  }, [mode, dragOrigin, barFeedback]);
 
   const flashFeedback = (msg: string) => {
     setBarFeedback(msg);
@@ -87,11 +125,21 @@ export function CaptureDemo() {
     feedbackTimer.current = setTimeout(() => setOcrNote(null), 1800);
   };
 
-  // Keep the floating Copy/Save/Edit bar and dimension badge cleanly clear of the selection.
-  const barTop = rect.y + rect.h + 44 <= 286 ? rect.y + rect.h + 8 : Math.max(10, rect.y - 38);
-  const barLeft = Math.max(12, Math.min(rect.x, 310));
+  // Clamp dragged selection on stage shrink and keep the floating toolbar + badge inside stage bounds.
+  const maxX = Math.max(8, metrics.stageW - 32);
+  const displayX = hasDragged ? Math.max(8, Math.min(rect.x, maxX)) : 16;
+  const displayW = hasDragged
+    ? Math.max(24, Math.min(rect.w, Math.max(24, metrics.stageW - displayX - 8)))
+    : Math.min(DEFAULT_RECT.w, Math.max(24, metrics.stageW - 32));
+  const barTop =
+    rect.y + rect.h + 44 <= metrics.stageH - 6 ? rect.y + rect.h + 8 : Math.max(10, rect.y - 38);
+  const barLeft = Math.max(12, Math.min(displayX, Math.max(12, metrics.stageW - metrics.barW - 12)));
+  const badgeLeft = Math.max(
+    12,
+    Math.min(displayX, Math.max(12, metrics.stageW - metrics.badgeW - 12))
+  );
   const badgeTop = rect.y >= 28 ? rect.y - 24 : rect.y + 8;
-  const pixelWidth = Math.round(rect.w * 2);
+  const pixelWidth = Math.round(displayW * 2);
   const pixelHeight = Math.round(rect.h * 2);
 
   return (
@@ -183,9 +231,9 @@ export function CaptureDemo() {
                   style={
                     hasDragged
                       ? {
-                          left: rect.x,
+                          left: displayX,
                           top: rect.y,
-                          width: rect.w,
+                          width: displayW,
                           height: rect.h,
                         }
                       : undefined
@@ -196,13 +244,17 @@ export function CaptureDemo() {
                   <span className="capture-handle" style={{ left: -4, bottom: -4 }} />
                   <span className="capture-handle" style={{ right: -4, bottom: -4 }} />
                 </div>
-                <div className="capture-badge" style={{ left: rect.x, top: badgeTop }}>
+                <div
+                  ref={badgeRef}
+                  className="capture-badge"
+                  style={{ left: badgeLeft, top: badgeTop }}
+                >
                   {pixelWidth} x {pixelHeight}
                 </div>
               </div>
 
               {!dragOrigin ? (
-                <div className="capture-bar" style={{ left: barLeft, top: barTop }}>
+                <div ref={barRef} className="capture-bar" style={{ left: barLeft, top: barTop }}>
                   <button
                     type="button"
                     className="capture-bar-btn primary"

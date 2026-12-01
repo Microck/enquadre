@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState, useRef } from 'react';
-import { ArrowRight, Check, ChevronDown, Copy } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, Copy, X } from 'lucide-react';
 import type { FaqCategory } from '@/lib/site/data';
 
 export function BrandMark({ size = 18 }: { size?: number }) {
@@ -32,19 +32,44 @@ export function CopyCommand({
   command: string;
   label?: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const scheduleReset = (ms: number) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopyState('idle'), ms);
+  };
+
   const handleCopy = async () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setCopyState('failed');
+      scheduleReset(2600);
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(command);
+      setCopyState('copied');
+      scheduleReset(1600);
     } catch {
-      // Clipboard API can reject in non-secure contexts; keep button feedback responsive.
+      setCopyState('failed');
+      scheduleReset(2600);
     }
-    setCopied(true);
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setCopied(false), 1600);
   };
+
+  const buttonLabel =
+    copyState === 'copied'
+      ? 'Copied'
+      : copyState === 'failed'
+        ? 'Copy failed, select the command to copy manually'
+        : label;
+
+  const liveAnnouncement =
+    copyState === 'copied'
+      ? 'Copied to clipboard'
+      : copyState === 'failed'
+        ? 'Copy failed. Select the command to copy manually.'
+        : '';
 
   return (
     <div className="docs-code">
@@ -53,14 +78,20 @@ export function CopyCommand({
       </pre>
       <button
         type="button"
-        className="docs-copy docs-code-copy"
+        className={`docs-copy docs-code-copy${copyState === 'failed' ? ' is-failed' : ''}`}
         onClick={handleCopy}
-        aria-label={copied ? 'Copied' : label}
-        title={copied ? 'Copied' : label}
+        aria-label={buttonLabel}
+        title={buttonLabel}
       >
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        {copyState === 'copied' ? (
+          <Check size={14} aria-hidden="true" />
+        ) : copyState === 'failed' ? (
+          <X size={14} aria-hidden="true" />
+        ) : (
+          <Copy size={14} aria-hidden="true" />
+        )}
         <span className="docs-sr-only" role="status" aria-live="polite">
-          {copied ? 'Copied to clipboard' : ''}
+          {liveAnnouncement}
         </span>
       </button>
     </div>

@@ -134,6 +134,7 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
 export interface WindowsBenchRow {
   tool: string;
   version: string;
+  editorVersion?: string;
   logo: string;
   isEnquadre?: boolean;
   featured?: boolean;
@@ -159,6 +160,7 @@ export const WINDOWS_BENCH: WindowsBenchRow[] = [
   {
     tool: 'enquadre',
     version: '0.1.5',
+    editorVersion: '0.1.1',
     logo: '/enquadre-icon.png',
     isEnquadre: true,
     featured: true,
