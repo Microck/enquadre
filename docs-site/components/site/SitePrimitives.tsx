@@ -1,0 +1,140 @@
+'use client';
+
+import Link from 'next/link';
+import { useState, useRef } from 'react';
+import { ArrowRight, Check, ChevronDown, Copy } from 'lucide-react';
+import type { FaqCategory } from '@/lib/site/data';
+
+export function BrandMark({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 48 48"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="3.8"
+      strokeLinejoin="miter"
+      aria-hidden="true"
+    >
+      <circle cx="21" cy="27" r="18" />
+      <path d="M17 4H44V31H17Z" />
+      <path d="M17 9.45A18 18 0 0 1 38.55 31H17Z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function CopyCommand({
+  command,
+  label = 'Copy command',
+}: {
+  command: string;
+  label?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch {
+      // Clipboard API can reject in non-secure contexts; keep button feedback responsive.
+    }
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <div className="docs-code">
+      <pre className="code-block">
+        <code>{command}</code>
+      </pre>
+      <button
+        type="button"
+        className="docs-copy docs-code-copy"
+        onClick={handleCopy}
+        aria-label={copied ? 'Copied' : label}
+        title={copied ? 'Copied' : label}
+      >
+        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        <span className="docs-sr-only" role="status" aria-live="polite">
+          {copied ? 'Copied to clipboard' : ''}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+export function FaqAccordion({ categories }: { categories: FaqCategory[] }) {
+  const [openKey, setOpenKey] = useState<string | null>('basics-0');
+
+  return (
+    <>
+      {categories.map((category) => (
+        <section key={category.id} id={category.id} className="faq-category">
+          <h2>{category.title}</h2>
+          <div>
+            {category.items.map((item, idx) => {
+              const key = `${category.id}-${idx}`;
+              const isOpen = openKey === key;
+              return (
+                <div key={key} className="faq-item">
+                  <button
+                    type="button"
+                    className="faq-question"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenKey(isOpen ? null : key)}
+                  >
+                    <span>{item.question}</span>
+                    <ChevronDown
+                      size={15}
+                      className={`faq-icon${isOpen ? ' open' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <div className={`faq-answer${isOpen ? ' open' : ''}`}>
+                    <div className="faq-answer-inner">
+                      {item.answer.map((paragraph, pIdx) => (
+                        <p key={pIdx}>{paragraph}</p>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
+export interface RelatedLinkItem {
+  href: string;
+  label: string;
+  useAnchor?: boolean;
+}
+
+export function RelatedLinks({ links }: { links: RelatedLinkItem[] }) {
+  return (
+    <nav className="quickstart-links" aria-label="Related pages">
+      <div className="docs-links">
+        {links.map((item) =>
+          item.useAnchor ? (
+            <a key={item.href} href={item.href}>
+              <span>{item.label}</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </a>
+          ) : (
+            <Link key={item.href} href={item.href}>
+              <span>{item.label}</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+          ),
+        )}
+      </div>
+    </nav>
+  );
+}

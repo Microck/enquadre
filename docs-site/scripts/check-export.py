@@ -27,7 +27,18 @@ class Document(HTMLParser):
 
 
 def main():
-    expected = {"index.html", "api/search", "llms.txt", "CNAME"}
+    expected = {
+        "index.html",
+        "install/index.html",
+        "features/index.html",
+        "benchmarks/index.html",
+        "changelog/index.html",
+        "faq/index.html",
+        "colophon/index.html",
+        "api/search",
+        "llms.txt",
+        "CNAME",
+    }
     content = SITE / "content"
     for path in (content / "docs").rglob("*.mdx"):
         route = path.relative_to(content).with_suffix("")
