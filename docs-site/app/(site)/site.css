@@ -1300,6 +1300,13 @@ button:disabled {
   cursor: pointer;
 }
 
+/* Keep the viewer's own pointer from fighting the choreographed demo cursor's hover states */
+.enq-capture-stage.is-demo .enq-action-bar,
+.enq-editor-window.is-demo .enq-ed-header,
+.enq-editor-window.is-demo .enq-ed-stage {
+  pointer-events: none;
+}
+
 .enq-shortcut-toast {
   position: absolute;
   top: 12px;
@@ -1322,20 +1329,26 @@ button:disabled {
   height: 100%;
 }
 
+/* Match .enq-sel-box surrounding dim opacity so hovering a window never flashes screen brightness */
 .enq-full-dim {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.16);
+  background: rgba(0, 0, 0, 0.22);
   pointer-events: none;
 }
 
-/* Exact src/win/overlay.rs 1px #e07a95 outline + surrounding dim */
+/* Exact src/win/overlay.rs #e07a95 outline + uniform surrounding dim */
 .enq-sel-box {
   position: absolute;
-  outline: 1px solid #e07a95;
-  box-shadow: 0 0 0 2400px rgba(0, 0, 0, 0.24);
+  outline: 1.5px solid #e07a95;
+  box-shadow: 0 0 0 2400px rgba(0, 0, 0, 0.22);
   pointer-events: none;
   z-index: 2;
+}
+
+.enq-sel-box.is-hover {
+  outline: 1px solid rgba(224, 122, 149, 0.92);
+  background: rgba(224, 122, 149, 0.04);
 }
 
 /* Exact src/chrome.rs::badge */
@@ -1386,11 +1399,12 @@ button:disabled {
 
 .enq-bar-btn:hover,
 .enq-bar-btn.is-demo-hover {
-  background: rgba(128, 128, 138, 0.18);
+  background: rgba(128, 128, 138, 0.2);
 }
 
-.enq-bar-btn:active {
-  background: rgba(128, 128, 138, 0.26);
+.enq-bar-btn:active,
+.enq-bar-btn.is-demo-active {
+  background: rgba(128, 128, 138, 0.3);
 }
 
 /* Choreographed pointer for looping demos (max-width: none avoids collapse inside 0x0 anchor) */
@@ -1437,6 +1451,17 @@ button:disabled {
   transform-origin: 12px 12px;
 }
 
+@keyframes enqClickRipple {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
 .enq-demo-ripple {
   position: absolute;
   top: -8px;
@@ -1446,13 +1471,11 @@ button:disabled {
   border-radius: 999px;
   border: 1.5px solid #e07a95;
   opacity: 0;
-  transform: scale(0.5);
-  transition: transform 150ms cubic-bezier(0.175, 0.885, 0.32, 1.1), opacity 150ms ease;
+  transform: scale(0.45);
 }
 
 .enq-demo-cursor.is-clicking .enq-demo-ripple {
-  opacity: 0.9;
-  transform: scale(1.25);
+  animation: enqClickRipple 240ms ease-out forwards;
 }
 
 .enq-capture-toast {
@@ -1595,8 +1618,14 @@ button:disabled {
   transition: background-color 120ms ease;
 }
 
-.enq-ed-copy:hover {
-  background: #232326;
+.enq-ed-copy:hover,
+.enq-ed-copy.is-demo-hover {
+  background: #323237;
+}
+
+.enq-ed-copy:active,
+.enq-ed-copy.is-demo-active {
+  background: #222226;
 }
 
 .enq-ed-save-wrap {
@@ -1801,8 +1830,14 @@ button:disabled {
   transition: background-color 120ms ease;
 }
 
-.enq-tool-btn:hover {
-  background: rgba(128, 128, 138, 0.16);
+.enq-tool-btn:hover,
+.enq-tool-btn.is-demo-hover {
+  background: rgba(128, 128, 138, 0.18);
+}
+
+.enq-tool-btn:active,
+.enq-tool-btn.is-demo-active {
+  background: rgba(128, 128, 138, 0.28);
 }
 
 .enq-tool-btn.is-active {
@@ -1942,8 +1977,14 @@ button:disabled {
   color: #ababb4;
 }
 
-.enq-frame-dot:hover {
-  background: rgba(128, 128, 138, 0.16);
+.enq-frame-dot:hover,
+.enq-frame-dot.is-demo-hover {
+  background: rgba(128, 128, 138, 0.22);
+}
+
+.enq-frame-dot:active,
+.enq-frame-dot.is-demo-active {
+  background: rgba(128, 128, 138, 0.34);
 }
 
 .enq-frame-dot.is-active {
