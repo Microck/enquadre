@@ -22,9 +22,7 @@ export default function FeaturesPage() {
 
       <section id="capture">
         <h2>Capture</h2>
-        <div className="enquadre-demo-breakout">
-          <CaptureVisualGrid />
-        </div>
+        <CaptureVisualGrid />
       </section>
 
       <section id="editor">
@@ -32,16 +30,12 @@ export default function FeaturesPage() {
         <p className="docs-note">
           Runs in a separate GPUI process and exits on close so idle RAM stays low.
         </p>
-        <div className="enquadre-demo-breakout">
-          <EditorVisualGrid />
-        </div>
+        <EditorVisualGrid />
       </section>
 
       <section id="workflow">
         <h2>OCR and automation</h2>
-        <div className="enquadre-demo-breakout">
-          <WorkflowVisualGrid />
-        </div>
+        <WorkflowVisualGrid />
       </section>
 
       <section id="shortcuts">

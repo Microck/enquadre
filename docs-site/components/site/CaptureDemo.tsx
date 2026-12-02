@@ -82,22 +82,22 @@ function DemoCursor({
       aria-hidden="true"
     >
       {kind === 'crosshair' ? (
-        <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-          <line x1="11" y1="2" x2="11" y2="8.5" stroke="#131315" strokeWidth="3.2" strokeLinecap="round" />
-          <line x1="11" y1="13.5" x2="11" y2="20" stroke="#131315" strokeWidth="3.2" strokeLinecap="round" />
-          <line x1="2" y1="11" x2="8.5" y2="11" stroke="#131315" strokeWidth="3.2" strokeLinecap="round" />
-          <line x1="13.5" y1="11" x2="20" y2="11" stroke="#131315" strokeWidth="3.2" strokeLinecap="round" />
-          <line x1="11" y1="2" x2="11" y2="8.5" stroke="#fafafa" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="11" y1="13.5" x2="11" y2="20" stroke="#fafafa" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="2" y1="11" x2="8.5" y2="11" stroke="#fafafa" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="13.5" y1="11" x2="20" y2="11" stroke="#fafafa" strokeWidth="1.5" strokeLinecap="round" />
-          <circle cx="11" cy="11" r="1.4" fill="#e07a95" />
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <line x1="12" y1="2" x2="12" y2="9" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+          <line x1="12" y1="15" x2="12" y2="22" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+          <line x1="2" y1="12" x2="9" y2="12" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+          <line x1="15" y1="12" x2="22" y2="12" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+          <line x1="12" y1="2" x2="12" y2="9" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="12" y1="15" x2="12" y2="22" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="2" y1="12" x2="9" y2="12" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="15" y1="12" x2="22" y2="12" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="12" cy="12" r="1.6" fill="#e07a95" />
         </svg>
       ) : (
-        <svg width="20" height="22" viewBox="0 0 20 22" fill="none">
+        <svg width="22" height="24" viewBox="0 0 22 24" fill="none">
           <path
-            d="M3 2.5L16.5 11.8L10.3 12.9L7.6 18.8L3 2.5Z"
-            fill="#171719"
+            d="M3 2L3 18.2L7.3 14.2L10.3 20.6L12.9 19.4L9.9 13.1L15.8 12.9L3 2Z"
+            fill="#141417"
             stroke="#fafafa"
             strokeWidth="1.6"
             strokeLinejoin="round"
@@ -427,7 +427,10 @@ export function CaptureDemo() {
       const sr = stage.getBoundingClientRect();
       const br = btn.getBoundingClientRect();
       if (br.width === 0 || br.height === 0) return fallback;
-      return { x: br.left - sr.left + br.width / 2, y: br.top - sr.top + br.height / 2 };
+      return {
+        x: br.left - sr.left - stage.clientLeft + br.width / 2,
+        y: br.top - sr.top - stage.clientTop + br.height / 2,
+      };
     };
 
     const setCursorPos = (pt: Pt) => {
@@ -548,6 +551,8 @@ export function CaptureDemo() {
       rafId = requestAnimationFrame(tick);
     };
 
+    // Place the cursor on frame 0 so it never flashes at (0, 0) on mount or tab switch.
+    setCursorPos(stagePoint(710, 415));
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [autoPlaying, mode]);
@@ -589,7 +594,10 @@ export function CaptureDemo() {
       const wr = win.getBoundingClientRect();
       const er = el.getBoundingClientRect();
       if (er.width === 0 || er.height === 0) return fallback;
-      return { x: er.left - wr.left + er.width / 2, y: er.top - wr.top + er.height / 2 };
+      return {
+        x: er.left - wr.left - win.clientLeft + er.width / 2,
+        y: er.top - wr.top - win.clientTop + er.height / 2,
+      };
     };
 
     const canvasPt = (docX: number, docY: number): Pt => {
@@ -601,8 +609,8 @@ export function CaptureDemo() {
       const wr = win.getBoundingClientRect();
       const cr = canvas.getBoundingClientRect();
       return {
-        x: cr.left - wr.left + (docX / canvas.width) * cr.width,
-        y: cr.top - wr.top + (docY / canvas.height) * cr.height,
+        x: cr.left - wr.left - win.clientLeft + (docX / canvas.width) * cr.width,
+        y: cr.top - wr.top - win.clientTop + (docY / canvas.height) * cr.height,
       };
     };
 
@@ -819,6 +827,7 @@ export function CaptureDemo() {
       rafId = requestAnimationFrame(tick);
     };
 
+    setCursorPos(winPt(0.74, 0.84));
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [autoPlaying, mode]);
@@ -1660,7 +1669,7 @@ export function CaptureDemo() {
   };
 
   return (
-    <div className="enquadre-demo-breakout">
+    <div className="enq-demo-shell">
       {/* Mode switcher + clean replay/try-it control */}
       <div className="enq-switcher">
         <div className="enq-switcher-pills" role="tablist" aria-label="Interactive product preview">
@@ -1825,7 +1834,7 @@ export function CaptureDemo() {
           /* Real GPUI Editor window (src/editor_ui.rs) filling exact same viewport dimensions */
           <div
             ref={editorWindowRef}
-            className="enq-editor-window"
+            className={`enq-editor-window${autoPlaying ? ' is-demo' : ''}`}
             tabIndex={0}
             aria-label="Enquadre GPUI annotation editor preview"
             onPointerDownCapture={() => {

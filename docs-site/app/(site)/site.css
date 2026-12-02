@@ -50,7 +50,9 @@
   --docs-rule: rgba(255, 255, 255, 0.1);
   --docs-border: rgba(128, 128, 138, 0.24);
   --docs-radius: 0.5rem;
-  --docs-demo-width: 35rem;
+  --site-col-max: 47rem;
+  --site-nav-width: 11rem;
+  --site-nav-gap: 1.75rem;
 }
 
 * {
@@ -230,8 +232,11 @@ button:disabled {
   position: fixed;
   top: 3.25rem;
   bottom: 1rem;
-  left: max(1rem, 50% - 30.75rem);
-  width: 11rem;
+  left: max(
+    1rem,
+    calc(50% - var(--site-col-max) / 2 - var(--site-nav-gap) - var(--site-nav-width))
+  );
+  width: var(--site-nav-width);
   padding: 0.5rem 0.625rem;
   display: flex;
   flex-direction: column;
@@ -460,7 +465,7 @@ button:disabled {
     display: flex;
     flex-direction: column;
     padding: 1rem var(--docs-space-6) 0.5rem;
-    max-width: 36rem;
+    max-width: var(--site-col-max);
     margin: 0 auto;
     border-bottom: 1px solid var(--docs-line);
   }
@@ -555,23 +560,23 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: var(--docs-space-6);
-  max-width: 36rem;
-  margin: 0 auto;
+  width: min(var(--site-col-max), calc(100% - var(--site-nav-width) - var(--site-nav-gap) - 1rem));
+  max-width: var(--site-col-max);
+  margin-left: max(
+    calc(1rem + var(--site-nav-width) + var(--site-nav-gap)),
+    calc(50% - var(--site-col-max) / 2)
+  );
+  margin-right: auto;
   padding: 3.5rem 1.5rem 3rem;
 }
 
 @media (max-width: 980px) {
   .article {
+    width: 100%;
+    max-width: var(--site-col-max);
+    margin-left: auto;
+    margin-right: auto;
     padding-top: 2rem;
-  }
-}
-
-@media (min-width: 981px) and (max-width: 1180px) {
-  .article,
-  .footer {
-    margin-left: 13rem;
-    width: calc(100% - 13rem);
-    max-width: 36rem;
   }
 }
 
@@ -1159,22 +1164,9 @@ button:disabled {
   color: #fafafa;
 }
 
-/* Breakout lets the authentic app window run at crisp 820px width on wide desktop
-   while keeping all prose and reading sections at the calm 36rem measure. */
-.enquadre-demo-breakout {
+/* Full-column demo shell aligned flush with the text measure */
+.enq-demo-shell {
   width: 100%;
-}
-
-@media (min-width: 1181px) {
-  .enquadre-demo-breakout {
-    width: min(820px, calc(100vw - 32rem));
-  }
-}
-
-@media (min-width: 981px) and (max-width: 1180px) {
-  .enquadre-demo-breakout {
-    width: min(760px, calc(100vw - 16.5rem));
-  }
 }
 
 .enq-switcher {
@@ -1401,13 +1393,14 @@ button:disabled {
   background: rgba(128, 128, 138, 0.26);
 }
 
-/* Subtle choreographed pointer for looping demos */
+/* Choreographed pointer for looping demos (max-width: none avoids collapse inside 0x0 anchor) */
 .enq-demo-cursor {
   position: absolute;
   top: 0;
   left: 0;
   width: 0;
   height: 0;
+  overflow: visible;
   pointer-events: none;
   z-index: 30;
   opacity: 0;
@@ -1420,13 +1413,28 @@ button:disabled {
 }
 
 .enq-demo-cursor svg {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: block;
+  max-width: none;
+  width: 22px;
+  height: 24px;
   transform: translate(-3px, -2px);
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
+  transform-origin: 3px 2px;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.65));
+  transition: transform 90ms ease;
+}
+
+.enq-demo-cursor.is-clicking:not(.is-crosshair) svg {
+  transform: translate(-3px, -2px) scale(0.9);
 }
 
 .enq-demo-cursor.is-crosshair svg {
-  transform: translate(-11px, -11px);
+  width: 24px;
+  height: 24px;
+  transform: translate(-12px, -12px);
+  transform-origin: 12px 12px;
 }
 
 .enq-demo-ripple {
@@ -1476,15 +1484,19 @@ button:disabled {
   user-select: none;
 }
 
+.enq-editor-window.is-demo {
+  cursor: pointer;
+}
+
 .enq-ed-header {
-  height: 46px;
+  height: 44px;
   flex-shrink: 0;
-  padding: 0 6px 0 14px;
+  padding: 0 6px 0 12px;
   background: #171719;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   position: relative;
   z-index: 12;
 }
@@ -1492,11 +1504,11 @@ button:disabled {
 .enq-ed-brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 15px;
+  gap: 7px;
+  font-size: 14.5px;
   font-weight: 600;
   color: #fafafa;
-  margin-right: 12px;
+  margin-right: 8px;
   flex-shrink: 0;
 }
 
@@ -1570,10 +1582,10 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   height: 30px;
-  width: 86px;
-  margin-left: 6px;
+  width: 80px;
+  margin-left: 4px;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
@@ -1590,7 +1602,7 @@ button:disabled {
 .enq-ed-save-wrap {
   position: relative;
   display: inline-flex;
-  margin-left: 6px;
+  margin-left: 4px;
 }
 
 .enq-ed-save {
@@ -1630,7 +1642,7 @@ button:disabled {
 
 .enq-win-ctls {
   display: inline-flex;
-  margin-left: 6px;
+  margin-left: 4px;
 }
 
 .enq-win-ctl {
@@ -2352,8 +2364,13 @@ button:disabled {
 /* ---------------- Minimal Footer ---------------- */
 
 .footer {
-  max-width: 36rem;
-  margin: 0 auto;
+  width: min(var(--site-col-max), calc(100% - var(--site-nav-width) - var(--site-nav-gap) - 1rem));
+  max-width: var(--site-col-max);
+  margin-left: max(
+    calc(1rem + var(--site-nav-width) + var(--site-nav-gap)),
+    calc(50% - var(--site-col-max) / 2)
+  );
+  margin-right: auto;
   padding: 1rem 1.5rem 3rem;
   border-top: 1px solid var(--docs-line);
   display: flex;
@@ -2363,6 +2380,15 @@ button:disabled {
   gap: 0.5rem 1rem;
   color: var(--docs-subtle);
   font-size: 0.75rem;
+}
+
+@media (max-width: 980px) {
+  .footer {
+    width: 100%;
+    max-width: var(--site-col-max);
+    margin-left: auto;
+    margin-right: auto;
+  }
 }
 
 .footer a {
@@ -2698,18 +2724,19 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
 .feat-node {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 9px;
+  gap: 4px;
+  padding: 4px 7px;
   border-radius: 7px;
   font-family: var(--docs-mono);
-  font-size: 0.72rem;
+  font-size: 0.6875rem;
+  white-space: nowrap;
   color: var(--body-color);
   background: var(--surface-raised);
   border: 1px solid var(--docs-border);
