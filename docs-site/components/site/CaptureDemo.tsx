@@ -2380,7 +2380,7 @@ export function CaptureDemo() {
 
               {/* Composed screenshot canvas auto-fitted inside the fixed viewport, scrollable when zoomed */}
               <div className="enq-ed-canvas-wrap">
-                <div className="enq-ed-canvas-box">
+                <div className={`enq-ed-canvas-box${zoom !== null ? ' is-zoomed' : ''}`}>
                   <canvas
                     ref={editorCanvasRef}
                     className={`enq-ed-canvas${tool === 'select' || tool === 'frame' ? '' : ' is-crosshair'}`}
