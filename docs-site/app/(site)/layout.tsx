@@ -29,13 +29,13 @@ export const metadata: Metadata = {
     template: '%s | enquadre',
   },
   description:
-    'Enquadre is a free, offline screenshot tool for Windows, macOS, and Linux. It opens in 94 ms, idles at 1.2 MB on Windows, and stays simple without cloud suites or bloat.',
+    'Enquadre is a free, offline screenshot tool for Windows, macOS, and Linux. It opens in 64.8 ms, idles at 1.2 MiB on Windows, and stays simple without cloud suites or bloat.',
   openGraph: {
     type: 'website',
     siteName: 'enquadre',
     title: 'enquadre: fast, bloat-free screenshot tool for Windows, macOS, and Linux',
     description:
-      'Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in 94 ms, idles at 1.2 MB on Windows, and runs natively on macOS and Linux.',
+      'Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in 64.8 ms, idles at 1.2 MiB on Windows, and runs natively on macOS and Linux.',
     images: [
       {
         url: '/opengraph-image.png',
@@ -49,7 +49,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'enquadre: fast, bloat-free screenshot tool for Windows, macOS, and Linux',
     description:
-      'Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in 94 ms, idles at 1.2 MB on Windows, and runs natively on macOS and Linux.',
+      'Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in 64.8 ms, idles at 1.2 MiB on Windows, and runs natively on macOS and Linux.',
     images: ['/opengraph-image.png'],
   },
   icons: {

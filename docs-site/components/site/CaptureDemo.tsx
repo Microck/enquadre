@@ -1493,7 +1493,7 @@ export function CaptureDemo() {
                     <div className="enq-frame-swatches">
                       <button
                         type="button"
-                        className={`enq-frame-dot${doc.frame.background === 'none' ? ' is-active' : ''}`}
+                        className={`enq-frame-dot${doc.frame.enabled && doc.frame.background === 'none' ? ' is-active' : ''}`}
                         title="No background"
                         aria-label="No background"
                         onClick={() =>
@@ -1507,7 +1507,9 @@ export function CaptureDemo() {
                       </button>
                       {FRAME_PRESETS.map((preset, idx) => {
                         const isCur =
-                          doc.frame.background !== 'none' && doc.frame.background.preset === idx;
+                          doc.frame.enabled &&
+                          doc.frame.background !== 'none' &&
+                          doc.frame.background.preset === idx;
                         return (
                           <button
                             key={preset.name}

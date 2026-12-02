@@ -14,7 +14,7 @@ const ROWS: { label: string; value: string; href?: string }[] = [
   { label: 'Typefaces', value: 'Inter & JetBrains Mono', href: 'https://rsms.me/inter' },
   { label: 'Icons', value: 'Hugeicons Free (MIT) & Lucide', href: 'https://hugeicons.com' },
   { label: 'Editor layout', value: 'Inspired by edit.here (MIT)', href: 'https://github.com/opencoredev/edit.here' },
-  { label: 'License', value: 'MIT', href: `${REPO_URL}/blob/main/LICENSE` },
+  { label: 'License', value: 'AGPLv3', href: `${REPO_URL}/blob/main/LICENSE` },
 ];
 
 export default function ColophonPage() {

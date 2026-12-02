@@ -255,18 +255,18 @@ export interface DesktopOcrRegion {
 
 // Text lines painted onto the mock desktop so OCR extracts what is actually inside a capture.
 export const DESKTOP_OCR_REGIONS: DesktopOcrRegion[] = [
-  { rect: { x: 48, y: 80, w: 300, h: 28 }, text: 'Windows capture latency (0.1.5)' },
+  { rect: { x: 48, y: 80, w: 300, h: 28 }, text: 'Windows capture latency (0.1.9)' },
   { rect: { x: 48, y: 120, w: 468, h: 32 }, text: 'Tool | Capture | First press | Idle RAM' },
-  { rect: { x: 48, y: 154, w: 468, h: 32 }, text: 'enquadre 0.1.5 | 94 ms | 144 ms | 1.2 MB' },
-  { rect: { x: 48, y: 188, w: 468, h: 32 }, text: 'ksnip 1.10 | 121 ms | 372 ms | 10.0 MB' },
-  { rect: { x: 48, y: 222, w: 468, h: 32 }, text: 'Snipaste 2.11 | 136 ms | 283 ms | 18.2 MB' },
-  { rect: { x: 48, y: 256, w: 468, h: 32 }, text: 'Flameshot 15.0 | 136 ms | 163 ms | 6.0 MB' },
-  { rect: { x: 48, y: 290, w: 468, h: 26 }, text: 'ShareX 22.5 | 194 ms | 654 ms | 29.6 MB' },
-  { rect: { x: 562, y: 112, w: 218, h: 24 }, text: 'shortcut = "Ctrl+PrtSc"' },
-  { rect: { x: 562, y: 138, w: 218, h: 24 }, text: 'snap_windows = true' },
-  { rect: { x: 562, y: 164, w: 218, h: 24 }, text: 'magnifier = true' },
-  { rect: { x: 562, y: 190, w: 218, h: 24 }, text: 'ocr_engine = "system"' },
-  { rect: { x: 562, y: 216, w: 218, h: 24 }, text: 'token = "eq_live_94f2a8c1"' },
+  { rect: { x: 48, y: 154, w: 468, h: 32 }, text: 'enquadre 0.1.9 | 64.8 ms | 93.4 ms | 1.2 MiB' },
+  { rect: { x: 48, y: 188, w: 468, h: 32 }, text: 'ksnip 1.10 | 120.6 ms | 372.4 ms | 10.0 MiB' },
+  { rect: { x: 48, y: 222, w: 468, h: 32 }, text: 'Snipaste 2.11 | 135.6 ms | 283.1 ms | 18.2 MiB' },
+  { rect: { x: 48, y: 256, w: 468, h: 32 }, text: 'Flameshot 15.0 | 136.1 ms | 162.8 ms | 6.0 MiB' },
+  { rect: { x: 48, y: 290, w: 468, h: 26 }, text: 'ShareX 22.5 | 194.1 ms | 653.9 ms | 29.6 MiB' },
+  { rect: { x: 562, y: 112, w: 218, h: 24 }, text: 'shortcut Ctrl+PrtSc' },
+  { rect: { x: 562, y: 138, w: 218, h: 24 }, text: 'snap_windows true' },
+  { rect: { x: 562, y: 164, w: 218, h: 24 }, text: 'magnifier true' },
+  { rect: { x: 562, y: 190, w: 218, h: 24 }, text: 'ocr_engine system' },
+  { rect: { x: 562, y: 216, w: 218, h: 24 }, text: 'after upload.sh {file}' },
 ];
 
 export function extractOcrForRect(captureRect: Rect): string {
@@ -277,7 +277,7 @@ export function extractOcrForRect(captureRect: Rect): string {
     const ry = Math.min(captureRect.y + captureRect.h, region.rect.y + region.rect.h);
     return rx - ix > 20 && ry - iy > 8;
   }).map((r) => r.text);
-  return lines.length > 0 ? lines.join('\n') : 'enquadre 0.1.5 | 94 ms | 1.2 MB idle';
+  return lines.length > 0 ? lines.join('\n') : 'enquadre 0.1.9 | 64.8 ms | 1.2 MiB idle';
 }
 
 export function isLightColor(hex: string): boolean {
@@ -375,7 +375,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   // Window body heading
   ctx.fillStyle = '#18181b';
   ctx.font = '600 16px Inter, system-ui, sans-serif';
-  ctx.fillText('Windows capture latency (0.1.5)', 48, 96);
+  ctx.fillText('Windows capture latency (0.1.9)', 48, 96);
   ctx.fillStyle = '#71717a';
   ctx.font = '400 11.5px Inter, system-ui, sans-serif';
   ctx.fillText('Ryzen 5 5600X · 239 Hz · Median of presses 2 to 21', 48, 112);
@@ -390,11 +390,11 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
 
   const rows: [string, string, string, string, boolean][] = [
     ['Tool', 'Capture', 'First press', 'Idle RAM', false],
-    ['enquadre 0.1.5', '94 ms', '144 ms', '1.2 MB', true],
-    ['ksnip 1.10', '121 ms', '372 ms', '10.0 MB', false],
-    ['Snipaste 2.11', '136 ms', '283 ms', '18.2 MB', false],
-    ['Flameshot 15.0', '136 ms', '163 ms', '6.0 MB', false],
-    ['ShareX 22.5', '194 ms', '654 ms', '29.6 MB', false],
+    ['enquadre 0.1.9', '64.8 ms', '93.4 ms', '1.2 MiB', true],
+    ['ksnip 1.10', '120.6 ms', '372.4 ms', '10.0 MiB', false],
+    ['Snipaste 2.11', '135.6 ms', '283.1 ms', '18.2 MiB', false],
+    ['Flameshot 15.0', '136.1 ms', '162.8 ms', '6.0 MiB', false],
+    ['ShareX 22.5', '194.1 ms', '653.9 ms', '29.6 MiB', false],
   ];
 
   const rowH = 32.5;
@@ -460,39 +460,36 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   ctx.fillRect(552, 66, 238, 28);
   ctx.fillStyle = '#d4d4d8';
   ctx.font = '500 11.5px "JetBrains Mono", monospace';
-  ctx.fillText('settings.toml', 564, 84);
+  ctx.fillText('settings.txt', 564, 84);
 
   // Inner pane background (x=560, y=98, w=222, h=204)
   roundRectPath(ctx, 560, 98, 222, 204, 6);
   ctx.fillStyle = '#141417';
   ctx.fill();
 
-  const cfgLines: [string, string, string][] = [
-    ['shortcut', ' = ', '"Ctrl+PrtSc"'],
-    ['snap', ' = ', 'true'],
-    ['magnifier', ' = ', 'true'],
-    ['ocr', ' = ', '"system"'],
-    ['after_hook', ' = ', '"upload.sh"'],
-    ['token', ' = ', '"eq_live_94f2a"'],
+  const cfgLines: [string, string, boolean][] = [
+    ['shortcut', 'Ctrl+PrtSc', false],
+    ['snap_windows', 'true', true],
+    ['magnifier', 'true', true],
+    ['ocr_engine', 'system', false],
+    ['after', 'upload.sh {file}', false],
+    ['quick_copy', 'false', true],
   ];
 
   ctx.font = '400 11px "JetBrains Mono", monospace';
-  cfgLines.forEach(([k, eq, v], i) => {
+  cfgLines.forEach(([k, v, isBool], i) => {
     const ly = 122 + i * 26;
     ctx.fillStyle = '#ababb4';
     ctx.fillText(k, 570, ly);
-    const kw = ctx.measureText(k).width;
-    ctx.fillStyle = '#6c6c76';
-    ctx.fillText(eq, 570 + kw, ly);
-    const ew = ctx.measureText(eq).width;
-    ctx.fillStyle = v.startsWith('"') ? '#e07a95' : '#65d9b0';
-    ctx.fillText(v, 570 + kw + ew, ly);
+    const kw = ctx.measureText(k + ' ').width;
+    ctx.fillStyle = isBool ? '#65d9b0' : '#e07a95';
+    ctx.fillText(v, 570 + kw, ly);
   });
 
   // Mini tray hint at bottom of terminal pane
   ctx.fillStyle = '#55555f';
   ctx.font = '400 10px "JetBrains Mono", monospace';
-  ctx.fillText('# idle: 1.2 MB (Win32 tray)', 570, 286);
+  ctx.fillText('# idle: 1.2 MiB (Win32 tray)', 570, 286);
   ctx.restore();
 
   // ---- Subtle OS taskbar at bottom of frozen desktop ----

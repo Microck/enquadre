@@ -10,12 +10,12 @@ export default function OverviewPage() {
     <article className="article article-home">
       <div className="docs-install-stats">
         <Link href="/benchmarks/" className="stat-summary-link">
-          <span>94 ms</span>
+          <span>64.8 ms</span>
           <span className="stat-muted">capture</span>
           <span className="stat-muted" aria-hidden="true">
             ·
           </span>
-          <span>1.2 MB</span>
+          <span>1.2 MiB</span>
           <span className="stat-muted">idle (Windows)</span>
         </Link>
 
@@ -30,7 +30,7 @@ export default function OverviewPage() {
       <header className="docs-header">
         <h1>The fastest screenshot tool, without the bloat</h1>
         <p className="tagline">
-          Enquadre opens in 94 ms and idles at 1.2 MB on Windows, with native offline builds for
+          Enquadre opens in 64.8 ms and idles at 1.2 MiB on Windows, with native offline builds for
           macOS and Linux that stay focused on screenshots instead of turning into a 500 MB suite.
         </p>
       </header>
@@ -74,11 +74,11 @@ export default function OverviewPage() {
       <section id="speed">
         <h2>Fastest to the capture screen, lightest in the tray</h2>
         <p>
-          Measured across Windows, macOS, and Linux at default settings, enquadre beats the tools
-          you already know on capture latency and idle memory without pulling a heavy runtime into
-          RAM. On Windows (13 tools), it ranks #1 on capture latency (94 ms), first press (144 ms),
-          idle RAM (1.2 MB), and installer download (2.2 MB on 0.1.8). On macOS, it opens in 43 ms
-          at 13.5 MB idle. On Linux X11, it opens in 68 ms at 7.7 MB idle.
+          Measured across Windows, macOS, and Linux at default settings (enquadre 0.1.9), enquadre
+          beats the tools you already know on capture latency and idle memory without pulling a
+          heavy runtime into RAM. On Windows (13 tools), it ranks #1 on capture latency (64.8 ms),
+          first press (93.4 ms), idle RAM (1.2 MiB), and installer download (1.9 MB). On macOS, it
+          opens in 45.3 ms at 12.2 MiB idle. On Linux X11, it opens in 67.6 ms at 6.9 MiB idle.
         </p>
 
         <SpeedRace compact />
@@ -89,11 +89,11 @@ export default function OverviewPage() {
       </section>
 
       <section id="why-it-stays-light">
-        <h2>Why it idles at 1.2 MB</h2>
+        <h2>Why it idles at 1.2 MiB</h2>
         <p>
           Most screenshot tools start simple and slowly absorb screen recorders, cloud drives,
           accounts, and background services that sit in RAM all day. Enquadre keeps the tray in
-          plain native code with no UI framework loaded, which is how it idles at 1.2 MB on
+          plain native code with no UI framework loaded, which is how it idles at 1.2 MiB on
           Windows. The editor runs in a separate GPUI process and exits the moment you close it,
           leaving nothing behind in memory.
         </p>
@@ -118,8 +118,8 @@ export default function OverviewPage() {
       <section id="licensing">
         <h2>Licensing</h2>
         <p>
-          Enquadre is free, offline, and open source under the MIT license, with native builds for
-          Windows, macOS, and Linux.
+          Enquadre is free, offline, and open source under AGPLv3, with native builds for Windows,
+          macOS, and Linux.
         </p>
       </section>
 

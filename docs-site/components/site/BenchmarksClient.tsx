@@ -423,10 +423,10 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 93.6 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.captureMs === 64.8 ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 143.7 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.firstPressMs === 93.4 ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
                     <td className={`num${row.idleMb === 1.2 ? ' cell-best' : ''}`}>
@@ -434,7 +434,7 @@ export function BenchmarkTables() {
                     </td>
                     <td
                       className={`num${
-                        row.downloadMb === 2.5
+                        row.downloadMb === 1.9
                           ? ' cell-best'
                           : row.downloadMb === null
                             ? ' cell-na'
@@ -450,10 +450,9 @@ export function BenchmarkTables() {
           </div>
 
           <p className="docs-note">
-            Measured on November 30, 2026 on Windows 10 Pro 22H2 (AMD Ryzen 5 5600X, GTX 1660
-            Super, 1920 x 1080 at 239 Hz). Enquadre 0.1.8 reduced the Windows x64 installer to 2.2
-            MB and installed disk footprint to 6.5 MB; full Windows 0.1.8 latency re-runs are
-            pending.
+            Measured on Windows 10 Pro 22H2 (AMD Ryzen 5 5600X, GTX 1660 Super, 1920 x 1080 at 239
+            Hz). Enquadre 0.1.9 ran on December 1, 2026; competitor capture times and idle memory
+            come from the November 30 run on the same PC. Download is the released x64 installer.
           </p>
 
           <h3 style={{ marginTop: '1.75rem' }}>Editor speed, editing memory, and disk</h3>
@@ -523,12 +522,12 @@ export function BenchmarkTables() {
                       <span className="tool-cell">
                         <img src={row.logo} alt="" width={16} height={16} />
                         <span>{row.tool}</span>
-                        <span className="tool-version">{row.editorVersion ?? row.version}</span>
+                        <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
                     <td
                       className={`num${
-                        row.editorOpenMs === 81
+                        row.editorOpenMs === 29.8 || row.editorOpenMs === 30.7
                           ? ' cell-best'
                           : row.editorOpenMs === null
                             ? ' cell-na'
@@ -537,12 +536,12 @@ export function BenchmarkTables() {
                     >
                       {row.editorOpenLabel}
                     </td>
-                    <td className={`num${row.editingMb === 31.5 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.editingMb === 28.3 ? ' cell-best' : ''}`}>
                       {row.editingLabel}
                     </td>
                     <td
                       className={`num${
-                        row.afterCloseMb === 3.8
+                        row.afterCloseMb === 2.0
                           ? ' cell-best'
                           : row.afterCloseMb === null
                             ? ' cell-na'
@@ -551,7 +550,7 @@ export function BenchmarkTables() {
                     >
                       {row.afterCloseLabel}
                     </td>
-                    <td className={`num${row.diskMb === 4.1 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.diskMb === 4.0 ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                   </tr>
@@ -560,11 +559,11 @@ export function BenchmarkTables() {
             </table>
           </div>
           <p className="docs-note">
-            Editor columns were measured on November 28, 2026 (enquadre 0.1.1) on the same Windows
-            10 Pro machine. Tools marked with a dash draw directly on the capture overlay without
-            opening a separate editor window. Enquadre ranks #1 on memory after closing the editor
-            (3.8 MB), #2 on installed disk size behind Lightshot (4.1 MB), and #3 on editor open
-            time and memory while editing.
+            Measured on the same Windows 10 Pro PC starting on left mouse-button release and
+            reporting the lower middle of 10 warm opens after one first open. Enquadre (29.8 ms)
+            and ksnip (30.7 ms) tied on editor open time: averaging the two middle samples gives
+            30.80 ms and 30.75 ms, respectively. XerahS completed 9 of 11 opens and is unranked.
+            Tools marked with a dash edit directly on the capture overlay.
           </p>
         </div>
       ) : null}
@@ -650,19 +649,19 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 43 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.captureMs === 45.3 ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 41 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.firstPressMs === 81.8 ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
-                    <td className={`num${row.idleMb === 13.5 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.idleMb === 12.2 ? ' cell-best' : ''}`}>
                       {row.idleLabel}
                     </td>
-                    <td className={`num${row.downloadMb === 2.4 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.downloadMb === 2.0 ? ' cell-best' : ''}`}>
                       {row.downloadLabel}
                     </td>
-                    <td className={`num${row.diskMb === 6.0 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.diskMb === 3.9 ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                     <td className={`num${row.priceUsd === 0 ? ' cell-best' : ''}`}>
@@ -752,23 +751,23 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 68.3 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.captureMs === 67.6 ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 78.5 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.firstPressMs === 98.2 ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
                     <td
                       className={`num${
-                        row.idleMb === 7.7 ? ' cell-best' : row.idleMb === null ? ' cell-na' : ''
+                        row.idleMb === 6.9 ? ' cell-best' : row.idleMb === null ? ' cell-na' : ''
                       }`}
                     >
                       {row.idleLabel}
                     </td>
-                    <td className={`num${row.downloadMb === 4.37 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.downloadMb === 4.0 ? ' cell-best' : ''}`}>
                       {row.downloadLabel}
                     </td>
-                    <td className={`num${row.diskMb === 15.15 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.diskMb === 12.4 ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                   </tr>

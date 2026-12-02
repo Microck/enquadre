@@ -254,7 +254,10 @@ export function SiteShell({ children }: { children: ReactNode }) {
             <a href="https://github.com/Microck" target="_blank" rel="noopener noreferrer">
               Microck
             </a>{' '}
-            · MIT license
+            ·{' '}
+            <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">
+              AGPLv3 license
+            </a>
           </span>
           <span className="footer-links">
             <Link href="/colophon/">Colophon</Link>
