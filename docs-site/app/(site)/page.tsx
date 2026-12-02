@@ -30,104 +30,93 @@ export default function OverviewPage() {
       <header className="docs-header">
         <h1>The fastest screenshot tool, without the bloat</h1>
         <p className="tagline">
-          Enquadre opens in 64.8 ms and idles at 1.2 MiB on Windows, with native offline builds for
-          macOS and Linux that stay focused on screenshots instead of turning into a 500 MB suite.
+          Opens in 64.8 ms and idles at 1.2 MiB on Windows, with native offline builds for macOS
+          and Linux.
         </p>
       </header>
 
       <CaptureDemo />
 
       <section id="how-it-works">
-        <h2>How you use it</h2>
+        <h2>How it works</h2>
         <ol>
           <li>
-            <strong>Press your shortcut</strong> (<code>Ctrl+PrtSc</code> on Windows,{' '}
-            <code>Cmd+Shift+1</code> on macOS, or <code>Ctrl+Shift+F9</code> on Linux X11) to
-            freeze the screen.
+            <strong>Freeze the screen</strong> with <code>Ctrl+PrtSc</code> (Windows),{' '}
+            <code>Cmd+Shift+1</code> (macOS), or <code>Ctrl+Shift+F9</code> (Linux X11).
           </li>
           <li>
-            <strong>Drag a region or click a window</strong> with automatic snapping to windows and
-            panes, plus a pixel magnifier beside your pointer.
+            <strong>Snap or drag</strong> a window, inner pane, or custom region, then nudge by 1
+            px with arrow keys.
           </li>
           <li>
-            <strong>Nudge by a pixel</strong> using arrow keys (<code>Shift</code> plus arrows to
-            resize, <code>R</code> to bring back the last region).
+            <strong>Copy, save, or annotate</strong> with arrows, redaction, numbered steps,
+            spotlight, and mesh frames.
           </li>
           <li>
-            <strong>Copy, save, or edit</strong> from the bar beneath the selection to add arrows,
-            text, redaction, numbered steps, spotlight, or a background frame.
-          </li>
-          <li>
-            <strong>Extract text offline</strong> with <code>Ctrl+Shift+C</code> (
-            <code>Cmd+Shift+C</code> on macOS) using system OCR or optional offline PaddleOCR.
+            <strong>Copy text offline</strong> using <code>Ctrl+Shift+C</code> (system OCR or
+            optional PaddleOCR).
           </li>
         </ol>
-        <div className="docs-callout">
-          <p>
-            Turn on <strong>Quick copy</strong> or <strong>Quick save</strong> in Settings to skip
-            the action bar and act the moment you release the mouse button, or add a 1 to 10 second
-            delay to capture open menus.
-          </p>
-        </div>
+        <p className="docs-note">
+          Enable <strong>Quick copy</strong> or <strong>Quick save</strong> in Settings to finish on
+          mouse release with no floating bar.
+        </p>
       </section>
 
-      <section id="speed">
-        <h2>Fastest to the capture screen, lightest in the tray</h2>
-        <p>
-          Measured across Windows, macOS, and Linux at default settings (enquadre 0.1.9), enquadre
-          beats the tools you already know on capture latency and idle memory without pulling a
-          heavy runtime into RAM. On Windows (13 tools), it ranks #1 on capture latency (64.8 ms),
-          first press (93.4 ms), idle RAM (1.2 MiB), and installer download (1.9 MB). On macOS, it
-          opens in 45.3 ms at 12.2 MiB idle. On Linux X11, it opens in 67.6 ms at 6.9 MiB idle.
-        </p>
+      <section id="benchmarks">
+        <h2>Benchmarks</h2>
+        <div className="stat-strip" aria-label="Measured highlights for enquadre 0.1.9">
+          <div className="stat-card">
+            <span className="stat-card-os">Windows (13 tools)</span>
+            <strong className="stat-card-val">64.8 ms</strong>
+            <span className="stat-card-sub">1.2 MiB idle · 1.9 MB installer</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-card-os">macOS (3 tools)</span>
+            <strong className="stat-card-val">45.3 ms</strong>
+            <span className="stat-card-sub">12.2 MiB idle · 2.0 MB disk image</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-card-os">Linux X11 (5 tools)</span>
+            <strong className="stat-card-val">67.6 ms</strong>
+            <span className="stat-card-sub">6.9 MiB idle · 4.0 MB tarball</span>
+          </div>
+        </div>
 
         <SpeedRace compact />
 
-        <p>
-          <Link href="/benchmarks/">Read the full benchmark tables and methodology</Link>
+        <p className="docs-note">
+          <Link href="/benchmarks/">See all benchmark tables and methodology</Link>
         </p>
       </section>
 
-      <section id="why-it-stays-light">
-        <h2>Why it idles at 1.2 MiB</h2>
-        <p>
-          Most screenshot tools start simple and slowly absorb screen recorders, cloud drives,
-          accounts, and background services that sit in RAM all day. Enquadre keeps the tray in
-          plain native code with no UI framework loaded, which is how it idles at 1.2 MiB on
-          Windows. The editor runs in a separate GPUI process and exits the moment you close it,
-          leaving nothing behind in memory.
-        </p>
-        <p>
-          Everything stays on your machine with no account and no telemetry. Direct installs check
-          GitHub Releases once a day and only tell you when a new version is out, while
-          package-manager installs skip update checks completely. If you want uploads, plug in your
-          own after-capture command.
-        </p>
-      </section>
-
-      <section id="scope">
-        <h2>A screenshot tool should stay simple</h2>
-        <p>
-          Enquadre is not chasing a bloated feature roadmap. Updates exist to fix bugs, shave
-          milliseconds or megabytes, and smooth out small quality-of-life details that make daily
-          captures better. You should understand the whole app in thirty seconds and trust that the
-          next release will not bury it under gimmicks.
-        </p>
-      </section>
-
-      <section id="licensing">
-        <h2>Licensing</h2>
-        <p>
-          Enquadre is free, offline, and open source under AGPLv3, with native builds for Windows,
-          macOS, and Linux.
-        </p>
+      <section id="architecture">
+        <h2>Why it stays light</h2>
+        <ul>
+          <li>
+            <strong>Plain native tray:</strong> Runs without a UI framework loaded so Windows idle
+            memory stays at 1.2 MiB.
+          </li>
+          <li>
+            <strong>Separate GPUI editor:</strong> Launches only when you edit and exits on close,
+            returning memory immediately.
+          </li>
+          <li>
+            <strong>Offline and focused:</strong> No account, no telemetry, and no cloud suite; add
+            an after-capture hook if you want uploads.
+          </li>
+          <li>
+            <strong>Free and open source:</strong> Licensed under AGPLv3 with updates focused on bug
+            fixes, latency, and small daily polish.
+          </li>
+        </ul>
       </section>
 
       <RelatedLinks
         links={[
           { href: '/install/', label: 'Download and install for Windows, macOS, or Linux' },
           { href: '/features/', label: 'Explore capture, annotation, OCR, and hooks' },
-          { href: '/benchmarks/', label: 'Inspect all benchmark tables and raw methodology' },
+          { href: '/benchmarks/', label: 'Inspect all benchmark tables and methodology' },
           { href: '/docs/', label: 'Read the full reference documentation', useAnchor: true },
         ]}
       />

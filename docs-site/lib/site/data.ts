@@ -40,14 +40,10 @@ export const PRIMARY_NAV: NavItem[] = [
     href: '/features/',
     label: 'Features',
     toc: [
-      { id: 'preview', label: 'Interactive preview' },
-      { id: 'capture', label: 'Capture screen' },
-      { id: 'quick-actions', label: 'Quick actions' },
+      { id: 'capture', label: 'Capture' },
       { id: 'editor', label: 'Annotation editor' },
-      { id: 'ocr', label: 'Text recognition' },
-      { id: 'after-capture', label: 'After-capture hook' },
-      { id: 'settings', label: 'Settings' },
-      { id: 'shortcuts', label: 'Keyboard shortcuts' },
+      { id: 'workflow', label: 'OCR and automation' },
+      { id: 'shortcuts', label: 'Shortcuts and config' },
     ],
   },
   {
@@ -58,7 +54,7 @@ export const PRIMARY_NAV: NavItem[] = [
       { id: 'tables', label: 'Full measurements' },
       { id: 'methodology', label: 'Methodology' },
       { id: 'tool-notes', label: 'Tool notes' },
-      { id: 'scope', label: 'What is not measured' },
+      { id: 'scope', label: 'Scope limits' },
     ],
   },
 ];
@@ -740,19 +736,19 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'What is enquadre?',
         answer: [
-          'Enquadre is a free, offline screenshot tool for Windows, macOS, and Linux written in Rust. Press a shortcut, drag a region or click a window, then copy, save, extract text, or mark it up in a separate editor window.',
+          'A free, offline Rust screenshot tool for Windows, macOS, and Linux with instant capture, a separate GPUI annotation editor, and offline OCR.',
         ],
       },
       {
         question: 'Is enquadre free and open source?',
         answer: [
-          'Yes. Enquadre is free and open source under the GNU Affero General Public License, version 3 only (AGPLv3), with no paid tiers, license nags, or feature walls across Windows, macOS, and Linux.',
+          'Yes, licensed under AGPLv3 with no paid tiers, license nags, or feature locks.',
         ],
       },
       {
         question: 'Will you add screen recording, cloud storage, or AI features?',
         answer: [
-          'No. A screenshot tool does not need a roadmap full of gimmicks. Updates fix bugs, reduce latency or memory use, and add small quality-of-life refinements while keeping the app focused on capturing and annotating screenshots.',
+          'No. Updates stay focused on bug fixes, lower latency, smaller binaries, and small daily polish.',
         ],
       },
     ],
@@ -764,22 +760,19 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'How does enquadre idle at 1.2 MiB on Windows?',
         answer: [
-          'The tray process is written in plain native code (Win32 on Windows, AppKit on macOS, native X11 and Wayland bindings on Linux) with no UI framework loaded while waiting for your shortcut.',
-          'The GPUI annotation editor and settings window spawn as separate child processes from the same executable and exit the moment you close them, leaving nothing behind in RAM.',
+          'The tray runs in plain native OS code with no UI framework loaded, and the GPUI editor spawns as a separate process that exits when closed.',
         ],
       },
       {
         question: 'How were the benchmarks measured?',
         answer: [
-          'Each tool ran alone at default settings on the same machine per platform. A test harness fills the screen with a known pattern and a frame-changing square, triggers the tool shortcut 21 times after a 3-minute idle period, and stops the clock when the frozen screenshot appears on screen.',
-          'All harness scripts and raw JSON measurements live in the bench directory of the repository so anyone can inspect or reproduce them.',
+          'Each tool ran alone on one machine per OS for 21 shortcut presses after 3 minutes idle, stopping the clock when a frame-changing test square froze. All scripts and raw logs live in bench/.',
         ],
       },
       {
         question: 'Where does enquadre not rank outright first?',
         answer: [
-          'On Windows (enquadre 0.1.9 against 12 other tools), enquadre ranks #1 on capture latency (64.8 ms), first press (93.4 ms), idle memory (1.2 MiB), memory while editing (28.3 MiB), memory after closing the editor (2.0 MiB), installer download (1.9 MB), and installed folder size (4.0 MiB).',
-          'On Windows editor-open time, treat enquadre and ksnip as a tie. Their lower middle warm samples were 29.8 ms and 30.7 ms, while averaging the two middle samples gives 30.80 ms and 30.75 ms, respectively. XerahS completed 9 of 11 editor opens and is left unranked.',
+          'On Windows (0.1.9 vs. 12 tools), enquadre ranks #1 on capture latency, first press, idle/edit/post-close RAM, download, and disk size, and ties ksnip on editor-open time (29.8 ms vs. 30.7 ms lower middle; 30.80 ms vs. 30.75 ms average of the two middle samples; XerahS completed 9 of 11 opens and is unranked).',
         ],
       },
     ],
@@ -791,19 +784,19 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'Does enquadre send telemetry or upload captures?',
         answer: [
-          'No. Enquadre runs offline by default, requires no account, and never uploads images or collects analytics.',
+          'No. Enquadre runs offline by default with no account, analytics, or built-in uploads.',
         ],
       },
       {
         question: 'How do update checks work?',
         answer: [
-          'Direct installs check GitHub Releases once a day and only notify you when a new version is published. Enquadre never downloads or installs updates by itself, and package-manager installs skip update checks completely.',
+          'Direct installs check GitHub Releases once a day and only notify you; package-manager installs skip checks completely.',
         ],
       },
       {
-        question: 'How do I upload screenshots automatically to my own host?',
+        question: 'How do I upload screenshots to my own host?',
         answer: [
-          'Configure an after-capture shell command in Settings or settings.txt using {file} as the image path placeholder, for example: after curl -s -F file=@{file} https://example.com/upload. Whenever the command prints an http or https URL, enquadre puts that link on your clipboard automatically.',
+          'Add an after command in Settings or settings.txt using {file} as the image path; any http or https URL printed to stdout copies to your clipboard.',
         ],
       },
     ],
@@ -815,25 +808,25 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'Why is Ctrl+PrtSc the default on Windows instead of Print Screen?',
         answer: [
-          'Windows 11 reserves the bare Print Screen key for Snipping Tool by default. To bind Print Screen alone, turn off "Use the Print screen key to open screen capture" in Windows Settings > Accessibility > Keyboard, then assign Print Screen inside Enquadre Settings.',
+          'Windows 11 reserves bare Print Screen for Snipping Tool. Turn that off in Settings > Accessibility > Keyboard if you want to bind bare Print Screen in Enquadre.',
         ],
       },
       {
         question: 'Why does Windows SmartScreen warn on first launch?',
         answer: [
-          'The Windows binary is not signed with a paid Authenticode certificate, so SmartScreen may ask you to confirm on the first run. You can verify every download against SHA256SUMS.txt on GitHub Releases or build directly from source with Cargo.',
+          'The Windows executable has no paid Authenticode signature. Verify downloads with SHA256SUMS.txt or build from source with Cargo.',
         ],
       },
       {
         question: 'Does enquadre work on Wayland?',
         answer: [
-          'Yes. Because Wayland does not grant global shortcuts to desktop applications, bind Enquadre --capture (or --capture --copy and --capture --save for quick actions) in your desktop keyboard settings. The welcome window and Settings both provide a Copy command button tailored to your install.',
+          'Yes. Bind Enquadre --capture (or --copy / --save) in your desktop keyboard settings; Settings includes a one-click Copy command button.',
         ],
       },
       {
         question: 'How does offline OCR work?',
         answer: [
-          'Press Ctrl+Shift+C (Cmd+Shift+C on macOS) in the editor to copy text from the screenshot. Enquadre supports built-in system OCR (Windows.Media.Ocr, macOS Vision, and Tesseract on Linux when installed) as well as an optional one-time offline PaddleOCR download (about 32 MB) for stronger multi-language recognition.',
+          'Press Ctrl+Shift+C (Cmd+Shift+C on macOS) in the editor to copy text using system OCR or an optional 32 MB offline PaddleOCR download.',
         ],
       },
     ],

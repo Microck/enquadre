@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import type { Metadata } from 'next';
 import { CopyCommand, RelatedLinks } from '@/components/site/SitePrimitives';
 import {
@@ -26,16 +25,16 @@ export default function InstallPage() {
         </p>
       </header>
 
-      <p>
-        Download the build for your system below or browse{' '}
+      <p className="docs-note">
+        Browse{' '}
         <a href={LATEST_RELEASE_URL} target="_blank" rel="noopener noreferrer">
           GitHub Releases
-        </a>
-        . Every release includes{' '}
+        </a>{' '}
+        or verify checksums with{' '}
         <a href={releaseAssetUrl('SHA256SUMS.txt')} target="_blank" rel="noopener noreferrer">
           SHA256SUMS.txt
-        </a>{' '}
-        so you can verify file hashes before running the package.
+        </a>
+        .
       </p>
 
       <section id="downloads">
@@ -68,11 +67,9 @@ export default function InstallPage() {
 
       <section id="windows">
         <h2>Windows</h2>
-        <p>
-          Run the installer for a per-user install under <code>%LOCALAPPDATA%\Programs\Enquadre</code>{' '}
-          with Start menu and uninstall entries and no admin rights required, or extract the
-          portable zip to any folder and run <code>Enquadre.exe</code>. Both copies store settings
-          in <code>%LOCALAPPDATA%\Enquadre</code>.
+        <p className="docs-note">
+          Per-user installer (no admin rights) or portable zip; both save settings in{' '}
+          <code>%LOCALAPPDATA%\Enquadre</code>.
         </p>
 
         <div className="download-list">
@@ -87,23 +84,20 @@ export default function InstallPage() {
           ))}
         </div>
 
-        <p className="docs-note">
-          The Windows executable has no paid code signature, so SmartScreen may ask you to confirm
-          the first launch. The default shortcut is <code>Ctrl+PrtSc</code> because Windows 11
-          assigns bare Print Screen to Snipping Tool. To bind Print Screen alone, turn off{' '}
-          <strong>Use the Print screen key to open screen capture</strong> under{' '}
-          <strong>Settings &gt; Accessibility &gt; Keyboard</strong>, then assign Print Screen in
-          Enquadre Settings.
-        </p>
+        <ul className="compact-notes">
+          <li>Unsigned binary, so SmartScreen may prompt once on first run.</li>
+          <li>
+            Uses <code>Ctrl+PrtSc</code> because Windows 11 reserves bare Print Screen for Snipping
+            Tool.
+          </li>
+        </ul>
       </section>
 
       <section id="macos">
         <h2>macOS</h2>
-        <p>
-          Download the signed and notarized disk image for your Mac, open it, and drag{' '}
-          <code>Enquadre.app</code> to Applications. On first launch, click{' '}
-          <strong>Allow...</strong> in the welcome window to grant Screen Recording permission so
-          captures include open windows rather than only the wallpaper.
+        <p className="docs-note">
+          Signed and notarized disk image; drag <code>Enquadre.app</code> to Applications and grant
+          Screen Recording on first capture.
         </p>
 
         <div className="download-list">
@@ -121,9 +115,9 @@ export default function InstallPage() {
 
       <section id="linux">
         <h2>Linux</h2>
-        <p>
-          Linux packages target glibc 2.39 or later (matching Ubuntu 24.04) on amd64 and arm64.
-          Choose an AppImage, a user Flatpak bundle, or a portable <code>.tar.xz</code> archive.
+        <p className="docs-note">
+          Targets glibc 2.39+ (Ubuntu 24.04) on amd64 and arm64 via AppImage, Flatpak, or{' '}
+          <code>.tar.xz</code>.
         </p>
 
         <div className="download-list">
@@ -152,52 +146,37 @@ flatpak run dev.micr.enquadre`}
           label="Copy AppImage commands"
         />
 
-        <p className="docs-note">
-          The tray requires a StatusNotifierItem host such as KDE, XFCE, Cinnamon, or GNOME with
-          the AppIndicator extension. On Wayland, bind <code>Enquadre --capture</code> in your
-          desktop keyboard settings (the welcome window copies the exact command for your install).
-          See the <a href="/docs/linux/">Linux documentation</a> for Flatpak folder overrides and
-          Tesseract OCR setup.
-        </p>
+        <ul className="compact-notes">
+          <li>Tray needs a StatusNotifierItem host (KDE, XFCE, Cinnamon, or GNOME AppIndicator).</li>
+          <li>
+            On Wayland, bind <code>Enquadre --capture</code> in desktop keyboard settings (see{' '}
+            <a href="/docs/linux/">Linux docs</a>).
+          </li>
+        </ul>
       </section>
 
       <section id="package-managers">
         <h2>Package managers</h2>
-        <p>
-          Every GitHub release attaches a ready-to-use Scoop manifest (<code>enquadre.json</code>)
-          for Windows and a Homebrew cask (<code>enquadre.rb</code>) for macOS alongside the
-          release archives. Both templates live in{' '}
-          <a href={`${REPO_URL}/tree/main/packaging`} target="_blank" rel="noopener noreferrer">
-            packaging/
-          </a>
-          , and the generated manifests for v{VERSION} are attached to{' '}
+        <p className="docs-note">
+          Scoop (<code>enquadre.json</code>) and Homebrew (<code>enquadre.rb</code>) manifests are
+          attached to{' '}
           <a href={RELEASE_TAG_URL} target="_blank" rel="noopener noreferrer">
             release v{VERSION}
-          </a>
-          .
-        </p>
-        <p className="docs-note">
-          Package-manager installs skip automatic update notifications and defer updates to your
-          package manager.
+          </a>{' '}
+          and skip built-in update checks.
         </p>
       </section>
 
       <section id="first-launch">
         <h2>First launch</h2>
-        <p>
-          The first run opens a compact welcome window where every change saves immediately. Click
-          the shortcut key caps to bind a different combination, and leave{' '}
-          <strong>Start at login</strong> turned on if you want enquadre ready in your tray after a
-          restart.
+        <p className="docs-note">
+          The welcome window saves every setting immediately; click the key caps to rebind your
+          shortcut or toggle <strong>Start at login</strong>.
         </p>
       </section>
 
       <section id="build-from-source">
         <h2>Build from source</h2>
-        <p>
-          Enquadre is a single Rust crate. Install Rust with <code>rustup</code> and compile a
-          release binary locally:
-        </p>
         <CopyCommand
           command={`git clone ${REPO_URL}.git
 cd enquadre
@@ -205,9 +184,8 @@ cargo build --release --locked`}
           label="Copy build commands"
         />
         <p className="docs-note">
-          Use <code>--profile dist</code> to reproduce the size-optimized release binaries. Full
-          platform prerequisites (MSVC, Xcode tools, and Linux GPUI libraries) are documented in
-          the <a href="/docs/building/">build guide</a>.
+          Use <code>--profile dist</code> for release sizing; platform prerequisites are in the{' '}
+          <a href="/docs/building/">build guide</a>.
         </p>
       </section>
 

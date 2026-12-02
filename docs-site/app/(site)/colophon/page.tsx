@@ -25,13 +25,13 @@ export default function ColophonPage() {
         <p className="tagline">Tools, credits, and licensing behind enquadre</p>
       </header>
 
-      <p>
-        Enquadre is a single Rust crate built by{' '}
+      <p className="docs-note">
+        Built by{' '}
         <a href="https://github.com/Microck" target="_blank" rel="noopener noreferrer">
           Microck
-        </a>
-        . The tray stays in plain native OS code so idle memory stays low, while the annotation
-        editor and settings window run as short-lived GPUI processes that exit when closed.
+        </a>{' '}
+        as one Rust crate: native OS code for the tray, short-lived GPUI processes for the editor
+        and settings.
       </p>
 
       <div className="colophon-table">

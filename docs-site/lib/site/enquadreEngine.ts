@@ -228,9 +228,9 @@ export const FRAME_PRESETS: FramePreset[] = [
   },
 ];
 
-// Desktop scene logical resolution (16:9-ish compact workspace matching enquadre's hero scene).
+// Shared logical stage resolution so Capture screen and Annotation editor match 1:1 in size.
 export const DESKTOP_W = 820;
-export const DESKTOP_H = 440;
+export const DESKTOP_H = 496;
 
 export interface SnapTarget {
   id: string;
@@ -240,13 +240,13 @@ export interface SnapTarget {
 
 // Ordered innermost-first so hover/click snaps to inner panes first, matching src/selector.rs.
 export const DESKTOP_SNAP_TARGETS: SnapTarget[] = [
-  { id: 'docs-table', label: 'Benchmark table pane', rect: { x: 48, y: 120, w: 468, h: 196 } },
-  { id: 'docs-win', label: 'Enquadre Docs window', rect: { x: 30, y: 36, w: 504, h: 356 } },
-  { id: 'term-body', label: 'Terminal pane', rect: { x: 560, y: 98, w: 222, h: 204 } },
-  { id: 'term-win', label: 'settings.toml window', rect: { x: 552, y: 66, w: 238, h: 244 } },
+  { id: 'docs-table', label: 'Benchmark table pane', rect: { x: 48, y: 140, w: 468, h: 196 } },
+  { id: 'docs-win', label: 'Enquadre Docs window', rect: { x: 30, y: 56, w: 504, h: 356 } },
+  { id: 'term-body', label: 'Terminal pane', rect: { x: 560, y: 118, w: 222, h: 204 } },
+  { id: 'term-win', label: 'settings.txt window', rect: { x: 552, y: 86, w: 238, h: 244 } },
 ];
 
-export const DEFAULT_CAPTURE_RECT: Rect = { x: 48, y: 120, w: 468, h: 196 };
+export const DEFAULT_CAPTURE_RECT: Rect = { x: 48, y: 140, w: 468, h: 196 };
 
 export interface DesktopOcrRegion {
   rect: Rect;
@@ -255,18 +255,18 @@ export interface DesktopOcrRegion {
 
 // Text lines painted onto the mock desktop so OCR extracts what is actually inside a capture.
 export const DESKTOP_OCR_REGIONS: DesktopOcrRegion[] = [
-  { rect: { x: 48, y: 80, w: 300, h: 28 }, text: 'Windows capture latency (0.1.9)' },
-  { rect: { x: 48, y: 120, w: 468, h: 32 }, text: 'Tool | Capture | First press | Idle RAM' },
-  { rect: { x: 48, y: 154, w: 468, h: 32 }, text: 'enquadre 0.1.9 | 64.8 ms | 93.4 ms | 1.2 MiB' },
-  { rect: { x: 48, y: 188, w: 468, h: 32 }, text: 'ksnip 1.10 | 120.6 ms | 372.4 ms | 10.0 MiB' },
-  { rect: { x: 48, y: 222, w: 468, h: 32 }, text: 'Snipaste 2.11 | 135.6 ms | 283.1 ms | 18.2 MiB' },
-  { rect: { x: 48, y: 256, w: 468, h: 32 }, text: 'Flameshot 15.0 | 136.1 ms | 162.8 ms | 6.0 MiB' },
-  { rect: { x: 48, y: 290, w: 468, h: 26 }, text: 'ShareX 22.5 | 194.1 ms | 653.9 ms | 29.6 MiB' },
-  { rect: { x: 562, y: 112, w: 218, h: 24 }, text: 'shortcut Ctrl+PrtSc' },
-  { rect: { x: 562, y: 138, w: 218, h: 24 }, text: 'snap_windows true' },
-  { rect: { x: 562, y: 164, w: 218, h: 24 }, text: 'magnifier true' },
-  { rect: { x: 562, y: 190, w: 218, h: 24 }, text: 'ocr_engine system' },
-  { rect: { x: 562, y: 216, w: 218, h: 24 }, text: 'after upload.sh {file}' },
+  { rect: { x: 48, y: 100, w: 300, h: 28 }, text: 'Windows capture latency (0.1.9)' },
+  { rect: { x: 48, y: 140, w: 468, h: 32 }, text: 'Tool | Capture | First press | Idle RAM' },
+  { rect: { x: 48, y: 174, w: 468, h: 32 }, text: 'enquadre 0.1.9 | 64.8 ms | 93.4 ms | 1.2 MiB' },
+  { rect: { x: 48, y: 208, w: 468, h: 32 }, text: 'ksnip 1.10 | 120.6 ms | 372.4 ms | 10.0 MiB' },
+  { rect: { x: 48, y: 242, w: 468, h: 32 }, text: 'Snipaste 2.11 | 135.6 ms | 283.1 ms | 18.2 MiB' },
+  { rect: { x: 48, y: 276, w: 468, h: 32 }, text: 'Flameshot 15.0 | 136.1 ms | 162.8 ms | 6.0 MiB' },
+  { rect: { x: 48, y: 310, w: 468, h: 26 }, text: 'ShareX 22.5 | 194.1 ms | 653.9 ms | 29.6 MiB' },
+  { rect: { x: 562, y: 132, w: 218, h: 24 }, text: 'shortcut Ctrl+PrtSc' },
+  { rect: { x: 562, y: 158, w: 218, h: 24 }, text: 'snap_windows true' },
+  { rect: { x: 562, y: 184, w: 218, h: 24 }, text: 'magnifier true' },
+  { rect: { x: 562, y: 210, w: 218, h: 24 }, text: 'ocr_engine system' },
+  { rect: { x: 562, y: 236, w: 218, h: 24 }, text: 'after upload.sh {file}' },
 ];
 
 export function extractOcrForRect(captureRect: Rect): string {
@@ -342,46 +342,46 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
   ctx.shadowBlur = 24;
   ctx.shadowOffsetY = 8;
-  roundRectPath(ctx, 30, 36, 504, 356, 9);
+  roundRectPath(ctx, 30, 56, 504, 356, 9);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
   ctx.restore();
 
   ctx.save();
-  roundRectPath(ctx, 30, 36, 504, 356, 9);
+  roundRectPath(ctx, 30, 56, 504, 356, 9);
   ctx.clip();
 
   // Titlebar
   ctx.fillStyle = '#ececee';
-  ctx.fillRect(30, 36, 504, 30);
+  ctx.fillRect(30, 56, 504, 30);
   ctx.fillStyle = '#3f3f46';
   ctx.font = '500 12px Inter, system-ui, sans-serif';
-  ctx.fillText('enquadre - Benchmarks', 44, 55);
+  ctx.fillText('enquadre - Benchmarks', 44, 75);
   // Subtle Win32 caption glyphs on the right
   ctx.strokeStyle = '#71717a';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.moveTo(466, 51);
-  ctx.lineTo(476, 51);
+  ctx.moveTo(466, 71);
+  ctx.lineTo(476, 71);
   ctx.stroke();
-  ctx.strokeRect(490, 47, 9, 8);
+  ctx.strokeRect(490, 67, 9, 8);
   ctx.beginPath();
-  ctx.moveTo(513, 47);
-  ctx.lineTo(521, 55);
-  ctx.moveTo(521, 47);
-  ctx.lineTo(513, 55);
+  ctx.moveTo(513, 67);
+  ctx.lineTo(521, 75);
+  ctx.moveTo(521, 67);
+  ctx.lineTo(513, 75);
   ctx.stroke();
 
   // Window body heading
   ctx.fillStyle = '#18181b';
   ctx.font = '600 16px Inter, system-ui, sans-serif';
-  ctx.fillText('Windows capture latency (0.1.9)', 48, 96);
+  ctx.fillText('Windows capture latency (0.1.9)', 48, 116);
   ctx.fillStyle = '#71717a';
   ctx.font = '400 11.5px Inter, system-ui, sans-serif';
-  ctx.fillText('Ryzen 5 5600X · 239 Hz · Median of presses 2 to 21', 48, 112);
+  ctx.fillText('Ryzen 5 5600X · 239 Hz · Median of presses 2 to 21', 48, 132);
 
-  // Inner snap-target table pane (x=48, y=120, w=468, h=196)
-  roundRectPath(ctx, 48, 120, 468, 196, 7);
+  // Inner snap-target table pane (x=48, y=140, w=468, h=196)
+  roundRectPath(ctx, 48, 140, 468, 196, 7);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
   ctx.strokeStyle = '#e4e1e5';
@@ -399,7 +399,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
 
   const rowH = 32.5;
   rows.forEach((row, idx) => {
-    const ry = 120 + idx * rowH;
+    const ry = 140 + idx * rowH;
     if (idx === 0) {
       ctx.fillStyle = '#f2f0f2';
       ctx.fillRect(49, ry + 1, 466, rowH - 1);
@@ -432,11 +432,11 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   // Bottom status line inside docs window
   ctx.fillStyle = '#71717a';
   ctx.font = '400 11px Inter, system-ui, sans-serif';
-  ctx.fillText('Click any pane to snap, or drag a custom region.', 48, 344);
+  ctx.fillText('Click any pane to snap, or drag a custom region.', 48, 364);
   ctx.fillStyle = '#a43459';
-  ctx.fillRect(48, 358, 130, 4);
+  ctx.fillRect(48, 378, 130, 4);
   ctx.fillStyle = '#e4e1e5';
-  ctx.fillRect(184, 358, 332, 4);
+  ctx.fillRect(184, 378, 332, 4);
   ctx.restore();
 
   // ---- Window 2: Dark terminal / config window ----
@@ -444,26 +444,26 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
   ctx.shadowBlur = 24;
   ctx.shadowOffsetY = 8;
-  roundRectPath(ctx, 552, 66, 238, 244, 9);
+  roundRectPath(ctx, 552, 86, 238, 244, 9);
   ctx.fillStyle = '#1c1c1f';
   ctx.fill();
   ctx.restore();
 
   ctx.save();
-  roundRectPath(ctx, 552, 66, 238, 244, 9);
+  roundRectPath(ctx, 552, 86, 238, 244, 9);
   ctx.clip();
   ctx.strokeStyle = 'rgba(128, 128, 138, 0.25)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
   ctx.fillStyle = '#26262a';
-  ctx.fillRect(552, 66, 238, 28);
+  ctx.fillRect(552, 86, 238, 28);
   ctx.fillStyle = '#d4d4d8';
   ctx.font = '500 11.5px "JetBrains Mono", monospace';
-  ctx.fillText('settings.txt', 564, 84);
+  ctx.fillText('settings.txt', 564, 104);
 
-  // Inner pane background (x=560, y=98, w=222, h=204)
-  roundRectPath(ctx, 560, 98, 222, 204, 6);
+  // Inner pane background (x=560, y=118, w=222, h=204)
+  roundRectPath(ctx, 560, 118, 222, 204, 6);
   ctx.fillStyle = '#141417';
   ctx.fill();
 
@@ -478,7 +478,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
 
   ctx.font = '400 11px "JetBrains Mono", monospace';
   cfgLines.forEach(([k, v, isBool], i) => {
-    const ly = 122 + i * 26;
+    const ly = 142 + i * 26;
     ctx.fillStyle = '#ababb4';
     ctx.fillText(k, 570, ly);
     const kw = ctx.measureText(k + ' ').width;
@@ -489,7 +489,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   // Mini tray hint at bottom of terminal pane
   ctx.fillStyle = '#55555f';
   ctx.font = '400 10px "JetBrains Mono", monospace';
-  ctx.fillText('# idle: 1.2 MiB (Win32 tray)', 570, 286);
+  ctx.fillText('# idle: 1.2 MiB (Win32 tray)', 570, 306);
   ctx.restore();
 
   // ---- Subtle OS taskbar at bottom of frozen desktop ----
