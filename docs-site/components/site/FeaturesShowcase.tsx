@@ -301,7 +301,7 @@ export function EditorVisualGrid() {
           >
             <div className="feat-frame-shot">
               <div className="feat-frame-shot-bar">
-                <span>enquadre 0.1.9</span>
+                <span>enquadre 0.1.9 · Windows</span>
                 <span className="feat-frame-fmt">{exportFmt}</span>
               </div>
               <div className="feat-frame-shot-row">
@@ -364,6 +364,7 @@ export function WorkflowVisualGrid() {
       <div className="feat-card">
         <div className="feat-stage feat-stage-dots">
           <div className="feat-ocr-visual">
+            <div className="feat-ocr-caption">Windows benchmark (0.1.9)</div>
             <div className="feat-ocr-line is-scanned">
               <span>enquadre 0.1.9</span>
               <span>64.8 ms</span>

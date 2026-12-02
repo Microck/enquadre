@@ -1617,6 +1617,19 @@ export function CaptureDemo() {
   const zoomPercent = Math.round((zoom ?? 1) * 100);
 
   const switchMode = (nextMode: 'capture' | 'editor') => {
+    if (nextMode === mode) return;
+    if (!autoPlaying) {
+      // Preserve the user's manual selection, drawings, and undo history when switching tabs.
+      if (nextMode === 'editor' && !capturedCanvasRef.current && desktopBitmapRef.current) {
+        capturedCanvasRef.current = cropDesktopCanvas(
+          desktopBitmapRef.current,
+          captureRect,
+          DESKTOP_SCALE
+        );
+      }
+      setMode(nextMode);
+      return;
+    }
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1750,13 +1763,14 @@ export function CaptureDemo() {
               />
             ) : null}
 
-            {/* Exact src/chrome.rs::badge */}
+            {/* Exact src/chrome.rs::badge (scaled to exported pixel dimensions) */}
             {activeStageRect && activeLogicalRect && badgePos ? (
               <div
                 className="enq-panel enq-size-badge"
                 style={{ transform: `translate(${badgePos.x}px, ${badgePos.y}px)` }}
               >
-                {Math.round(activeLogicalRect.w)} × {Math.round(activeLogicalRect.h)}
+                {Math.round(activeLogicalRect.w * DESKTOP_SCALE)} ×{' '}
+                {Math.round(activeLogicalRect.h * DESKTOP_SCALE)}
               </div>
             ) : null}
 
@@ -2364,17 +2378,22 @@ export function CaptureDemo() {
                 </div>
               </div>
 
-              {/* Composed screenshot canvas auto-fitted inside the fixed viewport */}
+              {/* Composed screenshot canvas auto-fitted inside the fixed viewport, scrollable when zoomed */}
               <div className="enq-ed-canvas-wrap">
-                <div
-                  className="enq-ed-canvas-box"
-                  style={{
-                    transform: zoom !== null ? `scale(${zoom})` : undefined,
-                  }}
-                >
+                <div className="enq-ed-canvas-box">
                   <canvas
                     ref={editorCanvasRef}
                     className={`enq-ed-canvas${tool === 'select' || tool === 'frame' ? '' : ' is-crosshair'}`}
+                    style={
+                      zoom !== null
+                        ? {
+                            maxWidth: 'none',
+                            maxHeight: 'none',
+                            width: Math.max(120, Math.round(outputDims.w * 0.65 * zoom)),
+                            height: 'auto',
+                          }
+                        : undefined
+                    }
                     onPointerDown={onEditorCanvasDown}
                     onPointerMove={onEditorCanvasMove}
                     onPointerUp={onEditorCanvasUp}

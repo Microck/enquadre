@@ -736,7 +736,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'What is enquadre?',
         answer: [
-          'A free, offline Rust screenshot tool for Windows, macOS, and Linux with instant capture, a separate GPUI annotation editor, and offline OCR.',
+          'A free, offline Rust screenshot tool for Windows, macOS, and Linux with region and window capture, a separate GPUI annotation editor, and offline OCR.',
         ],
       },
       {

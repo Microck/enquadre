@@ -50,15 +50,15 @@ export default function BenchmarksPage() {
             bench/
           </a>
           :{' '}
-          <a href={`${REPO_URL}/blob/main/bench/latency/run-record.md`} target="_blank" rel="noopener noreferrer">
+          <a href={`${REPO_URL}/blob/main/bench/windows-v019/run-record.md`} target="_blank" rel="noopener noreferrer">
             Windows
           </a>
           ,{' '}
-          <a href={`${REPO_URL}/blob/main/bench/mac-latency/run-record.md`} target="_blank" rel="noopener noreferrer">
+          <a href={`${REPO_URL}/blob/main/bench/run-mac-2/run-record.md`} target="_blank" rel="noopener noreferrer">
             macOS
           </a>
           ,{' '}
-          <a href={`${REPO_URL}/blob/main/bench/linux-latency/run-record.md`} target="_blank" rel="noopener noreferrer">
+          <a href={`${REPO_URL}/tree/main/bench/run-linux-2`} target="_blank" rel="noopener noreferrer">
             Linux
           </a>
           , and{' '}
