@@ -1,6 +1,11 @@
 import './site.css';
 import { Inter, JetBrains_Mono } from 'next/font/google';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
+
+export const viewport: Viewport = {
+  themeColor: '#131315',
+  colorScheme: 'dark',
+};
 import type { ReactNode } from 'react';
 import { SiteShell } from '@/components/site/SiteShell';
 

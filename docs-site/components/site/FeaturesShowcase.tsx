@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, Terminal } from 'lucide-react';
 
 type TabKey = 'snap' | 'annotate' | 'ocr' | 'hook' | 'quick';
 
@@ -10,7 +9,7 @@ const TABS: { key: TabKey; label: string; caption: string }[] = [
     key: 'snap',
     label: 'Snap and region',
     caption:
-      'Hover over any window or inner pane to highlight it, click to snap, or drag a custom region with a pixel magnifier.',
+      'Hover over any window or inner pane to highlight it with the 1 px #e07a95 outline, click to snap, or drag a custom region with the pixel magnifier.',
   },
   {
     key: 'annotate',
@@ -37,6 +36,22 @@ const TABS: { key: TabKey; label: string; caption: string }[] = [
       'Quick copy and quick save skip the floating bar and finish the moment you release the mouse button. Add a 1 to 10 second delay to capture open menus.',
   },
 ];
+
+function MaskIcon({ name, size = 15, color }: { name: string; size?: number; color?: string }) {
+  return (
+    <span
+      className="app-ic"
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        color,
+        WebkitMaskImage: `url(/app-icons/${name})`,
+        maskImage: `url(/app-icons/${name})`,
+      }}
+    />
+  );
+}
 
 export function FeaturesShowcase() {
   const [active, setActive] = useState<TabKey>('snap');
@@ -66,88 +81,94 @@ export function FeaturesShowcase() {
         <div
           style={{
             padding: '18px',
-            background: active === 'annotate' ? '#131315' : '#f6f5f4',
-            color: active === 'annotate' ? '#fafafa' : '#333333',
+            background: '#171719',
+            color: '#fafafa',
             display: 'flex',
             flexDirection: 'column',
-            justifyContent: 'flex-start',
             gap: '14px',
           }}
         >
           {active === 'snap' ? (
             <>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                {(['pane', 'window', 'region'] as const).map((target) => (
-                  <button
-                    key={target}
-                    type="button"
-                    onClick={() => setSnappedTarget(target)}
-                    style={{
-                      padding: '4px 10px',
-                      borderRadius: '6px',
-                      fontSize: '12px',
-                      fontWeight: 500,
-                      background: snappedTarget === target ? '#111111' : '#ffffff',
-                      color: snappedTarget === target ? '#ffffff' : '#555555',
-                      border: '1px solid rgba(0,0,0,0.08)',
-                    }}
-                  >
-                    {target === 'pane'
-                      ? 'Inner pane'
-                      : target === 'window'
-                        ? 'Full window'
-                        : 'Custom region'}
-                  </button>
-                ))}
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  {(['pane', 'window', 'region'] as const).map((target) => (
+                    <button
+                      key={target}
+                      type="button"
+                      onClick={() => setSnappedTarget(target)}
+                      className={`enq-opt-chip${snappedTarget === target ? ' is-on' : ''}`}
+                    >
+                      {target === 'pane'
+                        ? 'Inner pane'
+                        : target === 'window'
+                          ? 'Full window'
+                          : 'Custom region'}
+                    </button>
+                  ))}
+                </div>
+                <span
+                  className="enq-panel"
+                  style={{
+                    height: 24,
+                    padding: '0 8px',
+                    borderRadius: 7,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    fontFamily: 'var(--docs-mono)',
+                    fontSize: 12,
+                    color: '#ababb4',
+                  }}
+                >
+                  {snappedTarget === 'pane'
+                    ? '720 × 440'
+                    : snappedTarget === 'window'
+                      ? '960 × 580'
+                      : '416 × 172'}
+                </span>
               </div>
+
               <div
                 style={{
-                  background: '#ffffff',
-                  borderRadius: '8px',
-                  border:
-                    snappedTarget === 'window'
-                      ? '2px solid #a43459'
-                      : '1px solid rgba(0,0,0,0.08)',
+                  background: '#1c1c1f',
+                  borderRadius: 8,
+                  outline: snappedTarget === 'window' ? '1px solid #e07a95' : '1px solid rgba(128,128,138,0.22)',
                   padding: '12px',
                   display: 'grid',
-                  gridTemplateColumns: '90px 1fr',
+                  gridTemplateColumns: '96px 1fr',
                   gap: '10px',
                 }}
               >
                 <div
                   style={{
-                    background: '#f5f5f3',
-                    borderRadius: '5px',
+                    background: '#141417',
+                    borderRadius: 6,
                     padding: '8px',
                     fontSize: '11px',
-                    color: '#737373',
+                    color: '#82828d',
                   }}
                 >
                   Sidebar
                 </div>
                 <div
                   style={{
-                    background:
-                      snappedTarget === 'pane' ? 'rgba(164, 52, 89, 0.06)' : '#fafaf9',
-                    border:
-                      snappedTarget === 'pane'
-                        ? '1.5px solid #a43459'
-                        : '1px solid rgba(0,0,0,0.06)',
-                    borderRadius: '5px',
+                    background: '#141417',
+                    outline: snappedTarget === 'pane' ? '1px solid #e07a95' : '1px solid rgba(255,255,255,0.05)',
+                    borderRadius: 6,
                     padding: '10px',
                     position: 'relative',
                     fontSize: '12px',
                   }}
                 >
-                  <div style={{ fontWeight: 550, color: '#222', marginBottom: '4px' }}>
+                  <div style={{ fontWeight: 550, color: '#fafafa', marginBottom: 4 }}>
                     Main content pane
                   </div>
-                  <div style={{ color: '#737373', fontSize: '11px' }}>
+                  <div style={{ color: '#ababb4', fontSize: '11.5px' }}>
                     {snappedTarget === 'pane'
-                      ? 'Snapped to inner pane (720 x 440)'
+                      ? 'Snapped to innermost child pane via Win32 UIA / macOS AX.'
                       : snappedTarget === 'window'
-                        ? 'Snapped to full window (960 x 580)'
-                        : 'Dragged custom region with 1 px arrow nudging (416 x 172)'}
+                        ? 'Snapped to full window bounds.'
+                        : 'Custom drag with 1 px arrow nudging and 11 x 11 pixel loupe.'}
                   </div>
                   {snappedTarget === 'region' ? (
                     <div
@@ -155,9 +176,8 @@ export function FeaturesShowcase() {
                       style={{
                         position: 'absolute',
                         inset: '6px 14px 6px 6px',
-                        border: '1.5px dashed #a43459',
-                        background: 'rgba(164, 52, 89, 0.07)',
-                        borderRadius: '3px',
+                        outline: '1px solid #e07a95',
+                        background: 'rgba(224, 122, 149, 0.08)',
                       }}
                     />
                   ) : null}
@@ -183,6 +203,40 @@ export function FeaturesShowcase() {
                 </span>
               </div>
               <div
+                className="enq-panel"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 2,
+                  padding: 4,
+                  borderRadius: 10,
+                  overflowX: 'auto',
+                }}
+              >
+                {[
+                  ['select.svg', '1'],
+                  ['pen.svg', '2'],
+                  ['highlight.svg', '3'],
+                  ['arrow.svg', '4'],
+                  ['rectangle.svg', '5'],
+                  ['text.svg', '6'],
+                  ['redact.svg', '7'],
+                  ['crop.svg', '8'],
+                  ['frame.svg', '9'],
+                  ['spotlight.svg', ''],
+                  ['step.svg', ''],
+                ].map(([ic, num]) => (
+                  <span
+                    key={ic}
+                    className={`enq-tool-btn${ic === 'arrow.svg' ? ' is-active' : ''}`}
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    <MaskIcon name={ic} size={15} />
+                    {num ? <span className="enq-tool-num">{num}</span> : null}
+                  </span>
+                ))}
+              </div>
+              <div
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))',
@@ -195,7 +249,7 @@ export function FeaturesShowcase() {
                   ['Crop', 'Free, 1:1, 4:3, 16:9, 9:16'],
                   ['Spotlight', 'Dims outside a focus box'],
                   ['Numbered step', 'Auto-incrementing badges'],
-                  ['Frame', '10 backgrounds + shadow'],
+                  ['Frame', '10 mesh presets + shadow'],
                 ].map(([title, desc]) => (
                   <div
                     key={title}
@@ -222,18 +276,18 @@ export function FeaturesShowcase() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div
                 style={{
-                  background: '#ffffff',
-                  border: '1px solid rgba(0,0,0,0.08)',
+                  background: '#131315',
+                  border: '1px solid rgba(128,128,138,0.22)',
                   borderRadius: '8px',
                   padding: '12px',
                   fontFamily: 'var(--docs-mono)',
                   fontSize: '12px',
-                  color: '#222222',
+                  color: '#fafafa',
                 }}
               >
                 <div>enquadre 0.1.5 (Windows x64)</div>
-                <div style={{ color: '#737373' }}>Capture median: 94 ms · Idle RAM: 1.2 MB</div>
-                <div>Shortcut: Ctrl+Shift+C to copy recognized text</div>
+                <div style={{ color: '#ababb4' }}>Capture median: 94 ms · Idle RAM: 1.2 MB</div>
+                <div style={{ color: '#e07a95' }}>Shortcut: Ctrl+Shift+C to copy recognized text</div>
               </div>
               <div
                 style={{
@@ -244,7 +298,7 @@ export function FeaturesShowcase() {
                   gap: '8px',
                 }}
               >
-                <span style={{ fontSize: '12px', color: '#737373' }}>
+                <span style={{ fontSize: '12px', color: '#ababb4' }}>
                   System OCR (Windows, macOS Vision, Tesseract) or offline PaddleOCR (~32 MB)
                 </span>
                 <button
@@ -255,7 +309,7 @@ export function FeaturesShowcase() {
                     setTimeout(() => setOcrCopied(false), 1600);
                   }}
                 >
-                  {ocrCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                  <MaskIcon name={ocrCopied ? 'tick.svg' : 'scan-text.svg'} size={14} />
                   <span>{ocrCopied ? 'Copied text' : 'Simulate Ctrl+Shift+C'}</span>
                 </button>
               </div>
@@ -266,8 +320,8 @@ export function FeaturesShowcase() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div
                 style={{
-                  background: '#ffffff',
-                  border: '1px solid rgba(0,0,0,0.08)',
+                  background: '#131315',
+                  border: '1px solid rgba(128,128,138,0.22)',
                   borderRadius: '8px',
                   padding: '12px',
                   fontFamily: 'var(--docs-mono)',
@@ -277,18 +331,21 @@ export function FeaturesShowcase() {
                   gap: '8px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#737373' }}>
-                  <Terminal size={13} aria-hidden="true" />
-                  <span>settings.txt</span>
-                </div>
-                <div style={{ color: '#111111' }}>
+                <div style={{ color: '#82828d' }}>settings.txt</div>
+                <div style={{ color: '#fafafa' }}>
                   after curl -s -F file=@{'{file}'} https://files.example.com/upload
                 </div>
-                <div style={{ borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: '8px', color: '#a43459' }}>
+                <div
+                  style={{
+                    borderTop: '1px solid rgba(255,255,255,0.06)',
+                    paddingTop: '8px',
+                    color: '#e07a95',
+                  }}
+                >
                   stdout -&gt; https://files.example.com/i/20261201-capture.png (copied to clipboard)
                 </div>
               </div>
-              <div style={{ fontSize: '12px', color: '#737373' }}>
+              <div style={{ fontSize: '12px', color: '#ababb4' }}>
                 Each run receives its own temporary PNG path so concurrent captures never overwrite one another.
               </div>
             </div>
@@ -307,15 +364,7 @@ export function FeaturesShowcase() {
                     key={key}
                     type="button"
                     onClick={() => setQuickMode(key as typeof quickMode)}
-                    style={{
-                      padding: '4px 10px',
-                      borderRadius: '6px',
-                      fontSize: '12px',
-                      fontWeight: 500,
-                      background: quickMode === key ? '#111111' : '#ffffff',
-                      color: quickMode === key ? '#ffffff' : '#555555',
-                      border: '1px solid rgba(0,0,0,0.08)',
-                    }}
+                    className={`enq-opt-chip${quickMode === key ? ' is-on' : ''}`}
                   >
                     {label}
                   </button>
@@ -323,21 +372,47 @@ export function FeaturesShowcase() {
               </div>
               <div
                 style={{
-                  background: '#ffffff',
-                  border: '1px solid rgba(0,0,0,0.08)',
+                  background: '#131315',
+                  border: '1px solid rgba(128,128,138,0.22)',
                   borderRadius: '8px',
                   padding: '12px',
                   fontSize: '13px',
-                  color: '#333333',
+                  color: '#d4d4dc',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  flexWrap: 'wrap',
                 }}
               >
-                {quickMode === 'bar'
-                  ? 'Release the mouse button to reveal Copy, Save, and Edit beneath the selection. Press Enter to activate Copy or Tab to move across actions.'
-                  : quickMode === 'copy'
-                    ? 'Release the mouse button and the selection copies immediately to your clipboard with no action bar. Assign it to your main shortcut or a second chord.'
-                    : quickMode === 'save'
-                      ? 'Release the mouse button to write a timestamped PNG straight to your save folder without a file dialog. Duplicate seconds automatically get a (2) suffix.'
-                      : 'Starts a 1 to 10 second countdown beside the cursor before freezing the screen, giving you time to open dropdown menus or hover tooltips.'}
+                <span style={{ flex: 1, minWidth: 220 }}>
+                  {quickMode === 'bar'
+                    ? 'Release the mouse button to reveal Copy, Save, and Edit beneath the selection. Press Enter for Copy or Tab across buttons.'
+                    : quickMode === 'copy'
+                      ? 'Release the mouse button and the selection copies immediately to your clipboard with no action bar. Assign it to your main shortcut or a second chord.'
+                      : quickMode === 'save'
+                        ? 'Release the mouse button to write a timestamped PNG straight to your save folder without a file dialog. Duplicate seconds get a (2) suffix.'
+                        : 'Shows a 40 x 40 countdown panel beside your pointer before freezing the screen, giving you time to open dropdown menus or tooltips.'}
+                </span>
+                {quickMode === 'delay' ? (
+                  <span
+                    className="enq-panel"
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 12,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontFamily: 'var(--docs-mono)',
+                      fontSize: 18,
+                      color: '#fafafa',
+                      flexShrink: 0,
+                    }}
+                  >
+                    3
+                  </span>
+                ) : null}
               </div>
             </div>
           ) : null}
