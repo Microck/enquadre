@@ -13,7 +13,11 @@ import {
   composeDocument,
   cropDesktopCanvas,
   extractOcrForRect,
+  flipDocHorizontal,
+  getOrientedSize,
   getShapeBounds,
+  resetDocOrientationAndCrop,
+  rotateDocClockwise,
   hitTestShapes,
   isLightColor,
   markerOnRgb,
@@ -252,7 +256,7 @@ export function CaptureDemo() {
     const view = editorCanvasRef.current;
     if (!source || !view) return;
 
-    const composed = composeDocument(source, doc, tool !== 'crop');
+    const composed = composeDocument(source, doc, tool !== 'crop', tool !== 'crop');
     view.width = composed.width;
     view.height = composed.height;
     setOutputDims({ w: composed.width, h: composed.height });
@@ -815,32 +819,113 @@ export function CaptureDemo() {
     flashHeaderNotice(`Recognized ${text.split('\n').length} lines`);
   };
 
+  const enterCropTool = (currentDoc: EditorDoc = doc) => {
+    const source = capturedCanvasRef.current;
+    if (!source) return;
+    const { w, h } = getOrientedSize(source.width, source.height, currentDoc.turns);
+    setDraftCrop(
+      currentDoc.crop
+        ? { ...currentDoc.crop }
+        : {
+            x: Math.round(w * 0.08),
+            y: Math.round(h * 0.08),
+            w: Math.round(w * 0.84),
+            h: Math.round(h * 0.84),
+          }
+    );
+  };
+
+  const rotateEditorDoc = () => {
+    const source = capturedCanvasRef.current;
+    if (!source) return;
+    const next = rotateDocClockwise(doc, source.width, source.height);
+    commitDoc(() => next);
+    if (tool === 'crop') enterCropTool(next);
+  };
+
+  const flipEditorDoc = () => {
+    const source = capturedCanvasRef.current;
+    if (!source) return;
+    const next = flipDocHorizontal(doc, source.width, source.height);
+    commitDoc(() => next);
+    if (tool === 'crop') enterCropTool(next);
+  };
+
+  const resetEditorDoc = () => {
+    const source = capturedCanvasRef.current;
+    if (!source) return;
+    const next = resetDocOrientationAndCrop(doc, source.width, source.height);
+    commitDoc(() => next);
+    if (tool === 'crop') enterCropTool(next);
+  };
+
   const applyCrop = () => {
     if (!draftCrop || draftCrop.w < 16 || draftCrop.h < 16) {
       setTool('select');
       setDraftCrop(null);
       return;
     }
-    commitDoc((prev) => ({ ...prev, crop: draftCrop }));
+    const source = capturedCanvasRef.current;
+    if (source) {
+      const { w, h } = getOrientedSize(source.width, source.height, doc.turns);
+      const isWhole =
+        Math.round(draftCrop.x) <= 0 &&
+        Math.round(draftCrop.y) <= 0 &&
+        Math.round(draftCrop.w) >= w &&
+        Math.round(draftCrop.h) >= h;
+      commitDoc((prev) => ({ ...prev, crop: isWhole ? null : draftCrop }));
+    } else {
+      commitDoc((prev) => ({ ...prev, crop: draftCrop }));
+    }
     setDraftCrop(null);
     setTool('select');
   };
 
-  // Editor keyboard shortcuts (1-9, letter keys, Ctrl+Z, Ctrl+Y, Delete, ], F, 0).
+  // Editor keyboard shortcuts (Ctrl+C/S/Shift+C/Z/Y/D, 1-9, letter keys, Delete, ], F, 0, ?).
   const onEditorKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (typingText || (e.target as HTMLElement).tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && k === 'z') {
-      e.preventDefault();
-      if (e.shiftKey) redo();
-      else undo();
+    const mod = e.ctrlKey || e.metaKey;
+
+    if (mod) {
+      if (k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (k === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (k === 'c' && e.shiftKey) {
+        e.preventDefault();
+        void handleEditorOcr();
+        return;
+      }
+      if (k === 'c') {
+        e.preventDefault();
+        void handleEditorCopy();
+        return;
+      }
+      if (k === 's') {
+        e.preventDefault();
+        handleEditorSave();
+        return;
+      }
+      if (k === 'd' && selectedIdx !== null && doc.shapes[selectedIdx]) {
+        e.preventDefault();
+        const copy = { ...offsetShape(doc.shapes[selectedIdx], 16, 16), id: makeShapeId() };
+        commitDoc((prev) => ({ ...prev, shapes: [...prev.shapes, copy] }));
+        setSelectedIdx(doc.shapes.length);
+        return;
+      }
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && k === 'y') {
-      e.preventDefault();
-      redo();
-      return;
-    }
+
+    if (e.altKey) return;
+
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIdx !== null) {
       e.preventDefault();
       const idx = selectedIdx;
@@ -848,19 +933,38 @@ export function CaptureDemo() {
       setSelectedIdx(null);
       return;
     }
+    if (e.key === '?') {
+      e.preventDefault();
+      setShortcutsOpen((v) => !v);
+      setFormatMenuOpen(false);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (formatMenuOpen || shortcutsOpen) {
+        setFormatMenuOpen(false);
+        setShortcutsOpen(false);
+      } else if (tool === 'crop') {
+        setDraftCrop(null);
+        setTool('select');
+      } else {
+        setSelectedIdx(null);
+      }
+      return;
+    }
     if (e.key === ']') {
       e.preventDefault();
-      commitDoc((prev) => ({ ...prev, turns: (prev.turns + 1) % 4 }));
+      rotateEditorDoc();
       return;
     }
     if (k === 'f') {
       e.preventDefault();
-      commitDoc((prev) => ({ ...prev, flip: !prev.flip }));
+      flipEditorDoc();
       return;
     }
     if (k === '0') {
       e.preventDefault();
-      commitDoc((prev) => ({ ...prev, crop: null, turns: 0, flip: false }));
+      resetEditorDoc();
       return;
     }
     const matched = EDITOR_TOOLS.find((t) => t.numKey === e.key || t.letterKey.toLowerCase() === k);
@@ -868,15 +972,10 @@ export function CaptureDemo() {
       e.preventDefault();
       setTool(matched.id);
       if (matched.id !== 'select') setSelectedIdx(null);
-      if (matched.id === 'crop' && editorCanvasRef.current) {
-        const w = editorCanvasRef.current.width;
-        const h = editorCanvasRef.current.height;
-        setDraftCrop({
-          x: Math.round(w * 0.08),
-          y: Math.round(h * 0.08),
-          w: Math.round(w * 0.84),
-          h: Math.round(h * 0.84),
-        });
+      if (matched.id === 'crop') {
+        enterCropTool();
+      } else {
+        setDraftCrop(null);
       }
     }
   };
@@ -1302,15 +1401,8 @@ export function CaptureDemo() {
                         setTool(t.id);
                         setTypingText(null);
                         if (t.id !== 'select') setSelectedIdx(null);
-                        if (t.id === 'crop' && editorCanvasRef.current) {
-                          const w = editorCanvasRef.current.width;
-                          const h = editorCanvasRef.current.height;
-                          setDraftCrop({
-                            x: Math.round(w * 0.08),
-                            y: Math.round(h * 0.08),
-                            w: Math.round(w * 0.84),
-                            h: Math.round(h * 0.84),
-                          });
+                        if (t.id === 'crop') {
+                          enterCropTool();
                         } else {
                           setDraftCrop(null);
                         }
@@ -1327,7 +1419,7 @@ export function CaptureDemo() {
                   className="enq-tool-btn"
                   title="Rotate 90° (])"
                   aria-label="Rotate 90 degrees"
-                  onClick={() => commitDoc((prev) => ({ ...prev, turns: (prev.turns + 1) % 4 }))}
+                  onClick={rotateEditorDoc}
                 >
                   <AppIcon name="rotate.svg" size={15} />
                 </button>
@@ -1336,7 +1428,7 @@ export function CaptureDemo() {
                   className="enq-tool-btn"
                   title="Flip horizontally (F)"
                   aria-label="Flip horizontally"
-                  onClick={() => commitDoc((prev) => ({ ...prev, flip: !prev.flip }))}
+                  onClick={flipEditorDoc}
                 >
                   <AppIcon name="flip.svg" size={15} />
                 </button>
@@ -1345,9 +1437,7 @@ export function CaptureDemo() {
                   className="enq-tool-btn"
                   title="Reset crop, rotation, and flip (0)"
                   aria-label="Reset orientation and crop"
-                  onClick={() =>
-                    commitDoc((prev) => ({ ...prev, crop: null, turns: 0, flip: false }))
-                  }
+                  onClick={resetEditorDoc}
                 >
                   <AppIcon name="reset.svg" size={15} />
                 </button>

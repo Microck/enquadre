@@ -808,11 +808,98 @@ function applyFrame(inner: HTMLCanvasElement, frame: FrameState): HTMLCanvasElem
   return out;
 }
 
+export function getOrientedSize(sourceW: number, sourceH: number, turns: number): { w: number; h: number } {
+  const t = ((turns % 4) + 4) % 4;
+  return t % 2 === 1 ? { w: sourceH, h: sourceW } : { w: sourceW, h: sourceH };
+}
+
+function rotatePointCW(p: Pt, h: number): Pt {
+  return { x: h - p.y, y: p.x };
+}
+
+function rotateRectCW(r: Rect, h: number): Rect {
+  return { x: h - (r.y + r.h), y: r.x, w: r.h, h: r.w };
+}
+
+function flipPointH(p: Pt, w: number): Pt {
+  return { x: w - p.x, y: p.y };
+}
+
+function flipRectH(r: Rect, w: number): Rect {
+  return { x: w - (r.x + r.w), y: r.y, w: r.w, h: r.h };
+}
+
+function transformShape(shape: Shape, mapPt: (p: Pt) => Pt, mapRect: (r: Rect) => Rect): Shape {
+  switch (shape.kind) {
+    case 'pen':
+      return { ...shape, points: shape.points.map(mapPt) };
+    case 'arrow':
+      return { ...shape, from: mapPt(shape.from), to: mapPt(shape.to) };
+    case 'rectangle':
+    case 'highlight':
+    case 'redact':
+    case 'spotlight':
+      return { ...shape, rect: mapRect(shape.rect) };
+    case 'text':
+    case 'step':
+      return { ...shape, at: mapPt(shape.at) };
+  }
+}
+
+// Mirrors src/edit.rs::Document::rotate and keeps shapes + crop aligned in oriented space.
+export function rotateDocClockwise(doc: EditorDoc, sourceW: number, sourceH: number): EditorDoc {
+  const { h } = getOrientedSize(sourceW, sourceH, doc.turns);
+  return {
+    ...doc,
+    turns: (doc.turns + 1) % 4,
+    crop: doc.crop ? rotateRectCW(doc.crop, h) : null,
+    shapes: doc.shapes.map((s) => transformShape(s, (p) => rotatePointCW(p, h), (r) => rotateRectCW(r, h))),
+  };
+}
+
+// Mirrors src/edit.rs::Document::flip and keeps shapes + crop aligned in oriented space.
+export function flipDocHorizontal(doc: EditorDoc, sourceW: number, sourceH: number): EditorDoc {
+  const { w } = getOrientedSize(sourceW, sourceH, doc.turns);
+  const nextTurns = doc.turns % 2 === 1 ? (doc.turns + 2) % 4 : doc.turns;
+  return {
+    ...doc,
+    flip: !doc.flip,
+    turns: nextTurns,
+    crop: doc.crop ? flipRectH(doc.crop, w) : null,
+    shapes: doc.shapes.map((s) => transformShape(s, (p) => flipPointH(p, w), (r) => flipRectH(r, w))),
+  };
+}
+
+// Restores unrotated, unflipped, uncropped orientation while mapping shapes back onto the same source pixels.
+export function resetDocOrientationAndCrop(doc: EditorDoc, sourceW: number, sourceH: number): EditorDoc {
+  let shapes = doc.shapes;
+  let turns = ((doc.turns % 4) + 4) % 4;
+  // Undo clockwise turns first (since buildOrientedCanvas applies flip then rotate).
+  while (turns !== 0) {
+    const { h } = getOrientedSize(sourceW, sourceH, turns);
+    shapes = shapes.map((s) => transformShape(s, (p) => rotatePointCW(p, h), (r) => rotateRectCW(r, h)));
+    turns = (turns + 1) % 4;
+  }
+  if (doc.flip) {
+    shapes = shapes.map((s) => transformShape(s, (p) => flipPointH(p, sourceW), (r) => flipRectH(r, sourceW)));
+  }
+  return {
+    ...doc,
+    turns: 0,
+    flip: false,
+    crop: null,
+    shapes,
+  };
+}
+
 // Composes the full editor output image (matching src/render.rs::compose).
+// When applyCrop is false (active Crop tool), returns the whole oriented image so repeated crops
+// operate directly in oriented source coordinates like src/edit.rs::render(uncropped = true).
 export function composeDocument(
   source: HTMLCanvasElement,
   doc: EditorDoc,
-  includeFrame: boolean
+  includeFrame: boolean,
+  applyCrop = true
 ): HTMLCanvasElement {
   const work = buildOrientedCanvas(source, doc.turns, doc.flip);
   const ctx = work.getContext('2d');
@@ -823,7 +910,7 @@ export function composeDocument(
   }
 
   let cropped = work;
-  if (doc.crop) {
+  if (applyCrop && doc.crop) {
     const cx = Math.max(0, Math.round(doc.crop.x));
     const cy = Math.max(0, Math.round(doc.crop.y));
     const cw = Math.max(16, Math.min(work.width - cx, Math.round(doc.crop.w)));
