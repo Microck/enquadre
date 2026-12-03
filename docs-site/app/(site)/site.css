@@ -2244,7 +2244,9 @@ button:disabled {
 
 @media (max-width: 640px) {
   .enq-ed-brand span,
-  .enq-ed-file {
+  .enq-ed-file > .enq-ic-file,
+  .enq-ed-filename,
+  .enq-ed-dims {
     display: none;
   }
 
@@ -2254,6 +2256,25 @@ button:disabled {
 
   .enq-ed-brand {
     margin-right: 2px;
+  }
+
+  .enq-ed-notice {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    margin-left: 0;
+    max-width: calc(100% - 20px);
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: rgba(24, 24, 28, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #fafafa;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    z-index: 25;
   }
 
   .enq-win-ctl {

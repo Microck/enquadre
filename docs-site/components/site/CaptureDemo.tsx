@@ -2935,7 +2935,7 @@ export function CaptureDemo() {
 
               <div className="enq-ed-file">
                 <AppIcon name="image.svg" size={14} className="enq-ic-file" />
-                <span>Capture</span>
+                <span className="enq-ed-filename">Capture</span>
                 <span className="enq-ed-dims">
                   {outputDims.w} × {outputDims.h}
                 </span>
