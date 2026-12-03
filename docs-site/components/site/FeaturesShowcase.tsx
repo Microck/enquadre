@@ -709,7 +709,7 @@ export function WorkflowVisualGrid() {
         <div className="feat-stage feat-stage-dots">
           <div className={`feat-ocr-visual${ocrPhase === 'scanning' ? ' is-sweeping' : ''}`}>
             <span className="feat-ocr-beam" aria-hidden="true" />
-            <div className="feat-ocr-caption">Captured image</div>
+            <div className="feat-ocr-caption">Captured image · Windows (0.1.9)</div>
             <div className={`feat-ocr-line${ocrScanned ? ' is-scanned' : ''}`}>
               <span>enquadre 0.1.9</span>
               <span>64.8 ms</span>
