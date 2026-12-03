@@ -36,6 +36,13 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      # Release manifest read by the app's update check (src/update.rs, MANIFEST_URL). Serving it
+      # from the site avoids the GitHub API's 60 requests an hour per IP. release.yml dispatches
+      # this workflow after publishing, so the file follows each release.
+      - name: Release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '{tag_name, html_url}' > out/latest.json
       - run: npm run verify
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:

@@ -96,7 +96,7 @@ windows builds need the msvc toolchain and the windows sdk. linux builds need th
 
 ## credits
 
-the editor layout follows [edit.here](https://github.com/opencoredev/edit.here), licensed under mit. icons come from [hugeicons](https://hugeicons.com) free icons under mit, and the inter and jetbrains mono fonts use the sil open font license.
+the editor layout follows [edit.here](https://github.com/opencoredev/edit.here), licensed under mit. icons come from [hugeicons](https://hugeicons.com) free icons under mit, and the inter and [ioskeley mono](https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0) fonts use the sil open font license. the app bundles a subset of ioskeley mono medium based on the previous bundled font’s character map.
 
 ## license
 

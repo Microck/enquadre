@@ -21,7 +21,7 @@ fn main() {
     };
     for (name, bytes) in [
         ("Inter-Medium", medium.as_slice()),
-        ("JetBrainsMono-Medium", include_bytes!("assets/fonts/JetBrainsMono-Medium.ttf").as_slice()),
+        ("ioskeley-mono-medium", include_bytes!("assets/fonts/ioskeley-mono-medium.ttf").as_slice()),
     ] {
         write_font(format!("{name}.deflate"), bytes);
     }

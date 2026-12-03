@@ -1,9 +1,13 @@
-//! Release checks against the GitHub Releases API, respecting how Enquadre was installed.
+//! Release checks against the release manifest on the Enquadre site, respecting how Enquadre was
+//! installed.
 //!
-//! Direct installs (Windows installer/portable zip, macOS DMG, Linux AppImage or tarball) check
-//! `releases/latest` at most once every 24 hours in the background unless disabled in settings
+//! Direct installs (Windows installer/portable zip, macOS DMG, Linux AppImage or tarball) fetch
+//! `https://enquadre.micr.dev/latest.json` at most once every 24 hours in the background unless disabled in settings
 //! (`check-updates off`), and open the release page in the browser when the user chooses to
-//! update. Installs managed by a package manager (Homebrew, Scoop, Flatpak, Snap, or a Linux
+//! update. The manifest holds the `tag_name` and `html_url` of GitHub's latest release; the site's
+//! deploy workflow writes it after every release (`.github/workflows/pages.yml`). It replaces the
+//! unauthenticated GitHub API, which allows 60 requests an hour per IP address, so users behind a
+//! shared address (VPN, carrier NAT, office network) saw rate-limit errors. Installs managed by a package manager (Homebrew, Scoop, Flatpak, Snap, or a Linux
 //! distro package) defer to that package manager and skip background checks completely.
 //!
 //! Transport uses the OS's own HTTPS stack (WinHTTP on Windows, `curl` on macOS and Linux) so no
@@ -17,8 +21,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const RELEASES_URL: &str = "https://github.com/Microck/enquadre/releases";
 const RELEASES_PREFIX: &str = "https://github.com/Microck/enquadre/releases/";
+/// Host and path of the release manifest. Keep in sync with the `latest.json` step in pages.yml.
+#[cfg(windows)]
+const MANIFEST_HOST: &str = "enquadre.micr.dev";
+#[cfg(windows)]
+const MANIFEST_PATH: &str = "/latest.json";
 #[cfg(not(windows))]
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/Microck/enquadre/releases/latest";
+const MANIFEST_URL: &str = "https://enquadre.micr.dev/latest.json";
 
 /// Minimum time between automatic background checks (24 hours).
 pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
@@ -402,7 +411,7 @@ pub fn safe_release_url(url: &str) -> &str {
     url
 }
 
-/// Parses GitHub's `/releases/latest` JSON payload and compares it against `current`.
+/// Parses the release manifest (GitHub's `/releases/latest` fields) and compares it against `current`.
 pub fn evaluate_release(current: &Version, json: &str) -> Result<CheckResult, String> {
     let Some(release) = parse_latest_release(json)? else {
         return Ok(CheckResult::UpToDate);
@@ -414,7 +423,7 @@ pub fn evaluate_release(current: &Version, json: &str) -> Result<CheckResult, St
     }
 }
 
-/// Parses top-level fields from a GitHub Releases API JSON object.
+/// Parses top-level fields from the release manifest, a subset of a GitHub release object.
 pub fn parse_latest_release(json: &str) -> Result<Option<Release>, String> {
     let mut reader = JsonReader::new(json);
     let fields = reader.parse_top_level_object()?;
@@ -460,7 +469,7 @@ fn write_last_attempt(path: &Path, now_secs: u64) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Queries GitHub for the latest release and reports whether a newer stable version is available.
+/// Fetches the release manifest and reports whether a newer stable version is available.
 /// Manual checks are never throttled by the 24-hour automatic cooldown; on success they also
 /// refresh the cooldown state file best-effort. Blocks on the network; run off the UI thread.
 pub fn check_latest() -> Result<CheckResult, String> {
@@ -577,11 +586,7 @@ fn user_agent() -> String {
 }
 
 fn status_error(status: u32) -> String {
-    if status == 403 || status == 429 {
-        "GitHub rate limit reached; try again later.".to_owned()
-    } else {
-        format!("GitHub returned HTTP {status}.")
-    }
+    format!("Update server returned HTTP {status}.")
 }
 
 #[cfg(windows)]
@@ -610,18 +615,18 @@ fn fetch_latest_release_json() -> Result<String, String> {
     }
     unsafe { WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 15_000) };
 
-    let connect = Handle(unsafe {
-        WinHttpConnect(session.0, w!("api.github.com"), INTERNET_DEFAULT_HTTPS_PORT, 0)
-    });
+    let host = wide(MANIFEST_HOST);
+    let connect = Handle(unsafe { WinHttpConnect(session.0, host.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0) });
     if connect.0.is_null() {
-        return Err("Could not connect to GitHub.".to_owned());
+        return Err("Could not connect to the update server.".to_owned());
     }
+    let path = wide(MANIFEST_PATH);
 
     let request = Handle(unsafe {
         WinHttpOpenRequest(
             connect.0,
             w!("GET"),
-            w!("/repos/Microck/enquadre/releases/latest"),
+            path.as_ptr(),
             null(),
             null(),
             null(),
@@ -632,12 +637,9 @@ fn fetch_latest_release_json() -> Result<String, String> {
         return Err("Could not open release check request.".to_owned());
     }
 
-    let headers = wide("Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n");
-    let sent = unsafe {
-        WinHttpSendRequest(request.0, headers.as_ptr(), (headers.len() - 1) as u32, null(), 0, 0, 0)
-    };
+    let sent = unsafe { WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) };
     if sent == 0 || unsafe { WinHttpReceiveResponse(request.0, null_mut()) } == 0 {
-        return Err("Could not reach GitHub.".to_owned());
+        return Err("Could not reach the update server.".to_owned());
     }
 
     let mut status: u32 = 0;
@@ -664,7 +666,7 @@ fn fetch_latest_release_json() -> Result<String, String> {
     loop {
         let mut read = 0u32;
         if unsafe { WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read) } == 0 {
-            return Err("Could not read response from GitHub.".to_owned());
+            return Err("Could not read response from the update server.".to_owned());
         }
         if read == 0 {
             break;
@@ -678,7 +680,7 @@ fn fetch_latest_release_json() -> Result<String, String> {
 }
 
 #[cfg(not(windows))]
-fn curl_args(agent: &str) -> [&str; 17] {
+fn curl_args(agent: &str) -> [&str; 13] {
     [
         // `-q` must be the first argument so ~/.curlrc cannot alter output or headers.
         "-q",
@@ -689,15 +691,11 @@ fn curl_args(agent: &str) -> [&str; 17] {
         "15",
         "--proto",
         "=https",
-        "--header",
-        "Accept: application/vnd.github+json",
-        "--header",
-        "X-GitHub-Api-Version: 2022-11-28",
         "--user-agent",
         agent,
         "--write-out",
         "\n%{http_code}",
-        LATEST_RELEASE_API,
+        MANIFEST_URL,
     ]
 }
 
@@ -732,7 +730,7 @@ fn fetch_latest_release_json() -> Result<String, String> {
     let output = child.wait_with_output().map_err(|e| format!("curl failed: {e}"))?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        let first = err.lines().next().unwrap_or("Could not reach GitHub.").trim();
+        let first = err.lines().next().unwrap_or("Could not reach the update server.").trim();
         return Err(first.to_owned());
     }
     let text = String::from_utf8(raw).map_err(|_| "Release response was not valid UTF-8.".to_owned())?;

@@ -536,20 +536,29 @@ impl Render for SettingsView {
                             .overflow_hidden()
                             .font_family(MONO_FONT)
                             .text_size(px(12.))
+                            .whitespace_nowrap()
                             .on_click(cx.listener(|this, _, window, _| this.command_focus.focus(window)))
                             .on_key_down(cx.listener(Self::command_key))
                             .child(if self.command.is_empty() && !typing {
                                 div().text_color(rgb(QUIET)).child("curl -s -F file=@{file} https://…")
                             } else {
-                                // A long command shows its end, where typing happens. 50 characters of
-                                // 12 px JetBrains Mono (0.6 em each) fill the 400 px field.
+                                // The auto margin keeps short commands on the left. When the text
+                                // overflows, end alignment keeps the typing end in view.
                                 div()
                                     .flex()
-                                    .w_full()
-                                    .when(self.command.chars().count() > 50, |s| s.justify_end())
-                                    .child(self.command.clone())
-                            })
-                            .when(typing, |s| s.child(div().w(px(1.5)).h(px(16.)).ml(px(1.)).bg(rgb(TEXT)))),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .justify_end()
+                                    .child(
+                                        div()
+                                            .mr_auto()
+                                            .flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .child(self.command.clone())
+                                            .when(typing, |s| s.child(div().w(px(1.5)).h(px(16.)).ml(px(1.)).bg(rgb(TEXT)))),
+                                    )
+                            }),
                     )
                     .child(
                         div()

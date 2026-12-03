@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Enquadre is now licensed under AGPLv3.
+- Update checks no longer fail with "GitHub rate limit reached" on shared networks such as VPNs and office connections. Enquadre now checks enquadre.micr.dev instead of the GitHub API.
 
 ### 0.1.10
 

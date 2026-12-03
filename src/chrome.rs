@@ -284,7 +284,7 @@ fn number_paths(text: &str, origin: f32, baseline: f32, size: f32, color: &str, 
     body
 }
 
-/// JetBrains Mono advances are 0.6 em for every glyph.
+/// The capture label glyphs advance by 0.6 em in Ioskeley Mono.
 fn mono_width(text: &str, size: f32) -> f32 {
     (text.chars().count() as f32 * 0.6 * size).ceil()
 }

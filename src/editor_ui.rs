@@ -4,7 +4,7 @@
 //! OpenCore, https://github.com/opencoredev/edit.here): a slim header, a dark dotted stage, a
 //! floating tool dock with numbered icons, a settings tray for the active tool or selection, and
 //! a zoom pill. Colors, sizes and radii were measured from the running web app. Icons are
-//! Hugeicons (MIT), fonts are Inter and JetBrains Mono (OFL); their licenses live next to the
+//! Hugeicons (MIT), fonts are Inter and Ioskeley Mono (OFL); their licenses live next to the
 //! files in `assets/`.
 //!
 //! The view is platform neutral. The Windows shell opens it from the tray app; on Linux
@@ -61,7 +61,7 @@ const HEADER: f32 = 52.;
 const STAGE_TOP: f32 = 116.;
 const STAGE_PAD: f32 = 32.;
 pub(crate) const UI_FONT: &str = "Inter";
-pub(crate) const MONO_FONT: &str = "JetBrains Mono";
+pub(crate) const MONO_FONT: &str = "Ioskeley Mono";
 const MIN_WIDTH: f32 = 880.;
 const MIN_HEIGHT: f32 = 520.;
 /// Smallest size the editor opens at (it can still be resized down to the minimum).

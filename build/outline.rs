@@ -20,7 +20,7 @@ fn outline(text: &str, name: &str, size: usize, fonts: &usvg::Options<'_>) -> St
 pub fn generate(out: &Path) {
     let dir = Path::new("assets/fonts");
     let mut db = usvg::fontdb::Database::new();
-    for name in ["Inter-Medium.ttf", "JetBrainsMono-Medium.ttf"] {
+    for name in ["Inter-Medium.ttf", "ioskeley-mono-medium.ttf"] {
         let path = dir.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
         db.load_font_data(std::fs::read(path).unwrap());
@@ -50,7 +50,7 @@ pub fn generate(out: &Path) {
     for (name, size) in [("BADGE_GLYPHS", 12), ("COUNTDOWN_GLYPHS", 18)] {
         let glyphs: Vec<_> = "0123456789-,×"
             .chars()
-            .map(|c| outline(&c.to_string(), "JetBrains Mono", size, &fonts))
+            .map(|c| outline(&c.to_string(), "Ioskeley Mono", size, &fonts))
             .collect();
         writeln!(rust, "const {name}: [&str; 13] = {glyphs:?};").unwrap();
     }

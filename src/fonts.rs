@@ -55,7 +55,7 @@ pub(crate) fn editor_faces() -> Vec<Cow<'static, [u8]>> {
     let semibold = SEMIBOLD.get_or_init(|| semibold_from(&medium));
     let mono = inflate(include_bytes!(concat!(
         env!("OUT_DIR"),
-        "/JetBrainsMono-Medium.deflate"
+        "/ioskeley-mono-medium.deflate"
     )));
     vec![
         Cow::Owned(regular),
@@ -72,7 +72,7 @@ fn editor_faces_match_the_source_fonts() {
         include_bytes!("../assets/fonts/Inter-Regular.ttf"),
         include_bytes!("../assets/fonts/Inter-Medium.ttf"),
         include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+        include_bytes!("../assets/fonts/ioskeley-mono-medium.ttf"),
     ];
     assert!(
         editor_faces()

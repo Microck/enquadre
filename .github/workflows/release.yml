@@ -193,6 +193,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
     env:
       RELEASE_TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.version.outputs.version }}
@@ -226,3 +227,9 @@ jobs:
           else
             gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --latest --title "enquadre $VERSION"
           fi
+      # Redeploy the site so latest.json (the app's update manifest) names this release. Releases
+      # created with the workflow token do not trigger other workflows, so dispatch it explicitly.
+      - name: Refresh update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
