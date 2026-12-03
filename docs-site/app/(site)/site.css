@@ -1311,6 +1311,13 @@ button:disabled {
   z-index: 0;
 }
 
+.enq-demo-viewport > .enq-capture-stage.is-reveal-underlay {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: none;
+  z-index: 1;
+}
+
 @media (max-width: 640px) {
   .enq-demo-viewport {
     aspect-ratio: auto;
@@ -1580,6 +1587,7 @@ button:disabled {
   border: 1px solid rgba(128, 128, 138, 0.24);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
   user-select: none;
+  transform-origin: 50% 44%;
 }
 
 .enq-editor-window.is-demo {
@@ -1760,8 +1768,15 @@ button:disabled {
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.enq-win-ctl:hover {
+.enq-editor-window:not(.is-demo) .enq-win-ctl:hover,
+.enq-win-ctl.is-demo-hover {
   background: #c42b1c;
+  color: #ffffff;
+}
+
+.enq-editor-window:not(.is-demo) .enq-win-ctl:active,
+.enq-win-ctl.is-demo-active {
+  background: #a52417;
   color: #ffffff;
 }
 
@@ -2229,10 +2244,21 @@ button:disabled {
 
 @media (max-width: 640px) {
   .enq-ed-brand span,
-  .enq-ed-file span:nth-of-type(1),
-  .enq-ed-dims,
-  .enq-win-ctls {
+  .enq-ed-file {
     display: none;
+  }
+
+  .enq-ed-header {
+    padding: 0 6px 0 10px;
+  }
+
+  .enq-ed-brand {
+    margin-right: 2px;
+  }
+
+  .enq-win-ctl {
+    width: 28px;
+    height: 28px;
   }
 
   .enq-ed-copy {

@@ -34,7 +34,15 @@ import {
 
 const DESKTOP_SCALE = 2;
 
-type DemoHoverTarget = 'copy' | 'edit' | 'step' | 'redact' | 'frame' | 'solstice' | 'ed-copy';
+type DemoHoverTarget =
+  | 'copy'
+  | 'edit'
+  | 'step'
+  | 'redact'
+  | 'frame'
+  | 'solstice'
+  | 'ed-copy'
+  | 'ed-close';
 
 // Minimum-jerk velocity profile with slight front-loaded Fitts deceleration,
 // matching natural human pointer acceleration and settle instead of linear glides.
@@ -303,13 +311,14 @@ export function CaptureDemo() {
   const [autoPlaying, setAutoPlaying] = useState(true);
   const [demoOverlayActive, setDemoOverlayActive] = useState(false);
 
-  const captureCursorRef = useRef<HTMLDivElement | null>(null);
-  const editorCursorRef = useRef<HTMLDivElement | null>(null);
+  const demoCursorRef = useRef<HTMLDivElement | null>(null);
+  const capturePanelRef = useRef<HTMLDivElement | null>(null);
   const shortcutToastRef = useRef<HTMLDivElement | null>(null);
   const copyBarBtnRef = useRef<HTMLButtonElement | null>(null);
   const editBarBtnRef = useRef<HTMLButtonElement | null>(null);
   const editorWindowRef = useRef<HTMLDivElement | null>(null);
   const editorCopyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const editorCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const solsticeBtnRef = useRef<HTMLButtonElement | null>(null);
   const toolBtnRefs = useRef<Partial<Record<EditorTool, HTMLButtonElement | null>>>({});
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -463,14 +472,31 @@ export function CaptureDemo() {
     if (target === 'edit') return editBarBtnRef.current;
     if (target === 'solstice') return solsticeBtnRef.current;
     if (target === 'ed-copy') return editorCopyBtnRef.current;
+    if (target === 'ed-close') return editorCloseBtnRef.current;
     return toolBtnRefs.current[target] ?? null;
+  }, []);
+
+  const clearWindowTransition = useCallback(() => {
+    capturePanelRef.current?.classList.remove('is-reveal-underlay');
+    if (editorWindowRef.current) {
+      editorWindowRef.current.style.transform = '';
+      editorWindowRef.current.style.opacity = '';
+    }
   }, []);
 
   const clearDemoVisualRefs = useCallback(() => {
     shortcutToastRef.current?.classList.remove('is-visible');
-    captureCursorRef.current?.classList.remove('is-crosshair', 'is-clicking');
-    editorCursorRef.current?.classList.remove('is-crosshair', 'is-clicking');
-    const targets: DemoHoverTarget[] = ['copy', 'edit', 'step', 'redact', 'frame', 'solstice', 'ed-copy'];
+    demoCursorRef.current?.classList.remove('is-crosshair', 'is-clicking');
+    const targets: DemoHoverTarget[] = [
+      'copy',
+      'edit',
+      'step',
+      'redact',
+      'frame',
+      'solstice',
+      'ed-copy',
+      'ed-close',
+    ];
     for (const t of targets) {
       const el = getDemoButtonEl(t);
       el?.classList.remove('is-demo-hover', 'is-demo-active');
@@ -694,10 +720,11 @@ export function CaptureDemo() {
     }
     handoffCursorRef.current = null;
     clearDemoVisualRefs();
+    clearWindowTransition();
     setAutoPlaying(false);
     setHoverTarget(null);
     setDemoOverlayActive(true);
-  }, [clearDemoVisualRefs]);
+  }, [clearDemoVisualRefs, clearWindowTransition]);
 
   // ---- Choreographed Capture screen phase (2 calm low-key window snaps, GPU 4-quad scrim, zero rAF re-renders -> Editor) ----
   useEffect(() => {
@@ -731,10 +758,18 @@ export function CaptureDemo() {
     const snap1Pt: Pt = { x: 668, y: 206 };
     const snap1Drift: Pt = { x: 654, y: 198 };
 
-    // Cached stage and floating-bar geometry updated only on phase transitions and resize (zero per-frame reflow).
+    const returnNorm = handoffCursorRef.current;
+    handoffCursorRef.current = null;
+    const returnOffset = returnNorm ? 680 : 0;
+
+    // Cached stage, viewport, and floating-bar geometry updated only on phase transitions and resize (zero per-frame reflow).
     const geom = {
       w: DESKTOP_W,
       h: DESKTOP_H,
+      vw: DESKTOP_W,
+      vh: DESKTOP_H,
+      frameOffX: 0,
+      frameOffY: 0,
       barRect: null as Rect | null,
       editRect: null as Rect | null,
       copyRect: null as Rect | null,
@@ -745,6 +780,12 @@ export function CaptureDemo() {
       if (!stage) return;
       geom.w = stage.clientWidth || DESKTOP_W;
       geom.h = stage.clientHeight || DESKTOP_H;
+      const vp = viewportRef.current;
+      geom.vw = vp?.clientWidth || geom.w;
+      geom.vh = vp?.clientHeight || geom.h;
+      const frameRel = measureRelRect(vp, stage);
+      geom.frameOffX = frameRel?.x ?? 0;
+      geom.frameOffY = frameRel?.y ?? 0;
       geom.barRect = measureRelRect(stage, actionBarRef.current);
       geom.editRect = measureRelRect(stage, editBarBtnRef.current);
       geom.copyRect = measureRelRect(stage, copyBarBtnRef.current);
@@ -755,6 +796,14 @@ export function CaptureDemo() {
       y: (ly / DESKTOP_H) * geom.h,
     });
 
+    const returnStartStagePt = (): Pt =>
+      returnNorm
+        ? {
+            x: returnNorm.nx * geom.vw - geom.frameOffX,
+            y: returnNorm.ny * geom.vh - geom.frameOffY,
+          }
+        : stagePoint(restStart.x, restStart.y);
+
     const logicalToStageRect = (r: Rect): Rect => {
       const sxCur = geom.w / DESKTOP_W;
       const syCur = geom.h / DESKTOP_H;
@@ -762,8 +811,10 @@ export function CaptureDemo() {
     };
 
     const setCursorPos = (pt: Pt) => {
-      if (captureCursorRef.current) {
-        captureCursorRef.current.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
+      if (demoCursorRef.current) {
+        const vx = pt.x + geom.frameOffX;
+        const vy = pt.y + geom.frameOffY;
+        demoCursorRef.current.style.transform = `translate3d(${vx.toFixed(1)}px, ${vy.toFixed(1)}px, 0)`;
       }
     };
 
@@ -771,12 +822,12 @@ export function CaptureDemo() {
       const next = kind === 'crosshair';
       if (next !== lastCrosshair) {
         lastCrosshair = next;
-        captureCursorRef.current?.classList.toggle('is-crosshair', next);
+        demoCursorRef.current?.classList.toggle('is-crosshair', next);
       }
     };
 
     const syncClicking = (clicking: boolean) => {
-      captureCursorRef.current?.classList.toggle('is-clicking', clicking);
+      demoCursorRef.current?.classList.toggle('is-clicking', clicking);
     };
 
     const syncHover = (next: DemoHoverTarget | null) => {
@@ -829,7 +880,7 @@ export function CaptureDemo() {
     setDemoOverlayActive(false);
     applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, false, null, false);
     syncSizeBadge(null, 0, 0, geom.w);
-    setCursorPos(stagePoint(restStart.x, restStart.y));
+    setCursorPos(returnStartStagePt());
 
     const tick = (now: number) => {
       if (cancelled || !demoVisibleRef.current) {
@@ -838,15 +889,30 @@ export function CaptureDemo() {
       }
       const elapsed = now - startedAt;
 
-      if (elapsed < 380) {
+      if (elapsed < returnOffset) {
+        // After closing the editor, glide smoothly back across the clean desktop to the original resting position.
+        if (lastPhase !== 'return-to-rest') {
+          lastPhase = 'return-to-rest';
+          syncCursorKind('arrow');
+        }
+        const from = returnStartStagePt();
+        const to = stagePoint(restStart.x, restStart.y);
+        setCursorPos(arcPt(from, to, elapsed / returnOffset, 28));
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      const t = elapsed - returnOffset;
+
+      if (t < 380) {
         // Clean un-dimmed desktop with pointer resting naturally before shortcut press.
         if (lastPhase !== 'idle') {
           lastPhase = 'idle';
           syncCursorKind('arrow');
         }
-        const lp = arcPt(restStart, restDrift, elapsed / 380, 4);
+        const lp = arcPt(restStart, restDrift, t / 380, 4);
         setCursorPos(stagePoint(lp.x, lp.y));
-      } else if (elapsed < 980) {
+      } else if (t < 980) {
         // Ctrl+PrtSc opens dim overlay; crosshair moves up into settings.txt for low-key snap #1.
         if (lastPhase !== 'to-snap-1') {
           lastPhase = 'to-snap-1';
@@ -854,7 +920,7 @@ export function CaptureDemo() {
           syncCursorKind('crosshair');
           syncMagneticSnap('none', null);
         }
-        const lp = arcPt(restDrift, snap1Pt, (elapsed - 380) / 600, 14);
+        const lp = arcPt(restDrift, snap1Pt, (t - 380) / 600, 14);
         setCursorPos(stagePoint(lp.x, lp.y));
         const inTerm =
           lp.x >= termWinRect.x &&
@@ -862,24 +928,24 @@ export function CaptureDemo() {
           lp.y >= termWinRect.y &&
           lp.y <= termWinRect.y + termWinRect.h;
         syncMagneticSnap(inTerm ? 'term-win' : 'none', inTerm ? termWinRect : null);
-      } else if (elapsed < 1420) {
+      } else if (t < 1420) {
         // Calm hold on snap #1 (settings.txt) so magnetism reads deliberately without twitching.
         if (lastPhase !== 'hold-snap-1') {
           lastPhase = 'hold-snap-1';
           syncMagneticSnap('term-win', termWinRect);
         }
-        if (elapsed >= 1120) {
+        if (t >= 1120) {
           shortcutToastRef.current?.classList.remove('is-visible');
         }
-        const lp = arcPt(snap1Pt, snap1Drift, (elapsed - 980) / 440, 2);
+        const lp = arcPt(snap1Pt, snap1Drift, (t - 980) / 440, 2);
         setCursorPos(stagePoint(lp.x, lp.y));
-      } else if (elapsed < 2120) {
+      } else if (t < 2120) {
         // Glide calmly across the dark desktop gap into the Benchmarks window for low-key snap #2.
         if (lastPhase !== 'to-snap-2') {
           lastPhase = 'to-snap-2';
           shortcutToastRef.current?.classList.remove('is-visible');
         }
-        const lp = arcPt(snap1Drift, dragOrigin, (elapsed - 1420) / 700, -18);
+        const lp = arcPt(snap1Drift, dragOrigin, (t - 1420) / 700, -18);
         setCursorPos(stagePoint(lp.x, lp.y));
         const inTerm = lp.x >= termWinRect.x && lp.y >= termWinRect.y && lp.y <= termWinRect.y + termWinRect.h;
         const inDocs = lp.x <= docsWinRect.x + docsWinRect.w && lp.x >= docsWinRect.x && lp.y >= docsWinRect.y;
@@ -890,16 +956,16 @@ export function CaptureDemo() {
         } else {
           syncMagneticSnap('none', null);
         }
-      } else if (elapsed < 2480) {
+      } else if (t < 2480) {
         // Brief calm beat on snap #2 (outer Benchmarks window) at exact drag origin before dragging the table.
         if (lastPhase !== 'prep-drag') {
           lastPhase = 'prep-drag';
           syncMagneticSnap('docs-win', docsWinRect);
         }
         setCursorPos(stagePoint(dragOrigin.x, dragOrigin.y));
-      } else if (elapsed < 3680) {
+      } else if (t < 3680) {
         // Pure GPU 4-quad transform drag across the benchmark table (zero canvas uploads, zero React renders).
-        const lp = arcPt(dragOrigin, dragEnd, (elapsed - 2480) / 1200, -10);
+        const lp = arcPt(dragOrigin, dragEnd, (t - 2480) / 1200, -10);
         setCursorPos(stagePoint(lp.x, lp.y));
 
         const rx = Math.min(dragOrigin.x, lp.x);
@@ -921,7 +987,7 @@ export function CaptureDemo() {
           : null;
         applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, true, box, false);
         syncSizeBadge(box, rw, rh, geom.w);
-      } else if (elapsed < 3960) {
+      } else if (t < 3960) {
         // Release selection: lock exact table rect once so the floating Copy/Save/Edit bar appears.
         if (lastPhase !== 'release') {
           lastPhase = 'release';
@@ -934,7 +1000,7 @@ export function CaptureDemo() {
           setSelected(true);
         }
         setCursorPos(stagePoint(dragEnd.x, dragEnd.y));
-      } else if (elapsed < 4760) {
+      } else if (t < 4760) {
         // Glide along a gentle arc directly to Edit using cached button coordinates.
         if (lastPhase !== 'to-edit') {
           lastPhase = 'to-edit';
@@ -945,21 +1011,21 @@ export function CaptureDemo() {
         }
         const from = stagePoint(dragEnd.x, dragEnd.y);
         const to = rectCenter(geom.editRect, stagePoint(478, 366));
-        const pt = arcPt(from, to, (elapsed - 3960) / 800, -14);
+        const pt = arcPt(from, to, (t - 3960) / 800, -14);
         setCursorPos(pt);
 
         syncCursorKind(isPtInRect(pt, geom.barRect) ? 'arrow' : 'crosshair');
         syncHover(
           isPtInRect(pt, geom.editRect) ? 'edit' : isPtInRect(pt, geom.copyRect) ? 'copy' : null
         );
-      } else if (elapsed < 4920) {
+      } else if (t < 4920) {
         if (lastPhase !== 'hover-edit') {
           lastPhase = 'hover-edit';
           syncCursorKind('arrow');
           syncHover('edit');
         }
         setCursorPos(rectCenter(geom.editRect, stagePoint(478, 366)));
-      } else if (elapsed < 5100) {
+      } else if (t < 5100) {
         const pt = rectCenter(geom.editRect, stagePoint(478, 366));
         if (lastPhase !== 'click-edit') {
           lastPhase = 'click-edit';
@@ -968,11 +1034,11 @@ export function CaptureDemo() {
         }
         setCursorPos(pt);
       } else {
-        // Seamless zero-mount handoff into pre-mounted Annotation editor using cached cropped bitmap.
+        // Seamless zero-mount handoff into pre-mounted Annotation editor with clean desktop underlay ready.
         const pt = rectCenter(geom.editRect, stagePoint(478, 366));
         handoffCursorRef.current = {
-          nx: pt.x / Math.max(1, geom.w),
-          ny: pt.y / Math.max(1, geom.h),
+          nx: (pt.x + geom.frameOffX) / Math.max(1, geom.vw),
+          ny: (pt.y + geom.frameOffY) / Math.max(1, geom.vh),
         };
         const cachedCrop = defaultCapturedCanvasRef.current;
         if (cachedCrop) {
@@ -994,8 +1060,20 @@ export function CaptureDemo() {
               : { w: cachedCrop.width, h: cachedCrop.height }
           );
         }
+        // Clear capture scrim and pre-arm editor open animation before React switches mode so zero flash occurs.
+        applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, false, null, false);
+        syncSizeBadge(null, 0, 0, geom.w);
+        capturePanelRef.current?.classList.add('is-reveal-underlay');
+        if (editorWindowRef.current) {
+          editorWindowRef.current.style.transform = 'translate3d(0, 6px, 0) scale3d(0.972, 0.972, 1)';
+          editorWindowRef.current.style.opacity = '0';
+        }
         demoLiveOverlayRef.current = false;
         clearDemoVisualRefs();
+        setSelected(false);
+        setHoverTarget(null);
+        setDragStart(null);
+        setDemoOverlayActive(false);
         setCaptureSourceRect(DEFAULT_CAPTURE_RECT);
         setDoc(defaultDoc());
         setHistory([]);
@@ -1076,13 +1154,20 @@ export function CaptureDemo() {
     const redactStart: Pt = { x: 26, y: 324 };
     const redactEnd: Pt = { x: 910, y: 380 };
 
+    const cameFromCapture = handoffCursorRef.current !== null;
     const entryNorm = handoffCursorRef.current ?? { nx: 0.64, ny: 0.78 };
     handoffCursorRef.current = null;
+    let isWindowAnimating = cameFromCapture;
+    let openSettled = !cameFromCapture;
 
     // Cached layout rects inside the editor window (measured on phase changes & resize, never per frame).
     const geom = {
       w: DESKTOP_W,
       h: DESKTOP_H,
+      vw: DESKTOP_W,
+      vh: DESKTOP_H,
+      winOffX: 0,
+      winOffY: 0,
       canvasRect: null as Rect | null,
       canvasW: DEFAULT_CAPTURE_RECT.w * DESKTOP_SCALE,
       canvasH: DEFAULT_CAPTURE_RECT.h * DESKTOP_SCALE,
@@ -1091,13 +1176,20 @@ export function CaptureDemo() {
       frameRect: null as Rect | null,
       solsticeRect: null as Rect | null,
       copyRect: null as Rect | null,
+      closeRect: null as Rect | null,
     };
 
     const refreshEditorGeom = () => {
       const win = editorWindowRef.current;
-      if (!win) return;
+      if (!win || isWindowAnimating) return;
       geom.w = win.clientWidth || DESKTOP_W;
       geom.h = win.clientHeight || DESKTOP_H;
+      const vp = viewportRef.current;
+      geom.vw = vp?.clientWidth || geom.w;
+      geom.vh = vp?.clientHeight || geom.h;
+      const winRel = measureRelRect(vp, win);
+      geom.winOffX = (winRel?.x ?? 0) + win.clientLeft;
+      geom.winOffY = (winRel?.y ?? 0) + win.clientTop;
       const canvas = editorCanvasRef.current;
       geom.canvasRect = measureRelRect(win, canvas);
       if (canvas && canvas.width > 0 && canvas.height > 0) {
@@ -1109,9 +1201,15 @@ export function CaptureDemo() {
       geom.frameRect = measureRelRect(win, toolBtnRefs.current.frame);
       geom.solsticeRect = measureRelRect(win, solsticeBtnRef.current);
       geom.copyRect = measureRelRect(win, editorCopyBtnRef.current);
+      geom.closeRect = measureRelRect(win, editorCloseBtnRef.current);
     };
 
     const winPt = (nx: number, ny: number): Pt => ({ x: nx * geom.w, y: ny * geom.h });
+
+    const entryPt = (): Pt => ({
+      x: entryNorm.nx * geom.vw - geom.winOffX,
+      y: entryNorm.ny * geom.vh - geom.winOffY,
+    });
 
     const canvasPt = (docX: number, docY: number): Pt => {
       const cr = geom.canvasRect;
@@ -1123,8 +1221,10 @@ export function CaptureDemo() {
     };
 
     const setCursorPos = (pt: Pt) => {
-      if (editorCursorRef.current) {
-        editorCursorRef.current.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
+      if (demoCursorRef.current) {
+        const vx = pt.x + geom.winOffX;
+        const vy = pt.y + geom.winOffY;
+        demoCursorRef.current.style.transform = `translate3d(${vx.toFixed(1)}px, ${vy.toFixed(1)}px, 0)`;
       }
     };
 
@@ -1132,12 +1232,12 @@ export function CaptureDemo() {
       const next = kind === 'crosshair';
       if (next !== lastCrosshair) {
         lastCrosshair = next;
-        editorCursorRef.current?.classList.toggle('is-crosshair', next);
+        demoCursorRef.current?.classList.toggle('is-crosshair', next);
       }
     };
 
     const syncClicking = (clicking: boolean) => {
-      editorCursorRef.current?.classList.toggle('is-clicking', clicking);
+      demoCursorRef.current?.classList.toggle('is-clicking', clicking);
     };
 
     const syncHover = (next: DemoHoverTarget | null) => {
@@ -1171,6 +1271,8 @@ export function CaptureDemo() {
         syncHover('solstice');
       } else if (isPtInRect(pt, geom.copyRect)) {
         syncHover('ed-copy');
+      } else if (isPtInRect(pt, geom.closeRect)) {
+        syncHover('ed-close');
       } else {
         syncHover(null);
       }
@@ -1300,7 +1402,21 @@ export function CaptureDemo() {
       strength: 0.55,
     });
 
+    // Measure exact 1:1 unscaled rects synchronously before applying the GPU open pop-in transform.
+    if (editorWindowRef.current) {
+      editorWindowRef.current.style.transform = '';
+    }
+    isWindowAnimating = false;
     refreshEditorGeom();
+    if (cameFromCapture && editorWindowRef.current) {
+      isWindowAnimating = true;
+      capturePanelRef.current?.classList.add('is-reveal-underlay');
+      editorWindowRef.current.style.transform = 'translate3d(0, 6px, 0) scale3d(0.972, 0.972, 1)';
+      editorWindowRef.current.style.opacity = '0';
+    } else {
+      clearWindowTransition();
+    }
+
     let ro: ResizeObserver | null = null;
     if (editorWindowRef.current && typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(refreshEditorGeom);
@@ -1337,7 +1453,7 @@ export function CaptureDemo() {
     setTool('arrow');
     setEditorCopyState('idle');
     setHeaderNotice(null);
-    setCursorPos(winPt(entryNorm.nx, entryNorm.ny));
+    setCursorPos(entryPt());
 
     const tick = (now: number) => {
       if (cancelled || !demoVisibleRef.current) {
@@ -1346,13 +1462,30 @@ export function CaptureDemo() {
       }
       const elapsed = now - startedAt;
 
+      // Crisp 150ms GPU-composited editor window open pop-in on top of the clean desktop.
+      if (!openSettled) {
+        if (elapsed < 150 && editorWindowRef.current) {
+          const u = Math.max(0, Math.min(1, elapsed / 150));
+          const e = 1 - Math.pow(1 - u, 3);
+          const sc = 0.972 + 0.028 * e;
+          const ty = 6 * (1 - e);
+          editorWindowRef.current.style.transform = `translate3d(0, ${ty.toFixed(2)}px, 0) scale3d(${sc.toFixed(4)}, ${sc.toFixed(4)}, 1)`;
+          editorWindowRef.current.style.opacity = e.toFixed(3);
+        } else {
+          openSettled = true;
+          isWindowAnimating = false;
+          clearWindowTransition();
+          refreshEditorGeom();
+        }
+      }
+
       if (elapsed < 860) {
         if (lastPhase !== 'ed-to-arrow') {
           lastPhase = 'ed-to-arrow';
           activeToolInLoop = 'arrow';
           refreshEditorGeom();
         }
-        const from = winPt(entryNorm.nx, entryNorm.ny);
+        const from = entryPt();
         const to = canvasPt(arrowFrom.x, arrowFrom.y);
         const pt = arcPt(from, to, elapsed / 860, 22);
         setCursorPos(pt);
@@ -1583,16 +1716,75 @@ export function CaptureDemo() {
           setEditorCopyState('copied');
         }
         setCursorPos(pt);
-      } else if (elapsed < 11050) {
+      } else if (elapsed < 10380) {
         if (lastPhase !== 'ed-hold') {
           lastPhase = 'ed-hold';
           syncClicking(false);
           syncActive(null);
         }
         setCursorPos(rectCenter(geom.copyRect, winPt(0.72, 0.05)));
+      } else if (elapsed < 10920) {
+        if (lastPhase !== 'ed-to-close') {
+          lastPhase = 'ed-to-close';
+          refreshEditorGeom();
+        }
+        const from = rectCenter(geom.copyRect, winPt(0.72, 0.05));
+        const to = rectCenter(geom.closeRect, winPt(0.96, 0.05));
+        const pt = arcPt(from, to, (elapsed - 10380) / 540, 10);
+        setCursorPos(pt);
+        syncEditorPointer(pt);
+      } else if (elapsed < 11060) {
+        const pt = rectCenter(geom.closeRect, winPt(0.96, 0.05));
+        if (lastPhase !== 'ed-hover-close') {
+          lastPhase = 'ed-hover-close';
+          syncCursorKind('arrow');
+          syncHover('ed-close');
+        }
+        setCursorPos(pt);
+      } else if (elapsed < 11220) {
+        const pt = rectCenter(geom.closeRect, winPt(0.96, 0.05));
+        if (lastPhase !== 'ed-click-close') {
+          lastPhase = 'ed-click-close';
+          syncClicking(true);
+          syncActive('ed-close');
+        }
+        setCursorPos(pt);
+      } else if (elapsed < 11420) {
+        // Pure GPU-composited editor close revealing the clean desktop underneath while the cursor stays sharp.
+        const closePt = rectCenter(geom.closeRect, winPt(0.96, 0.05));
+        if (lastPhase !== 'ed-closing') {
+          lastPhase = 'ed-closing';
+          isWindowAnimating = true;
+          syncClicking(false);
+          syncActive(null);
+          syncHover(null);
+          applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, false, null, false);
+          syncSizeBadge(null, 0, 0, geom.w);
+          setSelected(false);
+          setHoverTarget(null);
+          setDragStart(null);
+          setDemoOverlayActive(false);
+          capturePanelRef.current?.classList.add('is-reveal-underlay');
+        }
+        setCursorPos(closePt);
+        if (editorWindowRef.current) {
+          const u = Math.max(0, Math.min(1, (elapsed - 11220) / 200));
+          const e = 1 - Math.pow(1 - u, 3);
+          const sc = 1 - 0.03 * e;
+          const ty = 6 * e;
+          editorWindowRef.current.style.transform = `translate3d(0, ${ty.toFixed(2)}px, 0) scale3d(${sc.toFixed(4)}, ${sc.toFixed(4)}, 1)`;
+          editorWindowRef.current.style.opacity = (1 - e).toFixed(3);
+        }
       } else {
+        const closePt = rectCenter(geom.closeRect, winPt(0.96, 0.05));
+        handoffCursorRef.current = {
+          nx: (closePt.x + geom.winOffX) / Math.max(1, geom.vw),
+          ny: (closePt.y + geom.winOffY) / Math.max(1, geom.vh),
+        };
+        if (editorWindowRef.current) {
+          editorWindowRef.current.style.opacity = '0';
+        }
         liveDemoDocRef.current = null;
-        handoffCursorRef.current = null;
         clearDemoVisualRefs();
         setSelected(false);
         setHoverTarget(null);
@@ -1630,8 +1822,9 @@ export function CaptureDemo() {
       listeners.delete(handleVisibility);
       ro?.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
+      clearWindowTransition();
     };
-  }, [autoPlaying, mode, clearDemoVisualRefs, getDemoButtonEl]);
+  }, [autoPlaying, mode, clearDemoVisualRefs, clearWindowTransition, getDemoButtonEl, syncSizeBadge]);
 
   const flashCaptureMsg = (msg: string) => {
     setCaptureFeedback(msg);
@@ -1846,6 +2039,7 @@ export function CaptureDemo() {
       handoffCursorRef.current = null;
       liveDemoDocRef.current = null;
       clearDemoVisualRefs();
+      clearWindowTransition();
     }
     const desktop = desktopBitmapRef.current;
     const isDefaultRect =
@@ -2501,6 +2695,7 @@ export function CaptureDemo() {
     handoffCursorRef.current = null;
     liveDemoDocRef.current = null;
     clearDemoVisualRefs();
+    clearWindowTransition();
     if (nextMode === 'editor') {
       if (prefersReduced) {
         if (defaultCapturedCanvasRef.current) {
@@ -2591,6 +2786,7 @@ export function CaptureDemo() {
                   handoffCursorRef.current = null;
                   liveDemoDocRef.current = null;
                   clearDemoVisualRefs();
+                  clearWindowTransition();
                   setSelected(false);
                   setHoverTarget(null);
                   setDragStart(null);
@@ -2609,6 +2805,7 @@ export function CaptureDemo() {
       {/* Shared locked viewport with both panels pre-mounted so Capture <-> Editor switches never spike DOM mount cost */}
       <div ref={viewportRef} className="enq-demo-viewport">
         <div
+          ref={capturePanelRef}
           className={`enq-capture-stage${autoPlaying ? ' is-demo' : ''}${mode !== 'capture' ? ' is-panel-hidden' : ''}`}
           aria-hidden={mode !== 'capture'}
           inert={mode !== 'capture' ? true : undefined}
@@ -2699,10 +2896,6 @@ export function CaptureDemo() {
               </div>
             ) : null}
 
-            <DemoCursor
-              cursorRef={captureCursorRef}
-              visible={autoPlaying && mode === 'capture'}
-            />
           </div>
         </div>
 
@@ -2883,6 +3076,7 @@ export function CaptureDemo() {
 
                 <div className="enq-win-ctls">
                   <button
+                    ref={editorCloseBtnRef}
                     type="button"
                     className="enq-win-ctl"
                     aria-label="Back to capture"
@@ -3379,11 +3573,9 @@ export function CaptureDemo() {
               </div>
             </div>
 
-            <DemoCursor
-              cursorRef={editorCursorRef}
-              visible={autoPlaying && mode === 'editor'}
-            />
           </div>
+
+        <DemoCursor cursorRef={demoCursorRef} visible={autoPlaying} />
       </div>
 
       <p className="demo-caption">
