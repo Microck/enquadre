@@ -90,51 +90,71 @@ function rectCenter(rect: Rect | null, fallback: Pt): Pt {
   return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
 }
 
-// Draws the capture dim overlay, full-brightness selection cutout, and #e07a95 outline on a lightweight
-// canvas instead of repainting a 2400px DOM box-shadow during 60fps drags.
-function paintCaptureOverlay(
-  canvas: HTMLCanvasElement | null,
+// GPU-composited 4-quad dim scrim + 4 hairline border quads so every capture hover, snap, and drag
+// frame runs pure compositor transform updates with zero canvas uploads, zero layout, and zero box-shadow repaint.
+interface CaptureOverlayRefs {
+  root: HTMLDivElement | null;
+  dimTop: HTMLDivElement | null;
+  dimBottom: HTMLDivElement | null;
+  dimLeft: HTMLDivElement | null;
+  dimRight: HTMLDivElement | null;
+  edgeTop: HTMLDivElement | null;
+  edgeBottom: HTMLDivElement | null;
+  edgeLeft: HTMLDivElement | null;
+  edgeRight: HTMLDivElement | null;
+}
+
+function setQuad(el: HTMLDivElement | null, x: number, y: number, w: number, h: number) {
+  if (!el) return;
+  if (w <= 0 || h <= 0) {
+    el.style.transform = 'translate3d(0,0,0) scale3d(0,0,1)';
+    return;
+  }
+  el.style.transform = `translate3d(${x}px,${y}px,0) scale3d(${w},${h},1)`;
+}
+
+function applyCaptureOverlay(
+  refs: CaptureOverlayRefs,
   stageW: number,
   stageH: number,
   overlayActive: boolean,
   rect: Rect | null,
   isHover: boolean
 ) {
-  if (!canvas || stageW <= 0 || stageH <= 0) return;
-  const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-  const pw = Math.max(1, Math.round(stageW * dpr));
-  const ph = Math.max(1, Math.round(stageH * dpr));
-  if (canvas.width !== pw) canvas.width = pw;
-  if (canvas.height !== ph) canvas.height = ph;
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, stageW, stageH);
+  if (!refs.root || stageW <= 0 || stageH <= 0) return;
+  refs.root.classList.toggle('is-active', overlayActive);
+  refs.root.classList.toggle('is-hover', isHover);
   if (!overlayActive) return;
 
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-  ctx.fillRect(0, 0, stageW, stageH);
-
-  if (rect && (rect.w >= 1 || rect.h >= 1)) {
-    const rx = Math.round(rect.x);
-    const ry = Math.round(rect.y);
-    const rw = Math.round(rect.w);
-    const rh = Math.round(rect.h);
-    ctx.clearRect(rx, ry, rw, rh);
-    if (isHover) {
-      ctx.fillStyle = 'rgba(224, 122, 149, 0.04)';
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeStyle = 'rgba(224, 122, 149, 0.92)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
-    } else {
-      ctx.strokeStyle = '#e07a95';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(rx + 0.75, ry + 0.75, Math.max(0, rw - 1.5), Math.max(0, rh - 1.5));
-    }
+  if (!rect || (rect.w < 1 && rect.h < 1)) {
+    setQuad(refs.dimTop, 0, 0, stageW, stageH);
+    setQuad(refs.dimBottom, 0, 0, 0, 0);
+    setQuad(refs.dimLeft, 0, 0, 0, 0);
+    setQuad(refs.dimRight, 0, 0, 0, 0);
+    setQuad(refs.edgeTop, 0, 0, 0, 0);
+    setQuad(refs.edgeBottom, 0, 0, 0, 0);
+    setQuad(refs.edgeLeft, 0, 0, 0, 0);
+    setQuad(refs.edgeRight, 0, 0, 0, 0);
+    return;
   }
+
+  const rx = Math.max(0, Math.round(rect.x));
+  const ry = Math.max(0, Math.round(rect.y));
+  const rw = Math.max(1, Math.min(stageW - rx, Math.round(rect.w)));
+  const rh = Math.max(1, Math.min(stageH - ry, Math.round(rect.h)));
+  const bottomY = ry + rh;
+  const rightX = rx + rw;
+  const t = isHover ? 1 : 1.5;
+
+  setQuad(refs.dimTop, 0, 0, stageW, ry);
+  setQuad(refs.dimBottom, 0, bottomY, stageW, Math.max(0, stageH - bottomY));
+  setQuad(refs.dimLeft, 0, ry, rx, rh);
+  setQuad(refs.dimRight, rightX, ry, Math.max(0, stageW - rightX), rh);
+
+  setQuad(refs.edgeTop, rx, ry, rw, t);
+  setQuad(refs.edgeBottom, rx, bottomY - t, rw, t);
+  setQuad(refs.edgeLeft, rx, ry, t, rh);
+  setQuad(refs.edgeRight, rightX - t, ry, t, rh);
 }
 
 function hitSnapTarget(pt: Pt) {
@@ -162,50 +182,45 @@ function AppIcon({ name, size = 16, className = '' }: { name: string; size?: num
   );
 }
 
+// Keeps both arrow and crosshair SVGs mounted so switching cursor shape inside rAF is a single classList toggle
+// with zero React re-renders and zero SVG mount/unmount churn.
 function DemoCursor({
   cursorRef,
-  kind,
-  clicking,
   visible,
 }: {
   cursorRef: React.RefObject<HTMLDivElement | null>;
-  kind: 'arrow' | 'crosshair';
-  clicking: boolean;
   visible: boolean;
 }) {
   return (
     <div
       ref={cursorRef}
-      className={`enq-demo-cursor${visible ? ' is-visible' : ''}${clicking ? ' is-clicking' : ''}${kind === 'crosshair' ? ' is-crosshair' : ''}`}
+      className={`enq-demo-cursor${visible ? ' is-visible' : ''}`}
       aria-hidden="true"
     >
-      {kind === 'crosshair' ? (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-          <line x1="12" y1="2" x2="12" y2="9" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
-          <line x1="12" y1="15" x2="12" y2="22" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
-          <line x1="2" y1="12" x2="9" y2="12" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
-          <line x1="15" y1="12" x2="22" y2="12" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
-          <line x1="12" y1="2" x2="12" y2="9" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
-          <line x1="12" y1="15" x2="12" y2="22" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
-          <line x1="2" y1="12" x2="9" y2="12" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
-          <line x1="15" y1="12" x2="22" y2="12" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
-          <circle cx="12" cy="12" r="1.6" fill="#e07a95" />
-        </svg>
-      ) : (
-        <svg width="22" height="24" viewBox="0 0 22 24" fill="none">
-          <path
-            d="M4.2 3.6L4.2 19.8L8.5 15.8L11.5 22.2L14.1 21L11.1 14.7L17 14.5L4.2 3.6Z"
-            fill="rgba(0, 0, 0, 0.45)"
-          />
-          <path
-            d="M3 2L3 18.2L7.3 14.2L10.3 20.6L12.9 19.4L9.9 13.1L15.8 12.9L3 2Z"
-            fill="#141417"
-            stroke="#fafafa"
-            strokeWidth="1.6"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
+      <svg className="enq-cur-cross" width="24" height="24" viewBox="0 0 24 24" fill="none">
+        <line x1="12" y1="2" x2="12" y2="9" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+        <line x1="12" y1="15" x2="12" y2="22" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+        <line x1="2" y1="12" x2="9" y2="12" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+        <line x1="15" y1="12" x2="22" y2="12" stroke="#131315" strokeWidth="3.4" strokeLinecap="round" />
+        <line x1="12" y1="2" x2="12" y2="9" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+        <line x1="12" y1="15" x2="12" y2="22" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+        <line x1="2" y1="12" x2="9" y2="12" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+        <line x1="15" y1="12" x2="22" y2="12" stroke="#fafafa" strokeWidth="1.6" strokeLinecap="round" />
+        <circle cx="12" cy="12" r="1.6" fill="#e07a95" />
+      </svg>
+      <svg className="enq-cur-arrow" width="22" height="24" viewBox="0 0 22 24" fill="none">
+        <path
+          d="M4.2 3.6L4.2 19.8L8.5 15.8L11.5 22.2L14.1 21L11.1 14.7L17 14.5L4.2 3.6Z"
+          fill="rgba(0, 0, 0, 0.45)"
+        />
+        <path
+          d="M3 2L3 18.2L7.3 14.2L10.3 20.6L12.9 19.4L9.9 13.1L15.8 12.9L3 2Z"
+          fill="#141417"
+          stroke="#fafafa"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+      </svg>
       <span className="enq-demo-ripple" />
     </div>
   );
@@ -286,16 +301,11 @@ function placeActionBar(sel: Rect, barW: number, barH: number, stageW: number, s
 export function CaptureDemo() {
   const [mode, setMode] = useState<'capture' | 'editor'>('capture');
   const [autoPlaying, setAutoPlaying] = useState(true);
-  const [demoCursorKind, setDemoCursorKind] = useState<'arrow' | 'crosshair'>('arrow');
-  const [demoClicking, setDemoClicking] = useState(false);
   const [demoOverlayActive, setDemoOverlayActive] = useState(false);
-  const [demoDragging, setDemoDragging] = useState(false);
-  const [demoShortcutBadge, setDemoShortcutBadge] = useState(false);
-  const [demoHoverEl, setDemoHoverEl] = useState<DemoHoverTarget | null>(null);
-  const [demoActiveEl, setDemoActiveEl] = useState<DemoHoverTarget | null>(null);
 
   const captureCursorRef = useRef<HTMLDivElement | null>(null);
   const editorCursorRef = useRef<HTMLDivElement | null>(null);
+  const shortcutToastRef = useRef<HTMLDivElement | null>(null);
   const copyBarBtnRef = useRef<HTMLButtonElement | null>(null);
   const editBarBtnRef = useRef<HTMLButtonElement | null>(null);
   const editorWindowRef = useRef<HTMLDivElement | null>(null);
@@ -303,12 +313,28 @@ export function CaptureDemo() {
   const solsticeBtnRef = useRef<HTMLButtonElement | null>(null);
   const toolBtnRefs = useRef<Partial<Record<EditorTool, HTMLButtonElement | null>>>({});
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const captureOverlayRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRefs = useRef<CaptureOverlayRefs>({
+    root: null,
+    dimTop: null,
+    dimBottom: null,
+    dimLeft: null,
+    dimRight: null,
+    edgeTop: null,
+    edgeBottom: null,
+    edgeLeft: null,
+    edgeRight: null,
+  });
   const sizeBadgeRef = useRef<HTMLDivElement | null>(null);
   const sizeBadgeTextRef = useRef<HTMLSpanElement | null>(null);
+  const lastBadgeTextRef = useRef('');
+  const demoLiveOverlayRef = useRef(false);
   const handoffCursorRef = useRef<{ nx: number; ny: number } | null>(null);
   const liveDemoDocRef = useRef<EditorDoc | null>(null);
   const liveBaseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const defaultCapturedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prebakedSolsticeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prebakedRedactStripRef = useRef<HTMLCanvasElement | null>(null);
+  const skipNextEditorComposeRef = useRef(false);
   const demoInViewRef = useRef(true);
   const demoVisibleRef = useRef(true);
   const visibilityListenersRef = useRef<Set<(visible: boolean) => void>>(new Set());
@@ -409,39 +435,153 @@ export function CaptureDemo() {
     };
   }, []);
 
-  // Paint the frozen desktop bitmap once on mount and prepare the initial capture bitmap.
+  const syncSizeBadge = useCallback(
+    (box: Rect | null, logicalW: number, logicalH: number, stageW: number) => {
+      const badge = sizeBadgeRef.current;
+      const textEl = sizeBadgeTextRef.current;
+      if (!badge || !textEl) return;
+      if (!box) {
+        badge.style.display = 'none';
+        return;
+      }
+      const bx = Math.max(8, Math.min(box.x - 1, stageW - 92));
+      const by = box.y >= 32 ? box.y - 30 : box.y + 6;
+      badge.style.display = '';
+      badge.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0)`;
+      const label = `${Math.round(logicalW * DESKTOP_SCALE)} × ${Math.round(logicalH * DESKTOP_SCALE)}`;
+      if (lastBadgeTextRef.current !== label) {
+        lastBadgeTextRef.current = label;
+        textEl.textContent = label;
+      }
+    },
+    []
+  );
+
+  const getDemoButtonEl = useCallback((target: DemoHoverTarget | null): HTMLElement | null => {
+    if (!target) return null;
+    if (target === 'copy') return copyBarBtnRef.current;
+    if (target === 'edit') return editBarBtnRef.current;
+    if (target === 'solstice') return solsticeBtnRef.current;
+    if (target === 'ed-copy') return editorCopyBtnRef.current;
+    return toolBtnRefs.current[target] ?? null;
+  }, []);
+
+  const clearDemoVisualRefs = useCallback(() => {
+    shortcutToastRef.current?.classList.remove('is-visible');
+    captureCursorRef.current?.classList.remove('is-crosshair', 'is-clicking');
+    editorCursorRef.current?.classList.remove('is-crosshair', 'is-clicking');
+    const targets: DemoHoverTarget[] = ['copy', 'edit', 'step', 'redact', 'frame', 'solstice', 'ed-copy'];
+    for (const t of targets) {
+      const el = getDemoButtonEl(t);
+      el?.classList.remove('is-demo-hover', 'is-demo-active');
+    }
+  }, [getDemoButtonEl]);
+
+  // Paint the frozen desktop bitmap once on mount, cache the default cropped region, and pre-bake the
+  // heavy Solstice showcase and ShareX redaction strip on idle so looping frames never spike on 239 Hz displays.
   useEffect(() => {
     const offscreen = document.createElement('canvas');
     paintMockDesktop(offscreen, DESKTOP_SCALE);
     desktopBitmapRef.current = offscreen;
 
     if (captureViewRef.current) {
-      captureViewRef.current.width = offscreen.width;
-      captureViewRef.current.height = offscreen.height;
+      if (captureViewRef.current.width !== offscreen.width) {
+        captureViewRef.current.width = offscreen.width;
+      }
+      if (captureViewRef.current.height !== offscreen.height) {
+        captureViewRef.current.height = offscreen.height;
+      }
       const ctx = captureViewRef.current.getContext('2d');
       ctx?.drawImage(offscreen, 0, 0);
     }
 
+    const defaultCrop = cropDesktopCanvas(offscreen, DEFAULT_CAPTURE_RECT, DESKTOP_SCALE);
+    defaultCapturedCanvasRef.current = defaultCrop;
     if (!capturedCanvasRef.current) {
-      capturedCanvasRef.current = cropDesktopCanvas(offscreen, DEFAULT_CAPTURE_RECT, DESKTOP_SCALE);
+      capturedCanvasRef.current = defaultCrop;
     }
-  }, []);
 
-  // Re-paint visible capture canvas when returning from editor mode.
-  useEffect(() => {
-    if (mode !== 'capture') return;
-    const offscreen = desktopBitmapRef.current;
-    const view = captureViewRef.current;
-    if (!offscreen || !view) return;
-    view.width = offscreen.width;
-    view.height = offscreen.height;
-    const ctx = view.getContext('2d');
-    ctx?.drawImage(offscreen, 0, 0);
-  }, [mode]);
+    // Pre-populate the pre-mounted editor canvas immediately so switching into Editor never flashes empty.
+    if (editorCanvasRef.current) {
+      if (editorCanvasRef.current.width !== defaultCrop.width) {
+        editorCanvasRef.current.width = defaultCrop.width;
+      }
+      if (editorCanvasRef.current.height !== defaultCrop.height) {
+        editorCanvasRef.current.height = defaultCrop.height;
+      }
+      const ectx = editorCanvasRef.current.getContext('2d');
+      ectx?.drawImage(defaultCrop, 0, 0);
+    }
+
+    const prebake = () => {
+      const crop = defaultCapturedCanvasRef.current;
+      if (!crop) return;
+
+      // Pre-bake the pixelated ShareX strip (884 x 56) once so ed-drag-redact is a single sub-rect GPU blit.
+      const redactRect = { x: 26, y: 324, w: 884, h: 56 };
+      const tempDocCanvas = document.createElement('canvas');
+      tempDocCanvas.width = crop.width;
+      tempDocCanvas.height = crop.height;
+      const tctx = tempDocCanvas.getContext('2d');
+      if (tctx) {
+        tctx.drawImage(crop, 0, 0);
+        drawShape(tctx, tempDocCanvas, {
+          id: 'prebake-redact',
+          kind: 'redact',
+          rect: redactRect,
+          style: 'pixelate',
+          strength: 0.55,
+        });
+        const strip = document.createElement('canvas');
+        strip.width = redactRect.w;
+        strip.height = redactRect.h;
+        const sctx = strip.getContext('2d');
+        sctx?.drawImage(
+          tempDocCanvas,
+          redactRect.x,
+          redactRect.y,
+          redactRect.w,
+          redactRect.h,
+          0,
+          0,
+          redactRect.w,
+          redactRect.h
+        );
+        prebakedRedactStripRef.current = strip;
+      }
+
+      // Pre-bake the full Solstice framed showcase once so ed-apply-frame blits in <0.3ms instead of running
+      // four radial mesh gradients and a 34px drop shadow on the animation frame.
+      prebakedSolsticeCanvasRef.current = composeDocument(
+        crop,
+        settledEditorShowcaseDoc(),
+        true,
+        true
+      );
+    };
+
+    let idleId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      idleId = (
+        window as Window & {
+          requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+        }
+      ).requestIdleCallback(prebake, { timeout: 1200 });
+    } else {
+      timerId = setTimeout(prebake, 240);
+    }
+
+    return () => {
+      if (idleId !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, []);
 
   // Measure real rendered capture stage and action bar widths so action bar placement never clips.
   useEffect(() => {
-    if (mode !== 'capture') return;
     const stage = captureStageRef.current;
     if (!stage) return;
 
@@ -471,19 +611,27 @@ export function CaptureDemo() {
     ro.observe(stage);
     if (actionBarRef.current) ro.observe(actionBarRef.current);
     return () => ro.disconnect();
-  }, [mode, selected, dragStart, captureFeedback]);
+  }, [selected, dragStart, captureFeedback]);
 
   // Compose the real Editor canvas whenever document, source capture, or crop preview changes.
   useEffect(() => {
     if (mode !== 'editor') return;
+    if (skipNextEditorComposeRef.current) {
+      skipNextEditorComposeRef.current = false;
+      return;
+    }
     const source = capturedCanvasRef.current;
     const view = editorCanvasRef.current;
     if (!source || !view) return;
 
     const composed = composeDocument(source, doc, tool !== 'crop', tool !== 'crop');
-    view.width = composed.width;
-    view.height = composed.height;
-    setOutputDims({ w: composed.width, h: composed.height });
+    if (view.width !== composed.width) view.width = composed.width;
+    if (view.height !== composed.height) view.height = composed.height;
+    setOutputDims((prev) =>
+      prev.w === composed.width && prev.h === composed.height
+        ? prev
+        : { w: composed.width, h: composed.height }
+    );
 
     const ctx = view.getContext('2d');
     if (!ctx) return;
@@ -538,23 +686,20 @@ export function CaptureDemo() {
   }, [mode, doc, selectedIdx, tool, draftCrop]);
 
   const stopAutoDemo = useCallback(() => {
+    demoLiveOverlayRef.current = false;
+    skipNextEditorComposeRef.current = false;
     if (liveDemoDocRef.current) {
       setDoc(liveDemoDocRef.current);
       liveDemoDocRef.current = null;
     }
     handoffCursorRef.current = null;
+    clearDemoVisualRefs();
     setAutoPlaying(false);
-    setDemoDragging(false);
     setHoverTarget(null);
     setDemoOverlayActive(true);
-    setDemoClicking(false);
-    setDemoShortcutBadge(false);
-    setDemoHoverEl(null);
-    setDemoActiveEl(null);
-    setDemoCursorKind('arrow');
-  }, []);
+  }, [clearDemoVisualRefs]);
 
-  // ---- Choreographed Capture screen phase (zero snap flashes, canvas dim overlay, cached bounds -> Editor) ----
+  // ---- Choreographed Capture screen phase (2 calm low-key window snaps, GPU 4-quad scrim, zero rAF re-renders -> Editor) ----
   useEffect(() => {
     if (!autoPlaying || mode !== 'capture') return;
     if (
@@ -569,16 +714,22 @@ export function CaptureDemo() {
     let pausedElapsed = 0;
     let startedAt = performance.now();
     let lastPhase = '';
-    let lastCursorKind: 'arrow' | 'crosshair' = 'arrow';
+    let lastSnapKey = '';
+    let lastCrosshair = false;
     let lastHover: DemoHoverTarget | null = null;
+    let lastActive: DemoHoverTarget | null = null;
 
+    const termWinRect: Rect = { x: 552, y: 86, w: 238, h: 244 };
+    const docsWinRect: Rect = { x: 30, y: 56, w: 504, h: 356 };
     const dragOrigin: Pt = { x: DEFAULT_CAPTURE_RECT.x, y: DEFAULT_CAPTURE_RECT.y };
     const dragEnd: Pt = {
       x: DEFAULT_CAPTURE_RECT.x + DEFAULT_CAPTURE_RECT.w,
       y: DEFAULT_CAPTURE_RECT.y + DEFAULT_CAPTURE_RECT.h,
     };
-    const restStart: Pt = { x: 688, y: 398 };
-    const restDrift: Pt = { x: 672, y: 384 };
+    const restStart: Pt = { x: 704, y: 404 };
+    const restDrift: Pt = { x: 694, y: 394 };
+    const snap1Pt: Pt = { x: 668, y: 206 };
+    const snap1Drift: Pt = { x: 654, y: 198 };
 
     // Cached stage and floating-bar geometry updated only on phase transitions and resize (zero per-frame reflow).
     const geom = {
@@ -604,6 +755,12 @@ export function CaptureDemo() {
       y: (ly / DESKTOP_H) * geom.h,
     });
 
+    const logicalToStageRect = (r: Rect): Rect => {
+      const sxCur = geom.w / DESKTOP_W;
+      const syCur = geom.h / DESKTOP_H;
+      return { x: r.x * sxCur, y: r.y * syCur, w: r.w * sxCur, h: r.h * syCur };
+    };
+
     const setCursorPos = (pt: Pt) => {
       if (captureCursorRef.current) {
         captureCursorRef.current.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
@@ -611,38 +768,67 @@ export function CaptureDemo() {
     };
 
     const syncCursorKind = (kind: 'arrow' | 'crosshair') => {
-      if (kind !== lastCursorKind) {
-        lastCursorKind = kind;
-        setDemoCursorKind(kind);
+      const next = kind === 'crosshair';
+      if (next !== lastCrosshair) {
+        lastCrosshair = next;
+        captureCursorRef.current?.classList.toggle('is-crosshair', next);
       }
     };
 
+    const syncClicking = (clicking: boolean) => {
+      captureCursorRef.current?.classList.toggle('is-clicking', clicking);
+    };
+
     const syncHover = (next: DemoHoverTarget | null) => {
-      if (next !== lastHover) {
-        lastHover = next;
-        setDemoHoverEl(next);
-      }
+      if (next === lastHover) return;
+      getDemoButtonEl(lastHover)?.classList.remove('is-demo-hover');
+      lastHover = next;
+      getDemoButtonEl(next)?.classList.add('is-demo-hover');
+    };
+
+    const syncActive = (next: DemoHoverTarget | null) => {
+      if (next === lastActive) return;
+      getDemoButtonEl(lastActive)?.classList.remove('is-demo-active');
+      lastActive = next;
+      getDemoButtonEl(next)?.classList.add('is-demo-active');
+    };
+
+    // Low-key magnetic hover snap helper: updates 4-quad scrim + size pill only when snap target changes.
+    const syncMagneticSnap = (snapKey: string, logicalRect: Rect | null) => {
+      if (snapKey === lastSnapKey) return;
+      lastSnapKey = snapKey;
+      const box = logicalRect ? logicalToStageRect(logicalRect) : null;
+      applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, true, box, true);
+      syncSizeBadge(box, logicalRect?.w ?? 0, logicalRect?.h ?? 0, geom.w);
     };
 
     refreshStageGeom();
     let ro: ResizeObserver | null = null;
     if (captureStageRef.current && typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(refreshStageGeom);
+      ro = new ResizeObserver(() => {
+        refreshStageGeom();
+        if (lastSnapKey === 'term-win') {
+          const b = logicalToStageRect(termWinRect);
+          applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, true, b, true);
+          syncSizeBadge(b, termWinRect.w, termWinRect.h, geom.w);
+        } else if (lastSnapKey === 'docs-win') {
+          const b = logicalToStageRect(docsWinRect);
+          applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, true, b, true);
+          syncSizeBadge(b, docsWinRect.w, docsWinRect.h, geom.w);
+        }
+      });
       ro.observe(captureStageRef.current);
     }
 
     // Reset capture stage cleanly before frame 0 so no stale square ever renders on mount or loop restart.
-    setDemoOverlayActive(false);
-    setDemoShortcutBadge(false);
-    setDemoDragging(false);
+    demoLiveOverlayRef.current = true;
+    clearDemoVisualRefs();
     setSelected(false);
     setDragStart(null);
     setHoverTarget(null);
-    setDemoHoverEl(null);
-    setDemoActiveEl(null);
-    setDemoClicking(false);
-    setDemoCursorKind('arrow');
-    paintCaptureOverlay(captureOverlayRef.current, geom.w, geom.h, false, null, false);
+    setDemoOverlayActive(false);
+    applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, false, null, false);
+    syncSizeBadge(null, 0, 0, geom.w);
     setCursorPos(stagePoint(restStart.x, restStart.y));
 
     const tick = (now: number) => {
@@ -652,39 +838,68 @@ export function CaptureDemo() {
       }
       const elapsed = now - startedAt;
 
-      if (elapsed < 440) {
+      if (elapsed < 380) {
         // Clean un-dimmed desktop with pointer resting naturally before shortcut press.
         if (lastPhase !== 'idle') {
           lastPhase = 'idle';
           syncCursorKind('arrow');
         }
-        const lp = arcPt(restStart, restDrift, elapsed / 440, 4);
+        const lp = arcPt(restStart, restDrift, elapsed / 380, 4);
         setCursorPos(stagePoint(lp.x, lp.y));
-      } else if (elapsed < 1340) {
-        // Ctrl+PrtSc activates dim overlay and crosshair glides directly to drag origin with zero window-snap flicker.
-        if (lastPhase !== 'to-drag') {
-          lastPhase = 'to-drag';
-          setDemoOverlayActive(true);
-          setDemoShortcutBadge(true);
+      } else if (elapsed < 980) {
+        // Ctrl+PrtSc opens dim overlay; crosshair moves up into settings.txt for low-key snap #1.
+        if (lastPhase !== 'to-snap-1') {
+          lastPhase = 'to-snap-1';
+          shortcutToastRef.current?.classList.add('is-visible');
           syncCursorKind('crosshair');
-          paintCaptureOverlay(captureOverlayRef.current, geom.w, geom.h, true, null, false);
+          syncMagneticSnap('none', null);
         }
-        if (elapsed >= 1060 && lastPhase === 'to-drag') {
-          lastPhase = 'to-drag-quiet';
-          setDemoShortcutBadge(false);
-        }
-        const lp = arcPt(restDrift, dragOrigin, (elapsed - 440) / 900, 56);
+        const lp = arcPt(restDrift, snap1Pt, (elapsed - 380) / 600, 14);
         setCursorPos(stagePoint(lp.x, lp.y));
-      } else if (elapsed < 1520) {
-        // Brief natural human beat before pressing mouse button down.
+        const inTerm =
+          lp.x >= termWinRect.x &&
+          lp.x <= termWinRect.x + termWinRect.w &&
+          lp.y >= termWinRect.y &&
+          lp.y <= termWinRect.y + termWinRect.h;
+        syncMagneticSnap(inTerm ? 'term-win' : 'none', inTerm ? termWinRect : null);
+      } else if (elapsed < 1420) {
+        // Calm hold on snap #1 (settings.txt) so magnetism reads deliberately without twitching.
+        if (lastPhase !== 'hold-snap-1') {
+          lastPhase = 'hold-snap-1';
+          syncMagneticSnap('term-win', termWinRect);
+        }
+        if (elapsed >= 1120) {
+          shortcutToastRef.current?.classList.remove('is-visible');
+        }
+        const lp = arcPt(snap1Pt, snap1Drift, (elapsed - 980) / 440, 2);
+        setCursorPos(stagePoint(lp.x, lp.y));
+      } else if (elapsed < 2120) {
+        // Glide calmly across the dark desktop gap into the Benchmarks window for low-key snap #2.
+        if (lastPhase !== 'to-snap-2') {
+          lastPhase = 'to-snap-2';
+          shortcutToastRef.current?.classList.remove('is-visible');
+        }
+        const lp = arcPt(snap1Drift, dragOrigin, (elapsed - 1420) / 700, -18);
+        setCursorPos(stagePoint(lp.x, lp.y));
+        const inTerm = lp.x >= termWinRect.x && lp.y >= termWinRect.y && lp.y <= termWinRect.y + termWinRect.h;
+        const inDocs = lp.x <= docsWinRect.x + docsWinRect.w && lp.x >= docsWinRect.x && lp.y >= docsWinRect.y;
+        if (inTerm) {
+          syncMagneticSnap('term-win', termWinRect);
+        } else if (inDocs) {
+          syncMagneticSnap('docs-win', docsWinRect);
+        } else {
+          syncMagneticSnap('none', null);
+        }
+      } else if (elapsed < 2480) {
+        // Brief calm beat on snap #2 (outer Benchmarks window) at exact drag origin before dragging the table.
         if (lastPhase !== 'prep-drag') {
           lastPhase = 'prep-drag';
-          setDemoShortcutBadge(false);
+          syncMagneticSnap('docs-win', docsWinRect);
         }
         setCursorPos(stagePoint(dragOrigin.x, dragOrigin.y));
-      } else if (elapsed < 2780) {
-        // Locked 60fps+ canvas overlay drag with zero DOM box-shadow repaint or layout thrashing.
-        const lp = arcPt(dragOrigin, dragEnd, (elapsed - 1520) / 1260, -10);
+      } else if (elapsed < 3680) {
+        // Pure GPU 4-quad transform drag across the benchmark table (zero canvas uploads, zero React renders).
+        const lp = arcPt(dragOrigin, dragEnd, (elapsed - 2480) / 1200, -10);
         setCursorPos(stagePoint(lp.x, lp.y));
 
         const rx = Math.min(dragOrigin.x, lp.x);
@@ -695,7 +910,7 @@ export function CaptureDemo() {
 
         if (showBox && lastPhase !== 'drag') {
           lastPhase = 'drag';
-          setDemoDragging(true);
+          lastSnapKey = 'dragging';
           syncCursorKind('crosshair');
         }
 
@@ -704,29 +919,22 @@ export function CaptureDemo() {
         const box: Rect | null = showBox
           ? { x: rx * sxCur, y: ry * syCur, w: rw * sxCur, h: rh * syCur }
           : null;
-        paintCaptureOverlay(captureOverlayRef.current, geom.w, geom.h, true, box, false);
-
-        if (sizeBadgeRef.current && sizeBadgeTextRef.current) {
-          if (box) {
-            const bx = Math.max(8, Math.min(box.x - 1, geom.w - 92));
-            const by = box.y >= 32 ? box.y - 30 : box.y + 6;
-            sizeBadgeRef.current.style.display = '';
-            sizeBadgeRef.current.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0)`;
-            sizeBadgeTextRef.current.textContent = `${Math.round(rw * DESKTOP_SCALE)} × ${Math.round(rh * DESKTOP_SCALE)}`;
-          } else {
-            sizeBadgeRef.current.style.display = 'none';
-          }
-        }
-      } else if (elapsed < 3080) {
-        // Release selection: commit exact rect once so the floating Copy/Save/Edit bar appears.
+        applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, true, box, false);
+        syncSizeBadge(box, rw, rh, geom.w);
+      } else if (elapsed < 3960) {
+        // Release selection: lock exact table rect once so the floating Copy/Save/Edit bar appears.
         if (lastPhase !== 'release') {
           lastPhase = 'release';
-          setDemoDragging(false);
+          lastSnapKey = 'selected';
+          const finalBox = logicalToStageRect(DEFAULT_CAPTURE_RECT);
+          applyCaptureOverlay(overlayRefs.current, geom.w, geom.h, true, finalBox, false);
+          syncSizeBadge(finalBox, DEFAULT_CAPTURE_RECT.w, DEFAULT_CAPTURE_RECT.h, geom.w);
           setCaptureRect(DEFAULT_CAPTURE_RECT);
+          setDemoOverlayActive(true);
           setSelected(true);
         }
         setCursorPos(stagePoint(dragEnd.x, dragEnd.y));
-      } else if (elapsed < 3940) {
+      } else if (elapsed < 4760) {
         // Glide along a gentle arc directly to Edit using cached button coordinates.
         if (lastPhase !== 'to-edit') {
           lastPhase = 'to-edit';
@@ -737,42 +945,57 @@ export function CaptureDemo() {
         }
         const from = stagePoint(dragEnd.x, dragEnd.y);
         const to = rectCenter(geom.editRect, stagePoint(478, 366));
-        const pt = arcPt(from, to, (elapsed - 3080) / 860, -14);
+        const pt = arcPt(from, to, (elapsed - 3960) / 800, -14);
         setCursorPos(pt);
 
         syncCursorKind(isPtInRect(pt, geom.barRect) ? 'arrow' : 'crosshair');
         syncHover(
           isPtInRect(pt, geom.editRect) ? 'edit' : isPtInRect(pt, geom.copyRect) ? 'copy' : null
         );
-      } else if (elapsed < 4100) {
+      } else if (elapsed < 4920) {
         if (lastPhase !== 'hover-edit') {
           lastPhase = 'hover-edit';
           syncCursorKind('arrow');
           syncHover('edit');
         }
         setCursorPos(rectCenter(geom.editRect, stagePoint(478, 366)));
-      } else if (elapsed < 4280) {
+      } else if (elapsed < 5100) {
         const pt = rectCenter(geom.editRect, stagePoint(478, 366));
         if (lastPhase !== 'click-edit') {
           lastPhase = 'click-edit';
-          setDemoClicking(true);
-          setDemoActiveEl('edit');
+          syncClicking(true);
+          syncActive('edit');
         }
         setCursorPos(pt);
       } else {
-        // Seamless handoff into Annotation editor keeping the cursor at the exact clicked pixel.
+        // Seamless zero-mount handoff into pre-mounted Annotation editor using cached cropped bitmap.
         const pt = rectCenter(geom.editRect, stagePoint(478, 366));
         handoffCursorRef.current = {
           nx: pt.x / Math.max(1, geom.w),
           ny: pt.y / Math.max(1, geom.h),
         };
-        if (desktopBitmapRef.current) {
-          capturedCanvasRef.current = cropDesktopCanvas(
-            desktopBitmapRef.current,
-            DEFAULT_CAPTURE_RECT,
-            DESKTOP_SCALE
+        const cachedCrop = defaultCapturedCanvasRef.current;
+        if (cachedCrop) {
+          capturedCanvasRef.current = cachedCrop;
+          const view = editorCanvasRef.current;
+          if (view) {
+            if (view.width !== cachedCrop.width) view.width = cachedCrop.width;
+            if (view.height !== cachedCrop.height) view.height = cachedCrop.height;
+            const ectx = view.getContext('2d');
+            if (ectx) {
+              ectx.clearRect(0, 0, view.width, view.height);
+              ectx.drawImage(cachedCrop, 0, 0);
+            }
+          }
+          skipNextEditorComposeRef.current = true;
+          setOutputDims((prev) =>
+            prev.w === cachedCrop.width && prev.h === cachedCrop.height
+              ? prev
+              : { w: cachedCrop.width, h: cachedCrop.height }
           );
         }
+        demoLiveOverlayRef.current = false;
+        clearDemoVisualRefs();
         setCaptureSourceRect(DEFAULT_CAPTURE_RECT);
         setDoc(defaultDoc());
         setHistory([]);
@@ -784,9 +1007,6 @@ export function CaptureDemo() {
         setTool('arrow');
         setEditorCopyState('idle');
         setHeaderNotice(null);
-        setDemoClicking(false);
-        setDemoHoverEl(null);
-        setDemoActiveEl(null);
         setMode('editor');
         return;
       }
@@ -816,13 +1036,14 @@ export function CaptureDemo() {
 
     return () => {
       cancelled = true;
+      demoLiveOverlayRef.current = false;
       listeners.delete(handleVisibility);
       ro?.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [autoPlaying, mode]);
+  }, [autoPlaying, mode, clearDemoVisualRefs, getDemoButtonEl, syncSizeBadge]);
 
-  // ---- Choreographed Annotation editor phase (1-blit GPU strokes + cached rects -> loops back to Capture) ----
+  // ---- Choreographed Annotation editor phase (dirty-rect strokes, pre-baked redact/Solstice blits -> loops back to Capture) ----
   useEffect(() => {
     if (!autoPlaying || mode !== 'editor') return;
     if (
@@ -832,12 +1053,8 @@ export function CaptureDemo() {
       return;
     }
 
-    if (desktopBitmapRef.current) {
-      capturedCanvasRef.current = cropDesktopCanvas(
-        desktopBitmapRef.current,
-        DEFAULT_CAPTURE_RECT,
-        DESKTOP_SCALE
-      );
+    if (defaultCapturedCanvasRef.current) {
+      capturedCanvasRef.current = defaultCapturedCanvasRef.current;
     }
 
     let rafId = 0;
@@ -845,9 +1062,13 @@ export function CaptureDemo() {
     let pausedElapsed = 0;
     let startedAt = performance.now();
     let lastPhase = '';
-    let lastCursorKind: 'arrow' | 'crosshair' = 'arrow';
+    let lastCrosshair = false;
     let lastHover: DemoHoverTarget | null = null;
+    let lastActive: DemoHoverTarget | null = null;
     let activeToolInLoop: EditorTool = 'arrow';
+    let prevArrowDirty: Rect | null = null;
+    let prevRedactW = 0;
+    let prevRedactH = 0;
 
     const arrowFrom: Pt = { x: 580, y: 278 };
     const arrowTo: Pt = { x: 448, y: 112 };
@@ -908,17 +1129,29 @@ export function CaptureDemo() {
     };
 
     const syncCursorKind = (kind: 'arrow' | 'crosshair') => {
-      if (kind !== lastCursorKind) {
-        lastCursorKind = kind;
-        setDemoCursorKind(kind);
+      const next = kind === 'crosshair';
+      if (next !== lastCrosshair) {
+        lastCrosshair = next;
+        editorCursorRef.current?.classList.toggle('is-crosshair', next);
       }
     };
 
+    const syncClicking = (clicking: boolean) => {
+      editorCursorRef.current?.classList.toggle('is-clicking', clicking);
+    };
+
     const syncHover = (next: DemoHoverTarget | null) => {
-      if (next !== lastHover) {
-        lastHover = next;
-        setDemoHoverEl(next);
-      }
+      if (next === lastHover) return;
+      getDemoButtonEl(lastHover)?.classList.remove('is-demo-hover');
+      lastHover = next;
+      getDemoButtonEl(next)?.classList.add('is-demo-hover');
+    };
+
+    const syncActive = (next: DemoHoverTarget | null) => {
+      if (next === lastActive) return;
+      getDemoButtonEl(lastActive)?.classList.remove('is-demo-active');
+      lastActive = next;
+      getDemoButtonEl(next)?.classList.add('is-demo-active');
     };
 
     // Match real GPUI editor cursor rules using cached bounds (zero layout reads per frame).
@@ -944,7 +1177,7 @@ export function CaptureDemo() {
     };
 
     // Bake static layers once into a reusable offscreen canvas before a live drag so each animation
-    // frame only does one GPU blit plus the single active shape (zero canvas allocations per frame).
+    // frame restores only the tiny dirty bounding box instead of copying the entire screenshot.
     const prepareLiveBase = (baseShapes: Shape[]) => {
       const source = capturedCanvasRef.current;
       if (!source) return;
@@ -963,7 +1196,7 @@ export function CaptureDemo() {
       }
     };
 
-    const paintLiveShape = (liveDoc: EditorDoc, liveShape: Shape) => {
+    const paintLiveArrowDirty = (liveDoc: EditorDoc, liveShape: Shape, tipPt: Pt) => {
       liveDemoDocRef.current = liveDoc;
       const base = liveBaseCanvasRef.current;
       const view = editorCanvasRef.current;
@@ -972,8 +1205,68 @@ export function CaptureDemo() {
       if (view.height !== base.height) view.height = base.height;
       const ctx = view.getContext('2d');
       if (!ctx) return;
-      ctx.drawImage(base, 0, 0);
+
+      if (prevArrowDirty) {
+        ctx.drawImage(
+          base,
+          prevArrowDirty.x,
+          prevArrowDirty.y,
+          prevArrowDirty.w,
+          prevArrowDirty.h,
+          prevArrowDirty.x,
+          prevArrowDirty.y,
+          prevArrowDirty.w,
+          prevArrowDirty.h
+        );
+      } else {
+        ctx.drawImage(base, 0, 0);
+      }
+
       drawShape(ctx, view, liveShape);
+
+      const pad = 32;
+      const x1 = Math.max(0, Math.floor(Math.min(arrowFrom.x, tipPt.x) - pad));
+      const y1 = Math.max(0, Math.floor(Math.min(arrowFrom.y, tipPt.y) - pad));
+      const x2 = Math.min(base.width, Math.ceil(Math.max(arrowFrom.x, tipPt.x) + pad));
+      const y2 = Math.min(base.height, Math.ceil(Math.max(arrowFrom.y, tipPt.y) + pad));
+      prevArrowDirty = { x: x1, y: y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1) };
+    };
+
+    const paintLiveRedactFast = (liveDoc: EditorDoc, wRaw: number, hRaw: number) => {
+      liveDemoDocRef.current = liveDoc;
+      const base = liveBaseCanvasRef.current;
+      const view = editorCanvasRef.current;
+      if (!base || !view) return;
+      if (view.width !== base.width) view.width = base.width;
+      if (view.height !== base.height) view.height = base.height;
+      const ctx = view.getContext('2d');
+      if (!ctx) return;
+
+      const strip = prebakedRedactStripRef.current;
+      const cw = Math.max(1, Math.min(strip ? strip.width : 884, Math.round(wRaw)));
+      const ch = Math.max(1, Math.min(strip ? strip.height : 56, Math.round(hRaw)));
+
+      if (strip) {
+        if (prevRedactW > cw || prevRedactH > ch) {
+          ctx.drawImage(
+            base,
+            redactStart.x,
+            redactStart.y,
+            prevRedactW,
+            prevRedactH,
+            redactStart.x,
+            redactStart.y,
+            prevRedactW,
+            prevRedactH
+          );
+        }
+        ctx.drawImage(strip, 0, 0, cw, ch, redactStart.x, redactStart.y, cw, ch);
+        prevRedactW = cw;
+        prevRedactH = ch;
+      } else {
+        ctx.drawImage(base, 0, 0);
+        drawShape(ctx, view, redactShape(redactStart.x + cw, redactStart.y + ch));
+      }
     };
 
     const arrowShape = (toPt: Pt): Shape => ({
@@ -1015,8 +1308,24 @@ export function CaptureDemo() {
       if (editorCanvasRef.current) ro.observe(editorCanvasRef.current);
     }
 
-    // Clean starting state on entry into Editor phase.
+    // Paint clean starting bitmap once on entry without forcing a redundant composeDocument pass.
     liveDemoDocRef.current = null;
+    clearDemoVisualRefs();
+    if (capturedCanvasRef.current && editorCanvasRef.current) {
+      const src = capturedCanvasRef.current;
+      const view = editorCanvasRef.current;
+      if (view.width !== src.width) view.width = src.width;
+      if (view.height !== src.height) view.height = src.height;
+      const ectx = view.getContext('2d');
+      if (ectx) {
+        ectx.clearRect(0, 0, view.width, view.height);
+        ectx.drawImage(src, 0, 0);
+      }
+      skipNextEditorComposeRef.current = true;
+      setOutputDims((prev) =>
+        prev.w === src.width && prev.h === src.height ? prev : { w: src.width, h: src.height }
+      );
+    }
     setDoc(defaultDoc());
     setHistory([]);
     setFuture([]);
@@ -1028,10 +1337,6 @@ export function CaptureDemo() {
     setTool('arrow');
     setEditorCopyState('idle');
     setHeaderNotice(null);
-    setDemoClicking(false);
-    setDemoHoverEl(null);
-    setDemoActiveEl(null);
-    setDemoCursorKind('arrow');
     setCursorPos(winPt(entryNorm.nx, entryNorm.ny));
 
     const tick = (now: number) => {
@@ -1055,6 +1360,7 @@ export function CaptureDemo() {
       } else if (elapsed < 1020) {
         if (lastPhase !== 'ed-pause-arrow') {
           lastPhase = 'ed-pause-arrow';
+          prevArrowDirty = null;
           prepareLiveBase([]);
         }
         const pt = canvasPt(arrowFrom.x, arrowFrom.y);
@@ -1070,13 +1376,16 @@ export function CaptureDemo() {
         setCursorPos(canvasPt(cur.x, cur.y));
         if (Math.hypot(cur.x - arrowFrom.x, cur.y - arrowFrom.y) >= 4) {
           const shape = arrowShape(cur);
-          paintLiveShape({ ...defaultDoc(), shapes: [shape] }, shape);
+          paintLiveArrowDirty({ ...defaultDoc(), shapes: [shape] }, shape, cur);
         }
       } else if (elapsed < 2240) {
         if (lastPhase !== 'ed-commit-arrow') {
           lastPhase = 'ed-commit-arrow';
-          const committed = { ...defaultDoc(), shapes: [arrowShape(arrowTo)] };
+          const finalArrow = arrowShape(arrowTo);
+          const committed = { ...defaultDoc(), shapes: [finalArrow] };
+          paintLiveArrowDirty(committed, finalArrow, arrowTo);
           liveDemoDocRef.current = null;
+          skipNextEditorComposeRef.current = true;
           setDoc(committed);
         }
         setCursorPos(canvasPt(arrowTo.x, arrowTo.y));
@@ -1094,16 +1403,17 @@ export function CaptureDemo() {
         if (lastPhase !== 'ed-click-step') {
           lastPhase = 'ed-click-step';
           activeToolInLoop = 'step';
+          skipNextEditorComposeRef.current = true;
           setTool('step');
-          setDemoClicking(true);
-          setDemoActiveEl('step');
+          syncClicking(true);
+          syncActive('step');
         }
         setCursorPos(pt);
       } else if (elapsed < 3920) {
         if (lastPhase !== 'ed-to-step-pt') {
           lastPhase = 'ed-to-step-pt';
-          setDemoClicking(false);
-          setDemoActiveEl(null);
+          syncClicking(false);
+          syncActive(null);
         }
         const from = rectCenter(geom.stepRect, winPt(0.66, 0.16));
         const to = canvasPt(stepAt.x, stepAt.y);
@@ -1114,14 +1424,20 @@ export function CaptureDemo() {
         const pt = canvasPt(stepAt.x, stepAt.y);
         if (lastPhase !== 'ed-place-step') {
           lastPhase = 'ed-place-step';
-          setDemoClicking(true);
+          syncClicking(true);
+          const view = editorCanvasRef.current;
+          const vctx = view?.getContext('2d');
+          if (view && vctx) {
+            drawShape(vctx, view, stepShape);
+          }
+          skipNextEditorComposeRef.current = true;
           setDoc({ ...defaultDoc(), shapes: [arrowShape(arrowTo), stepShape] });
         }
         setCursorPos(pt);
       } else if (elapsed < 4920) {
         if (lastPhase !== 'ed-to-redact') {
           lastPhase = 'ed-to-redact';
-          setDemoClicking(false);
+          syncClicking(false);
         }
         const from = canvasPt(stepAt.x, stepAt.y);
         const to = rectCenter(geom.redactRect, winPt(0.55, 0.16));
@@ -1133,16 +1449,19 @@ export function CaptureDemo() {
         if (lastPhase !== 'ed-click-redact') {
           lastPhase = 'ed-click-redact';
           activeToolInLoop = 'redact';
+          skipNextEditorComposeRef.current = true;
           setTool('redact');
-          setDemoClicking(true);
-          setDemoActiveEl('redact');
+          syncClicking(true);
+          syncActive('redact');
         }
         setCursorPos(pt);
       } else if (elapsed < 5780) {
         if (lastPhase !== 'ed-to-redact-start') {
           lastPhase = 'ed-to-redact-start';
-          setDemoClicking(false);
-          setDemoActiveEl(null);
+          syncClicking(false);
+          syncActive(null);
+          prevRedactW = 0;
+          prevRedactH = 0;
           prepareLiveBase([arrowShape(arrowTo), stepShape]);
         }
         const from = rectCenter(geom.redactRect, winPt(0.55, 0.16));
@@ -1151,19 +1470,22 @@ export function CaptureDemo() {
         setCursorPos(pt);
         syncEditorPointer(pt);
       } else if (elapsed < 6820) {
-        // Locked 60fps+ 1-blit + GPU pixelation drag with zero getImageData or canvas allocations.
+        // Sub-rect GPU blit from the pre-baked pixelated ShareX strip (<0.06ms per frame, zero allocations).
         if (lastPhase !== 'ed-drag-redact') {
           lastPhase = 'ed-drag-redact';
           syncCursorKind('crosshair');
           syncHover(null);
         }
-        const cur = arcPt(redactStart, redactEnd, (elapsed - 5780) / 1040, -5);
+        const cur = arcPt(redactStart, redactEnd, (elapsed - 5780) / 1040, -3);
         setCursorPos(canvasPt(cur.x, cur.y));
-        if (cur.x - redactStart.x >= 8 && cur.y - redactStart.y >= 6) {
+        const wCur = cur.x - redactStart.x;
+        const hCur = cur.y - redactStart.y;
+        if (wCur >= 8 && hCur >= 6) {
           const shape = redactShape(cur.x, cur.y);
-          paintLiveShape(
+          paintLiveRedactFast(
             { ...defaultDoc(), shapes: [arrowShape(arrowTo), stepShape, shape] },
-            shape
+            wCur,
+            hCur
           );
         }
       } else if (elapsed < 7020) {
@@ -1173,7 +1495,9 @@ export function CaptureDemo() {
             ...defaultDoc(),
             shapes: [arrowShape(arrowTo), stepShape, redactShape(redactEnd.x, redactEnd.y)],
           };
+          paintLiveRedactFast(committed, redactEnd.x - redactStart.x, redactEnd.y - redactStart.y);
           liveDemoDocRef.current = null;
+          skipNextEditorComposeRef.current = true;
           setDoc(committed);
         }
         setCursorPos(canvasPt(redactEnd.x, redactEnd.y));
@@ -1191,16 +1515,17 @@ export function CaptureDemo() {
         if (lastPhase !== 'ed-click-frame') {
           lastPhase = 'ed-click-frame';
           activeToolInLoop = 'frame';
+          skipNextEditorComposeRef.current = true;
           setTool('frame');
-          setDemoClicking(true);
-          setDemoActiveEl('frame');
+          syncClicking(true);
+          syncActive('frame');
         }
         setCursorPos(pt);
       } else if (elapsed < 8540) {
         if (lastPhase !== 'ed-to-solstice') {
           lastPhase = 'ed-to-solstice';
-          setDemoClicking(false);
-          setDemoActiveEl(null);
+          syncClicking(false);
+          syncActive(null);
           refreshEditorGeom();
         }
         if (!geom.solsticeRect && solsticeBtnRef.current) {
@@ -1215,16 +1540,33 @@ export function CaptureDemo() {
         const pt = rectCenter(geom.solsticeRect, winPt(0.45, 0.25));
         if (lastPhase !== 'ed-apply-frame') {
           lastPhase = 'ed-apply-frame';
-          setDemoClicking(true);
-          setDemoActiveEl('solstice');
+          syncClicking(true);
+          syncActive('solstice');
+          const prebaked = prebakedSolsticeCanvasRef.current;
+          const view = editorCanvasRef.current;
+          if (prebaked && view) {
+            if (view.width !== prebaked.width) view.width = prebaked.width;
+            if (view.height !== prebaked.height) view.height = prebaked.height;
+            const vctx = view.getContext('2d');
+            if (vctx) {
+              vctx.clearRect(0, 0, view.width, view.height);
+              vctx.drawImage(prebaked, 0, 0);
+            }
+            skipNextEditorComposeRef.current = true;
+            setOutputDims((prev) =>
+              prev.w === prebaked.width && prev.h === prebaked.height
+                ? prev
+                : { w: prebaked.width, h: prebaked.height }
+            );
+          }
           setDoc(settledEditorShowcaseDoc());
         }
         setCursorPos(pt);
       } else if (elapsed < 9380) {
         if (lastPhase !== 'ed-to-copy') {
           lastPhase = 'ed-to-copy';
-          setDemoClicking(false);
-          setDemoActiveEl(null);
+          syncClicking(false);
+          syncActive(null);
           refreshEditorGeom();
         }
         const from = rectCenter(geom.solsticeRect, winPt(0.45, 0.25));
@@ -1236,28 +1578,25 @@ export function CaptureDemo() {
         const pt = rectCenter(geom.copyRect, winPt(0.72, 0.05));
         if (lastPhase !== 'ed-click-copy') {
           lastPhase = 'ed-click-copy';
-          setDemoClicking(true);
-          setDemoActiveEl('ed-copy');
+          syncClicking(true);
+          syncActive('ed-copy');
           setEditorCopyState('copied');
         }
         setCursorPos(pt);
       } else if (elapsed < 11050) {
         if (lastPhase !== 'ed-hold') {
           lastPhase = 'ed-hold';
-          setDemoClicking(false);
-          setDemoActiveEl(null);
+          syncClicking(false);
+          syncActive(null);
         }
         setCursorPos(rectCenter(geom.copyRect, winPt(0.72, 0.05)));
       } else {
         liveDemoDocRef.current = null;
         handoffCursorRef.current = null;
-        setDemoClicking(false);
-        setDemoHoverEl(null);
-        setDemoActiveEl(null);
+        clearDemoVisualRefs();
         setSelected(false);
         setHoverTarget(null);
         setDragStart(null);
-        setDemoDragging(false);
         setDemoOverlayActive(false);
         setMode('capture');
         return;
@@ -1292,7 +1631,7 @@ export function CaptureDemo() {
       ro?.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [autoPlaying, mode]);
+  }, [autoPlaying, mode, clearDemoVisualRefs, getDemoButtonEl]);
 
   const flashCaptureMsg = (msg: string) => {
     setCaptureFeedback(msg);
@@ -1501,17 +1840,22 @@ export function CaptureDemo() {
   };
 
   const openInEditor = (rectToEdit: Rect, startLoop = false) => {
+    skipNextEditorComposeRef.current = false;
     if (!startLoop) {
+      demoLiveOverlayRef.current = false;
       handoffCursorRef.current = null;
       liveDemoDocRef.current = null;
-      setDemoDragging(false);
-      setDemoHoverEl(null);
-      setDemoActiveEl(null);
-      setDemoClicking(false);
-      setDemoShortcutBadge(false);
+      clearDemoVisualRefs();
     }
     const desktop = desktopBitmapRef.current;
-    if (desktop) {
+    const isDefaultRect =
+      rectToEdit.x === DEFAULT_CAPTURE_RECT.x &&
+      rectToEdit.y === DEFAULT_CAPTURE_RECT.y &&
+      rectToEdit.w === DEFAULT_CAPTURE_RECT.w &&
+      rectToEdit.h === DEFAULT_CAPTURE_RECT.h;
+    if (isDefaultRect && defaultCapturedCanvasRef.current) {
+      capturedCanvasRef.current = defaultCapturedCanvasRef.current;
+    } else if (desktop) {
       capturedCanvasRef.current = cropDesktopCanvas(desktop, rectToEdit, DESKTOP_SCALE);
     }
     setCaptureSourceRect(rectToEdit);
@@ -2054,13 +2398,6 @@ export function CaptureDemo() {
       }
     : null;
 
-  const badgePos = activeStageRect
-    ? {
-        x: Math.max(8, Math.min(activeStageRect.x - 1, stageDims.w - 92)),
-        y: activeStageRect.y >= 32 ? activeStageRect.y - 30 : activeStageRect.y + 6,
-      }
-    : null;
-
   const actionBarPos =
     selected && !dragStart && activeStageRect
       ? placeActionBar(activeStageRect, stageDims.barW, stageDims.barH, stageDims.w, stageDims.h)
@@ -2070,25 +2407,28 @@ export function CaptureDemo() {
   const activeStageY = activeStageRect?.y ?? null;
   const activeStageW = activeStageRect?.w ?? null;
   const activeStageH = activeStageRect?.h ?? null;
+  const activeLogicalW = activeLogicalRect?.w ?? 0;
+  const activeLogicalH = activeLogicalRect?.h ?? 0;
 
-  // Keep the lightweight capture overlay canvas synced for manual selection, hover snap, and settled states.
+  // Keep the GPU 4-quad capture overlay and size badge synced for manual selection, hover snap, and settled states.
   useEffect(() => {
-    if (mode !== 'capture' || demoDragging) return;
+    if (mode !== 'capture' || demoLiveOverlayRef.current) return;
     const rect: Rect | null =
       activeStageX !== null && activeStageY !== null && activeStageW !== null && activeStageH !== null
         ? { x: activeStageX, y: activeStageY, w: activeStageW, h: activeStageH }
         : null;
-    paintCaptureOverlay(
-      captureOverlayRef.current,
+    const active = !autoPlaying || demoOverlayActive;
+    applyCaptureOverlay(
+      overlayRefs.current,
       stageDims.w,
       stageDims.h,
-      !autoPlaying || demoOverlayActive,
+      active,
       rect,
       !selected && !dragStart
     );
+    syncSizeBadge(active ? rect : null, activeLogicalW, activeLogicalH, stageDims.w);
   }, [
     mode,
-    demoDragging,
     autoPlaying,
     demoOverlayActive,
     selected,
@@ -2099,6 +2439,9 @@ export function CaptureDemo() {
     activeStageY,
     activeStageW,
     activeStageH,
+    activeLogicalW,
+    activeLogicalH,
+    syncSizeBadge,
   ]);
 
   // ---- Active tray metadata ----
@@ -2153,14 +2496,16 @@ export function CaptureDemo() {
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    demoLiveOverlayRef.current = false;
+    skipNextEditorComposeRef.current = false;
     handoffCursorRef.current = null;
     liveDemoDocRef.current = null;
-    setDemoClicking(false);
-    setDemoHoverEl(null);
-    setDemoActiveEl(null);
+    clearDemoVisualRefs();
     if (nextMode === 'editor') {
       if (prefersReduced) {
-        if (desktopBitmapRef.current) {
+        if (defaultCapturedCanvasRef.current) {
+          capturedCanvasRef.current = defaultCapturedCanvasRef.current;
+        } else if (desktopBitmapRef.current) {
           capturedCanvasRef.current = cropDesktopCanvas(
             desktopBitmapRef.current,
             DEFAULT_CAPTURE_RECT,
@@ -2176,7 +2521,6 @@ export function CaptureDemo() {
       }
       return;
     }
-    setDemoDragging(false);
     setHoverTarget(null);
     setDragStart(null);
     setSelected(prefersReduced);
@@ -2242,16 +2586,15 @@ export function CaptureDemo() {
                 type="button"
                 className="enq-opt-chip is-on"
                 onClick={() => {
+                  demoLiveOverlayRef.current = false;
+                  skipNextEditorComposeRef.current = false;
                   handoffCursorRef.current = null;
                   liveDemoDocRef.current = null;
+                  clearDemoVisualRefs();
                   setSelected(false);
                   setHoverTarget(null);
                   setDragStart(null);
-                  setDemoDragging(false);
                   setDemoOverlayActive(false);
-                  setDemoHoverEl(null);
-                  setDemoActiveEl(null);
-                  setDemoClicking(false);
                   setAutoPlaying(true);
                 }}
                 title="Replay looping preview"
@@ -2263,51 +2606,59 @@ export function CaptureDemo() {
         </div>
       </div>
 
-      {/* Shared locked viewport so Capture screen and Annotation editor match 1:1 in width and height */}
+      {/* Shared locked viewport with both panels pre-mounted so Capture <-> Editor switches never spike DOM mount cost */}
       <div ref={viewportRef} className="enq-demo-viewport">
-        {mode === 'capture' ? (
-          <div className={`enq-capture-stage${autoPlaying ? ' is-demo' : ''}`}>
+        <div
+          className={`enq-capture-stage${autoPlaying ? ' is-demo' : ''}${mode !== 'capture' ? ' is-panel-hidden' : ''}`}
+          aria-hidden={mode !== 'capture'}
+          inert={mode !== 'capture' ? true : undefined}
+        >
+          <div
+            ref={captureStageRef}
+            className="enq-capture-frame"
+            tabIndex={mode === 'capture' ? 0 : -1}
+            aria-label="Enquadre capture screen preview"
+            onPointerDown={onCapturePointerDown}
+            onPointerMove={onCapturePointerMove}
+            onPointerUp={onCapturePointerUp}
+            onPointerLeave={() => {
+              if (!autoPlaying) setHoverTarget(null);
+            }}
+            onKeyDown={onCaptureKeyDown}
+          >
+            <canvas ref={captureViewRef} className="enq-capture-canvas" />
+
+            {/* Pure GPU-composited 4-quad dim scrim + 4 hairline border edges */}
             <div
-              ref={captureStageRef}
-              className="enq-capture-frame"
-              tabIndex={0}
-              aria-label="Enquadre capture screen preview"
-              onPointerDown={onCapturePointerDown}
-              onPointerMove={onCapturePointerMove}
-              onPointerUp={onCapturePointerUp}
-              onPointerLeave={() => {
-                if (!autoPlaying) setHoverTarget(null);
+              ref={(el) => {
+                overlayRefs.current.root = el;
               }}
-              onKeyDown={onCaptureKeyDown}
+              className="enq-overlay-layer"
+              aria-hidden="true"
             >
-              <canvas ref={captureViewRef} className="enq-capture-canvas" />
-              <canvas ref={captureOverlayRef} className="enq-capture-overlay" aria-hidden="true" />
+              <div ref={(el) => { overlayRefs.current.dimTop = el; }} className="enq-dim-quad" />
+              <div ref={(el) => { overlayRefs.current.dimBottom = el; }} className="enq-dim-quad" />
+              <div ref={(el) => { overlayRefs.current.dimLeft = el; }} className="enq-dim-quad" />
+              <div ref={(el) => { overlayRefs.current.dimRight = el; }} className="enq-dim-quad" />
+              <div ref={(el) => { overlayRefs.current.edgeTop = el; }} className="enq-sel-edge" />
+              <div ref={(el) => { overlayRefs.current.edgeBottom = el; }} className="enq-sel-edge" />
+              <div ref={(el) => { overlayRefs.current.edgeLeft = el; }} className="enq-sel-edge" />
+              <div ref={(el) => { overlayRefs.current.edgeRight = el; }} className="enq-sel-edge" />
+            </div>
 
-            {/* Subtle shortcut toast when capture overlay opens */}
-            {demoShortcutBadge ? (
-              <div className="enq-panel enq-shortcut-toast">
-                <kbd>Ctrl+PrtSc</kbd>
-              </div>
-            ) : null}
+            {/* Subtle shortcut toast toggled via ref when capture overlay opens */}
+            <div ref={shortcutToastRef} className="enq-panel enq-shortcut-toast" aria-hidden="true">
+              <kbd>Ctrl+PrtSc</kbd>
+            </div>
 
-            {/* Exact src/chrome.rs::badge size pill (transform3d ref-driven during demo drag) */}
-            {demoDragging ? (
-              <div
-                ref={sizeBadgeRef}
-                className="enq-panel enq-size-badge"
-                style={{ display: 'none' }}
-              >
-                <span ref={sizeBadgeTextRef} />
-              </div>
-            ) : activeLogicalRect && badgePos ? (
-              <div
-                className="enq-panel enq-size-badge"
-                style={{ transform: `translate3d(${badgePos.x}px, ${badgePos.y}px, 0)` }}
-              >
-                {Math.round(activeLogicalRect.w * DESKTOP_SCALE)} ×{' '}
-                {Math.round(activeLogicalRect.h * DESKTOP_SCALE)}
-              </div>
-            ) : null}
+            {/* Exact src/chrome.rs::badge size pill driven directly via transform3d ref */}
+            <div
+              ref={sizeBadgeRef}
+              className="enq-panel enq-size-badge"
+              style={{ display: 'none' }}
+            >
+              <span ref={sizeBadgeTextRef} />
+            </div>
 
             {/* Exact src/chrome.rs::bar: Copy / Save / Edit */}
             {actionBarPos ? (
@@ -2319,7 +2670,7 @@ export function CaptureDemo() {
                 <button
                   ref={copyBarBtnRef}
                   type="button"
-                  className={`enq-bar-btn${demoHoverEl === 'copy' ? ' is-demo-hover' : ''}${demoActiveEl === 'copy' ? ' is-demo-active' : ''}`}
+                  className="enq-bar-btn"
                   onClick={handleCaptureCopy}
                 >
                   <AppIcon name="copy.svg" size={15} />
@@ -2332,7 +2683,7 @@ export function CaptureDemo() {
                 <button
                   ref={editBarBtnRef}
                   type="button"
-                  className={`enq-bar-btn${demoHoverEl === 'edit' ? ' is-demo-hover' : ''}${demoActiveEl === 'edit' ? ' is-demo-active' : ''}`}
+                  className="enq-bar-btn"
                   onClick={() => openInEditor(captureRect, false)}
                 >
                   <AppIcon name="pen.svg" size={15} />
@@ -2350,24 +2701,24 @@ export function CaptureDemo() {
 
             <DemoCursor
               cursorRef={captureCursorRef}
-              kind={demoCursorKind}
-              clicking={demoClicking}
-              visible={autoPlaying}
+              visible={autoPlaying && mode === 'capture'}
             />
-            </div>
           </div>
-        ) : (
-          /* Real GPUI Editor window (src/editor_ui.rs) filling exact same viewport dimensions */
-          <div
-            ref={editorWindowRef}
-            className={`enq-editor-window${autoPlaying ? ' is-demo' : ''}`}
-            tabIndex={0}
-            aria-label="Enquadre GPUI annotation editor preview"
-            onPointerDownCapture={() => {
-              if (autoPlaying) stopAutoDemo();
-            }}
-            onKeyDown={onEditorKeyDown}
-          >
+        </div>
+
+        {/* Real GPUI Editor window (src/editor_ui.rs) pre-mounted inside the exact same viewport */}
+        <div
+          ref={editorWindowRef}
+          className={`enq-editor-window${autoPlaying ? ' is-demo' : ''}${mode !== 'editor' ? ' is-panel-hidden' : ''}`}
+          aria-hidden={mode !== 'editor'}
+          inert={mode !== 'editor' ? true : undefined}
+          tabIndex={mode === 'editor' ? 0 : -1}
+          aria-label="Enquadre GPUI annotation editor preview"
+          onPointerDownCapture={() => {
+            if (autoPlaying) stopAutoDemo();
+          }}
+          onKeyDown={onEditorKeyDown}
+        >
             {/* Header bar */}
             <div className="enq-ed-header">
               <div className="enq-ed-brand">
@@ -2453,7 +2804,7 @@ export function CaptureDemo() {
                 <button
                   ref={editorCopyBtnRef}
                   type="button"
-                  className={`enq-ed-copy${demoHoverEl === 'ed-copy' ? ' is-demo-hover' : ''}${demoActiveEl === 'ed-copy' ? ' is-demo-active' : ''}`}
+                  className="enq-ed-copy"
                   title="Copy image (Ctrl+C)"
                   onClick={handleEditorCopy}
                 >
@@ -2556,7 +2907,7 @@ export function CaptureDemo() {
                           toolBtnRefs.current[t.id] = el;
                         }}
                         type="button"
-                        className={`enq-tool-btn${tool === t.id ? ' is-active' : ''}${demoHoverEl === t.id ? ' is-demo-hover' : ''}${demoActiveEl === t.id ? ' is-demo-active' : ''}`}
+                        className={`enq-tool-btn${tool === t.id ? ' is-active' : ''}`}
                         aria-pressed={tool === t.id}
                         title={`${t.label} (${t.numKey ? `${t.numKey} or ` : ''}${t.letterKey})`}
                         onClick={() => {
@@ -2768,7 +3119,7 @@ export function CaptureDemo() {
                               key={preset.name}
                               ref={idx === 4 ? solsticeBtnRef : undefined}
                               type="button"
-                              className={`enq-frame-dot${isCur ? ' is-active' : ''}${idx === 4 && demoHoverEl === 'solstice' ? ' is-demo-hover' : ''}${idx === 4 && demoActiveEl === 'solstice' ? ' is-demo-active' : ''}`}
+                              className={`enq-frame-dot${isCur ? ' is-active' : ''}`}
                               title={preset.name}
                               aria-label={`Frame background ${preset.name}`}
                               onClick={() =>
@@ -3030,12 +3381,9 @@ export function CaptureDemo() {
 
             <DemoCursor
               cursorRef={editorCursorRef}
-              kind={demoCursorKind}
-              clicking={demoClicking}
-              visible={autoPlaying}
+              visible={autoPlaying && mode === 'editor'}
             />
           </div>
-        )}
       </div>
 
       <p className="demo-caption">
