@@ -3860,6 +3860,11 @@ button:disabled {
   color: #fafafa;
 }
 
+.feat-hook-copy.is-failed {
+  background: rgba(249, 112, 102, 0.16);
+  color: #f97066;
+}
+
 .feat-hook-cfg {
   padding: 7px 9px;
   background: #131316;
@@ -3870,6 +3875,7 @@ button:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: text;
 }
 
 .feat-hook-run {

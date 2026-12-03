@@ -987,8 +987,9 @@ export function WorkflowVisualGrid() {
   const [hookMode, setHookMode] = useState<HookPresetMode>('upload');
   const [hookStep, setHookStep] = useState(2);
   const [hookPaused, setHookPaused] = useState(false);
-  const [hookCopied, setHookCopied] = useState(false);
+  const [hookCopyState, setHookCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const hookCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hookCfgRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -1041,16 +1042,53 @@ export function WorkflowVisualGrid() {
       ? 'after curl -s -F file=@{file} https://img.example/up'
       : 'after oxipng -o 4 {file}';
 
+  const scheduleHookCopyReset = (ms: number) => {
+    if (hookCopyTimerRef.current) clearTimeout(hookCopyTimerRef.current);
+    hookCopyTimerRef.current = setTimeout(() => setHookCopyState('idle'), ms);
+  };
+
+  const selectHookConfig = () => {
+    if (!hookCfgRef.current || typeof window === 'undefined') return;
+    const selection = window.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+    range.selectNodeContents(hookCfgRef.current);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+
   const copyHookConfig = async () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setHookCopyState('failed');
+      selectHookConfig();
+      scheduleHookCopyReset(3200);
+      return;
+    }
+
     try {
-      await navigator.clipboard?.writeText(hookCommand);
-      setHookCopied(true);
-      if (hookCopyTimerRef.current) clearTimeout(hookCopyTimerRef.current);
-      hookCopyTimerRef.current = setTimeout(() => setHookCopied(false), 1500);
+      await navigator.clipboard.writeText(hookCommand);
+      setHookCopyState('copied');
+      scheduleHookCopyReset(1600);
     } catch {
-      setHookCopied(false);
+      setHookCopyState('failed');
+      selectHookConfig();
+      scheduleHookCopyReset(3200);
     }
   };
+
+  const hookCopyLabel =
+    hookCopyState === 'copied'
+      ? 'Copied'
+      : hookCopyState === 'failed'
+        ? 'Copy failed, select the config line to copy manually'
+        : 'Copy settings.txt hook line';
+
+  const hookCopyAnnouncement =
+    hookCopyState === 'copied'
+      ? 'Copied hook line to clipboard'
+      : hookCopyState === 'failed'
+        ? 'Copy failed. Select the config line to copy manually.'
+        : '';
 
   const ocrBoxed = ocrStep === 'scan' || ocrStep === 'copied';
 
@@ -1184,6 +1222,8 @@ export function WorkflowVisualGrid() {
                   onClick={() => {
                     setHookMode(id);
                     setHookStep(0);
+                    if (hookCopyTimerRef.current) clearTimeout(hookCopyTimerRef.current);
+                    setHookCopyState('idle');
                   }}
                 >
                   {label}
@@ -1204,18 +1244,36 @@ export function WorkflowVisualGrid() {
               <span className="feat-hook-title">settings.txt</span>
               <button
                 type="button"
-                className="feat-hook-copy"
+                className={`feat-hook-copy${hookCopyState === 'failed' ? ' is-failed' : ''}`}
                 onClick={copyHookConfig}
-                aria-label="Copy settings.txt hook line"
-                title="Copy config line"
+                aria-label={hookCopyLabel}
+                title={hookCopyLabel}
               >
-                <MaskIcon name={hookCopied ? 'tick.svg' : 'copy.svg'} size={11} />
-                <span>{hookCopied ? 'Copied' : 'Copy'}</span>
+                <MaskIcon
+                  name={
+                    hookCopyState === 'copied'
+                      ? 'tick.svg'
+                      : hookCopyState === 'failed'
+                        ? 'close.svg'
+                        : 'copy.svg'
+                  }
+                  size={11}
+                />
+                <span>
+                  {hookCopyState === 'copied'
+                    ? 'Copied'
+                    : hookCopyState === 'failed'
+                      ? 'Copy failed'
+                      : 'Copy'}
+                </span>
+                <span className="docs-sr-only" role="status" aria-live="polite">
+                  {hookCopyAnnouncement}
+                </span>
               </button>
             </div>
 
             {/* Highlighted settings.txt rule */}
-            <div className="feat-hook-cfg">
+            <div ref={hookCfgRef} className="feat-hook-cfg">
               <span className="feat-ck">after</span>{' '}
               {hookMode === 'upload' ? (
                 <>
