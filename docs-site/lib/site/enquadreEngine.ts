@@ -422,7 +422,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
     ctx.font =
       idx === 0
         ? '600 11.5px Inter, system-ui, sans-serif'
-        : '500 11.5px "JetBrains Mono", monospace';
+        : '500 11.5px "Ioskeley Mono", monospace';
     ctx.fillStyle = row[4] ? '#a43459' : idx === 0 ? '#52525b' : '#3f3f46';
     ctx.fillText(row[1], 224, ry + 20.5);
     ctx.fillText(row[2], 314, ry + 20.5);
@@ -459,7 +459,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   ctx.fillStyle = '#26262a';
   ctx.fillRect(552, 86, 238, 28);
   ctx.fillStyle = '#d4d4d8';
-  ctx.font = '500 11.5px "JetBrains Mono", monospace';
+  ctx.font = '500 11.5px "Ioskeley Mono", monospace';
   ctx.fillText('settings.txt', 564, 104);
 
   // Inner pane background (x=560, y=118, w=222, h=204)
@@ -476,7 +476,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
     ['quick_copy', 'false', true],
   ];
 
-  ctx.font = '400 11px "JetBrains Mono", monospace';
+  ctx.font = '400 11px "Ioskeley Mono", monospace';
   cfgLines.forEach(([k, v, isBool], i) => {
     const ly = 142 + i * 26;
     ctx.fillStyle = '#ababb4';
@@ -488,7 +488,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
 
   // Mini tray hint at bottom of terminal pane
   ctx.fillStyle = '#55555f';
-  ctx.font = '400 10px "JetBrains Mono", monospace';
+  ctx.font = '400 10px "Ioskeley Mono", monospace';
   ctx.fillText('# idle: 1.2 MiB (Win32 tray)', 570, 306);
   ctx.restore();
 
@@ -504,7 +504,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   ctx.fillStyle = '#e07a95';
   ctx.fill();
   ctx.fillStyle = '#ababb4';
-  ctx.font = '500 10.5px "JetBrains Mono", monospace';
+  ctx.font = '500 10.5px "Ioskeley Mono", monospace';
   ctx.fillText('15:14', DESKTOP_W - 48, DESKTOP_H - 11.5);
 
   ctx.restore();
@@ -602,6 +602,17 @@ function drawArrow(
   ctx.restore();
 }
 
+// Reused scratch canvas so interactive/demo redaction never allocates canvases or stalls GPU with getImageData.
+let redactScratchCanvas: HTMLCanvasElement | null = null;
+function getRedactScratch(w: number, h: number): HTMLCanvasElement {
+  if (!redactScratchCanvas) {
+    redactScratchCanvas = document.createElement('canvas');
+  }
+  if (redactScratchCanvas.width !== w) redactScratchCanvas.width = w;
+  if (redactScratchCanvas.height !== h) redactScratchCanvas.height = h;
+  return redactScratchCanvas;
+}
+
 // Mirrors src/render.rs::redact (Pixelate, Blur, Black) with redaction_cell formula.
 function drawRedact(
   ctx: CanvasRenderingContext2D,
@@ -626,40 +637,33 @@ function drawRedact(
   const cell = Math.max(4, Math.round(longEdge * (0.008 + 0.03 * Math.max(0, Math.min(1, strength)))));
 
   if (style === 'pixelate') {
-    const img = ctx.getImageData(x, y, w, h);
-    const data = img.data;
-    for (let by = 0; by < h; by += cell) {
-      for (let bx = 0; bx < w; bx += cell) {
-        const bw = Math.min(cell, w - bx);
-        const bh = Math.min(cell, h - by);
-        let r = 0,
-          g = 0,
-          b = 0,
-          count = 0;
-        for (let py = by; py < by + bh; py++) {
-          for (let px = bx; px < bx + bw; px++) {
-            const idx = (py * w + px) * 4;
-            r += data[idx];
-            g += data[idx + 1];
-            b += data[idx + 2];
-            count++;
-          }
-        }
-        ctx.fillStyle = `rgb(${Math.round(r / count)}, ${Math.round(g / count)}, ${Math.round(b / count)})`;
-        ctx.fillRect(x + bx, y + by, bw, bh);
-      }
-    }
+    // GPU-native bilinear downscale + nearest-neighbor upscale avoids synchronous getImageData readback stalls.
+    const sw = Math.max(1, Math.ceil(w / cell));
+    const sh = Math.max(1, Math.ceil(h / cell));
+    const tiny = getRedactScratch(sw, sh);
+    const tctx = tiny.getContext('2d');
+    if (!tctx) return;
+    tctx.filter = 'none';
+    tctx.clearRect(0, 0, sw, sh);
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'low';
+    tctx.drawImage(canvas, x, y, w, h, 0, 0, sw, sh);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tiny, 0, 0, sw, sh, x, y, w, h);
+    ctx.restore();
     return;
   }
 
-  // Blur: draw clipped region through an offscreen canvas with CSS blur filter.
-  const tmp = document.createElement('canvas');
-  tmp.width = w;
-  tmp.height = h;
+  // Blur: draw clipped region through reused scratch canvas with CSS blur filter.
+  const tmp = getRedactScratch(w, h);
   const tctx = tmp.getContext('2d');
   if (!tctx) return;
+  tctx.clearRect(0, 0, w, h);
   tctx.filter = `blur(${Math.max(3, Math.round(cell * 0.65))}px)`;
   tctx.drawImage(canvas, x, y, w, h, 0, 0, w, h);
+  tctx.filter = 'none';
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
@@ -668,7 +672,7 @@ function drawRedact(
   ctx.restore();
 }
 
-function drawShape(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, shape: Shape) {
+export function drawShape(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, shape: Shape) {
   switch (shape.kind) {
     case 'pen': {
       if (shape.points.length < 2) return;

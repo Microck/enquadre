@@ -1,4 +1,51 @@
 export const VERSION = '0.1.10';
+
+export type PlatformKey = 'windows' | 'macos' | 'linux';
+
+export interface PlatformHeadlineStat {
+  id: PlatformKey;
+  label: string;
+  capture: string;
+  idle: string;
+  tagline: string;
+}
+
+// Verified 0.1.9 figures from docs/COPY.md, scoped to each measured OS.
+export const PLATFORM_HEADLINE_STATS: Record<PlatformKey, PlatformHeadlineStat> = {
+  windows: {
+    id: 'windows',
+    label: 'Windows',
+    capture: '64.8 ms',
+    idle: '1.2 MiB',
+    tagline:
+      'Opens in 64.8 ms and idles at 1.2 MiB on Windows, with native offline builds for macOS and Linux.',
+  },
+  macos: {
+    id: 'macos',
+    label: 'macOS',
+    capture: '45.3 ms',
+    idle: '12.2 MiB',
+    tagline:
+      'Opens in 45.3 ms and idles at 12.2 MiB on macOS, with native offline builds for Windows and Linux.',
+  },
+  linux: {
+    id: 'linux',
+    label: 'Linux',
+    capture: '67.6 ms',
+    idle: '6.9 MiB',
+    tagline:
+      'Opens in 67.6 ms and idles at 6.9 MiB on Linux, with native offline builds for Windows and macOS.',
+  },
+};
+
+export function detectVisitorPlatform(): PlatformKey {
+  if (typeof navigator === 'undefined') return 'windows';
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const raw = `${nav.userAgentData?.platform ?? ''} ${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`.toLowerCase();
+  if (raw.includes('mac') || raw.includes('darwin')) return 'macos';
+  if (raw.includes('linux') && !raw.includes('android')) return 'linux';
+  return 'windows';
+}
 export const REPO_URL = 'https://github.com/Microck/enquadre';
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const LATEST_RELEASE_URL = `${REPO_URL}/releases/latest`;
@@ -53,8 +100,6 @@ export const PRIMARY_NAV: NavItem[] = [
       { id: 'race', label: 'Speed race' },
       { id: 'tables', label: 'Full measurements' },
       { id: 'methodology', label: 'Methodology' },
-      { id: 'tool-notes', label: 'Tool notes' },
-      { id: 'scope', label: 'Scope limits' },
     ],
   },
 ];
@@ -790,7 +835,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'How do update checks work?',
         answer: [
-          'Direct installs check GitHub Releases once a day and only notify you; package-manager installs skip checks completely.',
+          'Direct installs check enquadre.micr.dev once a day and only notify you; package-manager installs skip checks completely.',
         ],
       },
       {

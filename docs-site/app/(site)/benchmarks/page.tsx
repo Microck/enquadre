@@ -19,11 +19,6 @@ export default function BenchmarksPage() {
         </p>
       </header>
 
-      <p className="docs-note">
-        Every tool ran alone at default settings. Capture is the median of presses 2 to 21, first
-        press follows 3 minutes idle, and lower is better.
-      </p>
-
       <section id="race">
         <h2>Speed race</h2>
         <SpeedRace />
@@ -31,9 +26,6 @@ export default function BenchmarksPage() {
 
       <section id="tables">
         <h2>Full measurements</h2>
-        <p className="docs-note">
-          Click any column header to sort. Highlighted numbers mark the lowest value in each column.
-        </p>
         <BenchmarkTables />
       </section>
 
@@ -67,31 +59,6 @@ export default function BenchmarksPage() {
           </a>
           .
         </p>
-      </section>
-
-      <section id="tool-notes">
-        <h2>Tool notes</h2>
-        <details className="bench-details">
-          <summary>Per-tool caveats and test settings (8 tools)</summary>
-          <ul>
-            <li><strong>Flameshot 15:</strong> Capture Active Monitor enabled so multi-monitor setups do not prompt first.</li>
-            <li><strong>Lightshot:</strong> Bound to Delete on the test PC; the key choice does not change latency.</li>
-            <li><strong>ShareX:</strong> Welcome window closed before the 3-minute idle wait.</li>
-            <li><strong>ksnip, Snipaste, PicPick, Snagit:</strong> Windows trims private memory gradually at idle.</li>
-            <li><strong>XerahS:</strong> Start minimized to tray enabled so closing its window keeps it resident.</li>
-            <li><strong>Snagit 13:</strong> Licensed copy on the test PC; download omitted because v13 is no longer distributed.</li>
-            <li><strong>Snow Shot:</strong> Idle RAM includes the OCR helper spawned at launch.</li>
-            <li><strong>Snipaste &amp; PixPin:</strong> Escape cancel prompts are confirmed automatically by the harness.</li>
-          </ul>
-        </details>
-      </section>
-
-      <section id="scope">
-        <h2>Scope limits</h2>
-        <ul className="compact-notes">
-          <li>Each OS ran on one machine; slower hardware scales totals up while relative order holds.</li>
-          <li>Linux ran on X11 inside Ubuntu 24.04; on Wayland, every tool passes through the desktop portal.</li>
-        </ul>
       </section>
 
       <RelatedLinks

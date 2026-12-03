@@ -6,12 +6,12 @@ import {
   LINUX_BENCH,
   MAC_BENCH,
   WINDOWS_BENCH,
+  detectVisitorPlatform,
   type LinuxBenchRow,
   type MacBenchRow,
+  type PlatformKey,
   type WindowsBenchRow,
 } from '@/lib/site/data';
-
-type PlatformKey = 'windows' | 'macos' | 'linux';
 type SortDir = 'asc' | 'desc';
 
 interface RaceEntry {
@@ -74,6 +74,7 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
   const maxMs = Math.max(...entries.map((e) => e.ms));
 
   useEffect(() => {
+    setPlatform(detectVisitorPlatform());
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
@@ -190,7 +191,7 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
                 <span>{entry.tool === 'ShareX' ? `ShareX ${entry.version}` : entry.tool}</span>
               </span>
               <div className="race-track" aria-hidden="true">
-                <div className="race-fill" style={{ width: `${pct}%` }} />
+                <div className="race-fill" style={{ transform: `scaleX(${(pct / 100).toFixed(4)})` }} />
               </div>
               <span className="race-ms">{displayLabel}</span>
               <span className="race-idle">{entry.idleLabel}</span>
@@ -201,10 +202,10 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
 
       <p className="docs-caption">
         {platform === 'windows'
-          ? 'Windows 10 Pro (Ryzen 5 5600X, 239 Hz). Columns show median shortcut-to-capture latency and idle RAM.'
+          ? 'Windows 10 Pro · Ryzen 5 5600X · 239 Hz'
           : platform === 'macos'
-            ? 'MacBook Pro M5 (macOS 26.3). Columns show median shortcut-to-capture latency and idle RAM.'
-            : 'Ubuntu 24.04 VM (Cinnamon on X11, M5 MacBook). Columns show median shortcut-to-capture latency and idle RAM.'}
+            ? 'MacBook Pro M5 · macOS 26.3'
+            : 'Ubuntu 24.04 VM · X11'}
       </p>
     </div>
   );
@@ -244,6 +245,10 @@ function SortButton({
 
 export function BenchmarkTables() {
   const [platform, setPlatform] = useState<PlatformKey>('windows');
+
+  useEffect(() => {
+    setPlatform(detectVisitorPlatform());
+  }, []);
 
   // Windows table 1: Capture latency and footprint
   const [winCapCol, setWinCapCol] = useState<
@@ -449,11 +454,7 @@ export function BenchmarkTables() {
             </table>
           </div>
 
-          <p className="docs-note">
-            Measured on Windows 10 Pro 22H2 (AMD Ryzen 5 5600X, GTX 1660 Super, 1920 x 1080 at 239
-            Hz). Enquadre 0.1.9 ran on December 1, 2026; competitor capture times and idle memory
-            come from the November 30 run on the same PC. Download is the released x64 installer.
-          </p>
+
 
           <h3 style={{ marginTop: '1.75rem' }}>Editor speed, editing memory, and disk</h3>
           <div className="table-scroll">
@@ -558,12 +559,9 @@ export function BenchmarkTables() {
               </tbody>
             </table>
           </div>
-          <p className="docs-note">
-            Measured on the same Windows 10 Pro PC starting on left mouse-button release and
-            reporting the lower middle of 10 warm opens after one first open. Enquadre (29.8 ms)
-            and ksnip (30.7 ms) tied on editor open time: averaging the two middle samples gives
-            30.80 ms and 30.75 ms, respectively. XerahS completed 9 of 11 opens and is unranked.
-            Tools marked with a dash edit directly on the capture overlay.
+          <p className="docs-caption">
+            Enquadre (29.8 ms) and ksnip (30.7 ms) tied on editor open time; dashes edit on the
+            overlay.
           </p>
         </div>
       ) : null}
@@ -672,11 +670,7 @@ export function BenchmarkTables() {
               </tbody>
             </table>
           </div>
-          <p className="docs-note">
-            Measured on December 1, 2026 on a MacBook Pro with Apple M5 and macOS 26.3 on its
-            built-in 3024 x 1964 display. Prices are list prices for one license; Shottr is free
-            to try and asks for a license after 30 days or for commercial use.
-          </p>
+
         </div>
       ) : null}
 
@@ -775,12 +769,7 @@ export function BenchmarkTables() {
               </tbody>
             </table>
           </div>
-          <p className="docs-note">
-            Measured on December 1, 2026 in an Ubuntu 24.04 virtual machine with Cinnamon on X11 on
-            the same M5 MacBook. Download and disk include each tool plus every package it pulls in
-            on a stock Ubuntu 24.04 desktop, where Qt is not preinstalled. Spectacle launches a new
-            process on every press and has no idle daemon.
-          </p>
+
         </div>
       ) : null}
     </div>

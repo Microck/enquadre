@@ -12,6 +12,7 @@ import {
   FRAME_PRESETS,
   composeDocument,
   cropDesktopCanvas,
+  drawShape,
   extractOcrForRect,
   flipDocHorizontal,
   getOrientedSize,
@@ -63,18 +64,77 @@ function arcPt(from: Pt, to: Pt, t: number, bend = 0): Pt {
   };
 }
 
-function isPointInsideEl(
-  pt: Pt,
+function measureRelRect(
   container: HTMLElement | null,
   el: HTMLElement | null | undefined
-): boolean {
-  if (!container || !el) return false;
+): Rect | null {
+  if (!container || !el) return null;
   const cr = container.getBoundingClientRect();
   const er = el.getBoundingClientRect();
-  if (er.width === 0 || er.height === 0) return false;
-  const x = er.left - cr.left - container.clientLeft;
-  const y = er.top - cr.top - container.clientTop;
-  return pt.x >= x && pt.x <= x + er.width && pt.y >= y && pt.y <= y + er.height;
+  if (er.width === 0 || er.height === 0) return null;
+  return {
+    x: er.left - cr.left - container.clientLeft,
+    y: er.top - cr.top - container.clientTop,
+    w: er.width,
+    h: er.height,
+  };
+}
+
+function isPtInRect(pt: Pt, rect: Rect | null): boolean {
+  if (!rect) return false;
+  return pt.x >= rect.x && pt.x <= rect.x + rect.w && pt.y >= rect.y && pt.y <= rect.y + rect.h;
+}
+
+function rectCenter(rect: Rect | null, fallback: Pt): Pt {
+  if (!rect) return fallback;
+  return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+}
+
+// Draws the capture dim overlay, full-brightness selection cutout, and #e07a95 outline on a lightweight
+// canvas instead of repainting a 2400px DOM box-shadow during 60fps drags.
+function paintCaptureOverlay(
+  canvas: HTMLCanvasElement | null,
+  stageW: number,
+  stageH: number,
+  overlayActive: boolean,
+  rect: Rect | null,
+  isHover: boolean
+) {
+  if (!canvas || stageW <= 0 || stageH <= 0) return;
+  const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+  const pw = Math.max(1, Math.round(stageW * dpr));
+  const ph = Math.max(1, Math.round(stageH * dpr));
+  if (canvas.width !== pw) canvas.width = pw;
+  if (canvas.height !== ph) canvas.height = ph;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, stageW, stageH);
+  if (!overlayActive) return;
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+  ctx.fillRect(0, 0, stageW, stageH);
+
+  if (rect && (rect.w >= 1 || rect.h >= 1)) {
+    const rx = Math.round(rect.x);
+    const ry = Math.round(rect.y);
+    const rw = Math.round(rect.w);
+    const rh = Math.round(rect.h);
+    ctx.clearRect(rx, ry, rw, rh);
+    if (isHover) {
+      ctx.fillStyle = 'rgba(224, 122, 149, 0.04)';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = 'rgba(224, 122, 149, 0.92)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
+    } else {
+      ctx.strokeStyle = '#e07a95';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rx + 0.75, ry + 0.75, Math.max(0, rw - 1.5), Math.max(0, rh - 1.5));
+    }
+  }
 }
 
 function hitSnapTarget(pt: Pt) {
@@ -133,6 +193,10 @@ function DemoCursor({
         </svg>
       ) : (
         <svg width="22" height="24" viewBox="0 0 22 24" fill="none">
+          <path
+            d="M4.2 3.6L4.2 19.8L8.5 15.8L11.5 22.2L14.1 21L11.1 14.7L17 14.5L4.2 3.6Z"
+            fill="rgba(0, 0, 0, 0.45)"
+          />
           <path
             d="M3 2L3 18.2L7.3 14.2L10.3 20.6L12.9 19.4L9.9 13.1L15.8 12.9L3 2Z"
             fill="#141417"
@@ -238,12 +302,16 @@ export function CaptureDemo() {
   const editorCopyBtnRef = useRef<HTMLButtonElement | null>(null);
   const solsticeBtnRef = useRef<HTMLButtonElement | null>(null);
   const toolBtnRefs = useRef<Partial<Record<EditorTool, HTMLButtonElement | null>>>({});
-  const selBoxRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const captureOverlayRef = useRef<HTMLCanvasElement | null>(null);
   const sizeBadgeRef = useRef<HTMLDivElement | null>(null);
   const sizeBadgeTextRef = useRef<HTMLSpanElement | null>(null);
-  const fullDimRef = useRef<HTMLDivElement | null>(null);
   const handoffCursorRef = useRef<{ nx: number; ny: number } | null>(null);
   const liveDemoDocRef = useRef<EditorDoc | null>(null);
+  const liveBaseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const demoInViewRef = useRef(true);
+  const demoVisibleRef = useRef(true);
+  const visibilityListenersRef = useRef<Set<(visible: boolean) => void>>(new Set());
 
   // ---- Offscreen 2x frozen desktop bitmap + visible capture canvas ----
   const desktopBitmapRef = useRef<HTMLCanvasElement | null>(null);
@@ -309,6 +377,36 @@ export function CaptureDemo() {
       setDoc(settledEditorShowcaseDoc());
       setTool('frame');
     }
+  }, []);
+
+  // Pause demo animation loops completely when scrolled off-screen or while the browser tab is hidden.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncVisibility = () => {
+      const next = demoInViewRef.current && !document.hidden;
+      if (next === demoVisibleRef.current) return;
+      demoVisibleRef.current = next;
+      visibilityListenersRef.current.forEach((fn) => fn(next));
+    };
+
+    const el = viewportRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (el && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          demoInViewRef.current = entries.some((entry) => entry.isIntersecting);
+          syncVisibility();
+        },
+        { threshold: 0.05 }
+      );
+      observer.observe(el);
+    }
+
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', syncVisibility);
+    };
   }, []);
 
   // Paint the frozen desktop bitmap once on mount and prepare the initial capture bitmap.
@@ -444,9 +542,6 @@ export function CaptureDemo() {
       setDoc(liveDemoDocRef.current);
       liveDemoDocRef.current = null;
     }
-    if (fullDimRef.current) {
-      fullDimRef.current.style.display = '';
-    }
     handoffCursorRef.current = null;
     setAutoPlaying(false);
     setDemoDragging(false);
@@ -459,14 +554,21 @@ export function CaptureDemo() {
     setDemoCursorKind('arrow');
   }, []);
 
-  // ---- Choreographed Capture screen phase (natural motion + real hit-testing -> clicks Edit -> Editor) ----
+  // ---- Choreographed Capture screen phase (zero snap flashes, canvas dim overlay, cached bounds -> Editor) ----
   useEffect(() => {
     if (!autoPlaying || mode !== 'capture') return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
     let rafId = 0;
     let cancelled = false;
-    const startedAt = performance.now();
+    let pausedElapsed = 0;
+    let startedAt = performance.now();
     let lastPhase = '';
-    let lastSnapId: string | null = null;
     let lastCursorKind: 'arrow' | 'crosshair' = 'arrow';
     let lastHover: DemoHoverTarget | null = null;
 
@@ -475,33 +577,32 @@ export function CaptureDemo() {
       x: DEFAULT_CAPTURE_RECT.x + DEFAULT_CAPTURE_RECT.w,
       y: DEFAULT_CAPTURE_RECT.y + DEFAULT_CAPTURE_RECT.h,
     };
+    const restStart: Pt = { x: 688, y: 398 };
+    const restDrift: Pt = { x: 672, y: 384 };
 
-    const restStart: Pt = { x: 706, y: 406 };
-    const restDrift: Pt = { x: 690, y: 392 };
-    const termHoverA: Pt = { x: 664, y: 214 };
-    const termHoverB: Pt = { x: 642, y: 204 };
-    // Land 1px outside the inner table inside the outer Benchmarks window so the inner table
-    // never flashes as a snapped box right before the user drags it manually.
-    const dragPrep: Pt = { x: DEFAULT_CAPTURE_RECT.x - 1, y: DEFAULT_CAPTURE_RECT.y - 1 };
-
-    const stagePoint = (lx: number, ly: number): Pt => {
-      const el = captureStageRef.current;
-      const w = el?.clientWidth || DESKTOP_W;
-      const h = el?.clientHeight || DESKTOP_H;
-      return { x: (lx / DESKTOP_W) * w, y: (ly / DESKTOP_H) * h };
+    // Cached stage and floating-bar geometry updated only on phase transitions and resize (zero per-frame reflow).
+    const geom = {
+      w: DESKTOP_W,
+      h: DESKTOP_H,
+      barRect: null as Rect | null,
+      editRect: null as Rect | null,
+      copyRect: null as Rect | null,
     };
 
-    const buttonCenter = (btn: HTMLButtonElement | null, fallback: Pt): Pt => {
+    const refreshStageGeom = () => {
       const stage = captureStageRef.current;
-      if (!stage || !btn) return fallback;
-      const sr = stage.getBoundingClientRect();
-      const br = btn.getBoundingClientRect();
-      if (br.width === 0 || br.height === 0) return fallback;
-      return {
-        x: br.left - sr.left - stage.clientLeft + br.width / 2,
-        y: br.top - sr.top - stage.clientTop + br.height / 2,
-      };
+      if (!stage) return;
+      geom.w = stage.clientWidth || DESKTOP_W;
+      geom.h = stage.clientHeight || DESKTOP_H;
+      geom.barRect = measureRelRect(stage, actionBarRef.current);
+      geom.editRect = measureRelRect(stage, editBarBtnRef.current);
+      geom.copyRect = measureRelRect(stage, copyBarBtnRef.current);
     };
+
+    const stagePoint = (lx: number, ly: number): Pt => ({
+      x: (lx / DESKTOP_W) * geom.w,
+      y: (ly / DESKTOP_H) * geom.h,
+    });
 
     const setCursorPos = (pt: Pt) => {
       if (captureCursorRef.current) {
@@ -523,15 +624,12 @@ export function CaptureDemo() {
       }
     };
 
-    // Derive snap target strictly from the cursor's live coordinates, matching real overlay behavior.
-    const syncSnapAt = (logicalPt: Pt) => {
-      const hit = hitSnapTarget(logicalPt);
-      const id = hit?.id ?? null;
-      if (id !== lastSnapId) {
-        lastSnapId = id;
-        setHoverTarget(hit ? hit.rect : null);
-      }
-    };
+    refreshStageGeom();
+    let ro: ResizeObserver | null = null;
+    if (captureStageRef.current && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(refreshStageGeom);
+      ro.observe(captureStageRef.current);
+    }
 
     // Reset capture stage cleanly before frame 0 so no stale square ever renders on mount or loop restart.
     setDemoOverlayActive(false);
@@ -544,64 +642,50 @@ export function CaptureDemo() {
     setDemoActiveEl(null);
     setDemoClicking(false);
     setDemoCursorKind('arrow');
+    paintCaptureOverlay(captureOverlayRef.current, geom.w, geom.h, false, null, false);
     setCursorPos(stagePoint(restStart.x, restStart.y));
 
     const tick = (now: number) => {
-      if (cancelled) return;
+      if (cancelled || !demoVisibleRef.current) {
+        rafId = 0;
+        return;
+      }
       const elapsed = now - startedAt;
 
-      if (elapsed < 550) {
+      if (elapsed < 440) {
         // Clean un-dimmed desktop with pointer resting naturally before shortcut press.
         if (lastPhase !== 'idle') {
           lastPhase = 'idle';
           syncCursorKind('arrow');
         }
-        const lp = arcPt(restStart, restDrift, elapsed / 550, 4);
+        const lp = arcPt(restStart, restDrift, elapsed / 440, 4);
         setCursorPos(stagePoint(lp.x, lp.y));
-      } else if (elapsed < 1650) {
-        // Ctrl+PrtSc activates overlay and crosshair glides naturally onto settings.txt.
-        if (lastPhase !== 'to-term') {
-          lastPhase = 'to-term';
+      } else if (elapsed < 1340) {
+        // Ctrl+PrtSc activates dim overlay and crosshair glides directly to drag origin with zero window-snap flicker.
+        if (lastPhase !== 'to-drag') {
+          lastPhase = 'to-drag';
           setDemoOverlayActive(true);
           setDemoShortcutBadge(true);
           syncCursorKind('crosshair');
+          paintCaptureOverlay(captureOverlayRef.current, geom.w, geom.h, true, null, false);
         }
-        if (elapsed >= 1220 && lastPhase === 'to-term') {
-          lastPhase = 'to-term-quiet';
+        if (elapsed >= 1060 && lastPhase === 'to-drag') {
+          lastPhase = 'to-drag-quiet';
           setDemoShortcutBadge(false);
         }
-        const lp = arcPt(restDrift, termHoverA, (elapsed - 550) / 1100, -24);
+        const lp = arcPt(restDrift, dragOrigin, (elapsed - 440) / 900, 56);
         setCursorPos(stagePoint(lp.x, lp.y));
-        syncSnapAt(lp);
-      } else if (elapsed < 2050) {
-        // Brief natural drift across settings.txt before sweeping left.
-        if (lastPhase !== 'hold-term') {
-          lastPhase = 'hold-term';
-          setDemoShortcutBadge(false);
-        }
-        const lp = arcPt(termHoverA, termHoverB, (elapsed - 1650) / 400, -3);
-        setCursorPos(stagePoint(lp.x, lp.y));
-        syncSnapAt(lp);
-      } else if (elapsed < 3180) {
-        // Upper curved sweep across dark wallpaper -> Benchmarks header -> corner just outside table.
-        if (lastPhase !== 'sweep-to-drag') {
-          lastPhase = 'sweep-to-drag';
-        }
-        const lp = arcPt(termHoverB, dragPrep, (elapsed - 2050) / 1130, 96);
-        setCursorPos(stagePoint(lp.x, lp.y));
-        syncSnapAt(lp);
-      } else if (elapsed < 3360) {
-        // Short natural human beat before pressing mouse button down.
+      } else if (elapsed < 1520) {
+        // Brief natural human beat before pressing mouse button down.
         if (lastPhase !== 'prep-drag') {
           lastPhase = 'prep-drag';
+          setDemoShortcutBadge(false);
         }
-        setCursorPos(stagePoint(dragPrep.x, dragPrep.y));
-        syncSnapAt(dragPrep);
-      } else if (elapsed < 4700) {
-        // Live 60fps direct-DOM drag locked pixel-for-pixel to the crosshair tip.
-        const lp = arcPt(dragOrigin, dragEnd, (elapsed - 3360) / 1340, -10);
-        const sp = stagePoint(lp.x, lp.y);
-        setCursorPos(sp);
+        setCursorPos(stagePoint(dragOrigin.x, dragOrigin.y));
+      } else if (elapsed < 2780) {
+        // Locked 60fps+ canvas overlay drag with zero DOM box-shadow repaint or layout thrashing.
+        const lp = arcPt(dragOrigin, dragEnd, (elapsed - 1520) / 1260, -10);
+        setCursorPos(stagePoint(lp.x, lp.y));
 
         const rx = Math.min(dragOrigin.x, lp.x);
         const ry = Math.min(dragOrigin.y, lp.y);
@@ -609,49 +693,31 @@ export function CaptureDemo() {
         const rh = Math.abs(lp.y - dragOrigin.y);
         const showBox = rw >= 4 || rh >= 4;
 
-        // Mirror real src/selector.rs: keep window snap active until drag passes 4px threshold.
         if (showBox && lastPhase !== 'drag') {
           lastPhase = 'drag';
-          lastSnapId = null;
-          setHoverTarget(null);
           setDemoDragging(true);
           syncCursorKind('crosshair');
         }
 
-        const el = captureStageRef.current;
-        const w = el?.clientWidth || DESKTOP_W;
-        const h = el?.clientHeight || DESKTOP_H;
-        const sxCur = w / DESKTOP_W;
-        const syCur = h / DESKTOP_H;
+        const sxCur = geom.w / DESKTOP_W;
+        const syCur = geom.h / DESKTOP_H;
+        const box: Rect | null = showBox
+          ? { x: rx * sxCur, y: ry * syCur, w: rw * sxCur, h: rh * syCur }
+          : null;
+        paintCaptureOverlay(captureOverlayRef.current, geom.w, geom.h, true, box, false);
 
-        if (fullDimRef.current) {
-          fullDimRef.current.style.display = showBox ? 'none' : '';
-        }
-        if (selBoxRef.current) {
-          if (showBox) {
-            selBoxRef.current.style.display = '';
-            selBoxRef.current.style.left = `${(rx * sxCur).toFixed(1)}px`;
-            selBoxRef.current.style.top = `${(ry * syCur).toFixed(1)}px`;
-            selBoxRef.current.style.width = `${(rw * sxCur).toFixed(1)}px`;
-            selBoxRef.current.style.height = `${(rh * syCur).toFixed(1)}px`;
-          } else {
-            selBoxRef.current.style.display = 'none';
-          }
-        }
         if (sizeBadgeRef.current && sizeBadgeTextRef.current) {
-          if (showBox) {
-            const boxX = rx * sxCur;
-            const boxY = ry * syCur;
-            const bx = Math.max(8, Math.min(boxX - 1, w - 92));
-            const by = boxY >= 32 ? boxY - 30 : boxY + 6;
+          if (box) {
+            const bx = Math.max(8, Math.min(box.x - 1, geom.w - 92));
+            const by = box.y >= 32 ? box.y - 30 : box.y + 6;
             sizeBadgeRef.current.style.display = '';
-            sizeBadgeRef.current.style.transform = `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px)`;
+            sizeBadgeRef.current.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0)`;
             sizeBadgeTextRef.current.textContent = `${Math.round(rw * DESKTOP_SCALE)} × ${Math.round(rh * DESKTOP_SCALE)}`;
           } else {
             sizeBadgeRef.current.style.display = 'none';
           }
         }
-      } else if (elapsed < 5040) {
+      } else if (elapsed < 3080) {
         // Release selection: commit exact rect once so the floating Copy/Save/Edit bar appears.
         if (lastPhase !== 'release') {
           lastPhase = 'release';
@@ -660,32 +726,33 @@ export function CaptureDemo() {
           setSelected(true);
         }
         setCursorPos(stagePoint(dragEnd.x, dragEnd.y));
-      } else if (elapsed < 5920) {
-        // Glide along a gentle arc directly to the Edit button; hover only triggers on entry.
+      } else if (elapsed < 3940) {
+        // Glide along a gentle arc directly to Edit using cached button coordinates.
         if (lastPhase !== 'to-edit') {
           lastPhase = 'to-edit';
+          refreshStageGeom();
+        }
+        if (!geom.editRect && editBarBtnRef.current) {
+          refreshStageGeom();
         }
         const from = stagePoint(dragEnd.x, dragEnd.y);
-        const to = buttonCenter(editBarBtnRef.current, stagePoint(478, 366));
-        const pt = arcPt(from, to, (elapsed - 5040) / 880, -14);
+        const to = rectCenter(geom.editRect, stagePoint(478, 366));
+        const pt = arcPt(from, to, (elapsed - 3080) / 860, -14);
         setCursorPos(pt);
 
-        const overBar = isPointInsideEl(pt, captureStageRef.current, actionBarRef.current);
-        syncCursorKind(overBar ? 'arrow' : 'crosshair');
-        const overEdit = isPointInsideEl(pt, captureStageRef.current, editBarBtnRef.current);
-        const overCopy = isPointInsideEl(pt, captureStageRef.current, copyBarBtnRef.current);
-        syncHover(overEdit ? 'edit' : overCopy ? 'copy' : null);
-      } else if (elapsed < 6080) {
-        // Natural settle on Edit button.
+        syncCursorKind(isPtInRect(pt, geom.barRect) ? 'arrow' : 'crosshair');
+        syncHover(
+          isPtInRect(pt, geom.editRect) ? 'edit' : isPtInRect(pt, geom.copyRect) ? 'copy' : null
+        );
+      } else if (elapsed < 4100) {
         if (lastPhase !== 'hover-edit') {
           lastPhase = 'hover-edit';
           syncCursorKind('arrow');
           syncHover('edit');
         }
-        setCursorPos(buttonCenter(editBarBtnRef.current, stagePoint(478, 366)));
-      } else if (elapsed < 6260) {
-        // Press Edit button with real click feedback before seamlessly opening the editor.
-        const pt = buttonCenter(editBarBtnRef.current, stagePoint(478, 366));
+        setCursorPos(rectCenter(geom.editRect, stagePoint(478, 366)));
+      } else if (elapsed < 4280) {
+        const pt = rectCenter(geom.editRect, stagePoint(478, 366));
         if (lastPhase !== 'click-edit') {
           lastPhase = 'click-edit';
           setDemoClicking(true);
@@ -694,11 +761,11 @@ export function CaptureDemo() {
         setCursorPos(pt);
       } else {
         // Seamless handoff into Annotation editor keeping the cursor at the exact clicked pixel.
-        const pt = buttonCenter(editBarBtnRef.current, stagePoint(478, 366));
-        const el = captureStageRef.current;
-        const w = el?.clientWidth || DESKTOP_W;
-        const h = el?.clientHeight || DESKTOP_H;
-        handoffCursorRef.current = { nx: pt.x / Math.max(1, w), ny: pt.y / Math.max(1, h) };
+        const pt = rectCenter(geom.editRect, stagePoint(478, 366));
+        handoffCursorRef.current = {
+          nx: pt.x / Math.max(1, geom.w),
+          ny: pt.y / Math.max(1, geom.h),
+        };
         if (desktopBitmapRef.current) {
           capturedCanvasRef.current = cropDesktopCanvas(
             desktopBitmapRef.current,
@@ -727,19 +794,43 @@ export function CaptureDemo() {
       rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
+    const handleVisibility = (visible: boolean) => {
+      if (cancelled) return;
+      if (!visible) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        pausedElapsed = performance.now() - startedAt;
+      } else if (!rafId) {
+        startedAt = performance.now() - pausedElapsed;
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const listeners = visibilityListenersRef.current;
+    listeners.add(handleVisibility);
+    if (demoVisibleRef.current) {
+      rafId = requestAnimationFrame(tick);
+    }
+
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
-      if (fullDimRef.current) {
-        fullDimRef.current.style.display = '';
-      }
+      listeners.delete(handleVisibility);
+      ro?.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
     };
   }, [autoPlaying, mode]);
 
-  // ---- Choreographed Annotation editor phase (60fps canvas + real hit-testing -> loops back to Capture) ----
+  // ---- Choreographed Annotation editor phase (1-blit GPU strokes + cached rects -> loops back to Capture) ----
   useEffect(() => {
     if (!autoPlaying || mode !== 'editor') return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
 
     if (desktopBitmapRef.current) {
       capturedCanvasRef.current = cropDesktopCanvas(
@@ -751,7 +842,8 @@ export function CaptureDemo() {
 
     let rafId = 0;
     let cancelled = false;
-    const startedAt = performance.now();
+    let pausedElapsed = 0;
+    let startedAt = performance.now();
     let lastPhase = '';
     let lastCursorKind: 'arrow' | 'crosshair' = 'arrow';
     let lastHover: DemoHoverTarget | null = null;
@@ -763,39 +855,49 @@ export function CaptureDemo() {
     const redactStart: Pt = { x: 26, y: 324 };
     const redactEnd: Pt = { x: 910, y: 380 };
 
-    const winPt = (nx: number, ny: number): Pt => {
-      const win = editorWindowRef.current;
-      const w = win?.clientWidth || DESKTOP_W;
-      const h = win?.clientHeight || DESKTOP_H;
-      return { x: nx * w, y: ny * h };
-    };
-
     const entryNorm = handoffCursorRef.current ?? { nx: 0.64, ny: 0.78 };
     handoffCursorRef.current = null;
 
-    const elCenter = (el: HTMLElement | null | undefined, fallback: Pt): Pt => {
-      const win = editorWindowRef.current;
-      if (!win || !el) return fallback;
-      const wr = win.getBoundingClientRect();
-      const er = el.getBoundingClientRect();
-      if (er.width === 0 || er.height === 0) return fallback;
-      return {
-        x: er.left - wr.left - win.clientLeft + er.width / 2,
-        y: er.top - wr.top - win.clientTop + er.height / 2,
-      };
+    // Cached layout rects inside the editor window (measured on phase changes & resize, never per frame).
+    const geom = {
+      w: DESKTOP_W,
+      h: DESKTOP_H,
+      canvasRect: null as Rect | null,
+      canvasW: DEFAULT_CAPTURE_RECT.w * DESKTOP_SCALE,
+      canvasH: DEFAULT_CAPTURE_RECT.h * DESKTOP_SCALE,
+      stepRect: null as Rect | null,
+      redactRect: null as Rect | null,
+      frameRect: null as Rect | null,
+      solsticeRect: null as Rect | null,
+      copyRect: null as Rect | null,
     };
 
-    const canvasPt = (docX: number, docY: number): Pt => {
+    const refreshEditorGeom = () => {
       const win = editorWindowRef.current;
+      if (!win) return;
+      geom.w = win.clientWidth || DESKTOP_W;
+      geom.h = win.clientHeight || DESKTOP_H;
       const canvas = editorCanvasRef.current;
-      if (!win || !canvas || canvas.width === 0 || canvas.height === 0) {
-        return winPt(0.5, 0.65);
+      geom.canvasRect = measureRelRect(win, canvas);
+      if (canvas && canvas.width > 0 && canvas.height > 0) {
+        geom.canvasW = canvas.width;
+        geom.canvasH = canvas.height;
       }
-      const wr = win.getBoundingClientRect();
-      const cr = canvas.getBoundingClientRect();
+      geom.stepRect = measureRelRect(win, toolBtnRefs.current.step);
+      geom.redactRect = measureRelRect(win, toolBtnRefs.current.redact);
+      geom.frameRect = measureRelRect(win, toolBtnRefs.current.frame);
+      geom.solsticeRect = measureRelRect(win, solsticeBtnRef.current);
+      geom.copyRect = measureRelRect(win, editorCopyBtnRef.current);
+    };
+
+    const winPt = (nx: number, ny: number): Pt => ({ x: nx * geom.w, y: ny * geom.h });
+
+    const canvasPt = (docX: number, docY: number): Pt => {
+      const cr = geom.canvasRect;
+      if (!cr || geom.canvasW === 0 || geom.canvasH === 0) return winPt(0.5, 0.65);
       return {
-        x: cr.left - wr.left - win.clientLeft + (docX / canvas.width) * cr.width,
-        y: cr.top - wr.top - win.clientTop + (docY / canvas.height) * cr.height,
+        x: cr.x + (docX / geom.canvasW) * cr.w,
+        y: cr.y + (docY / geom.canvasH) * cr.h,
       };
     };
 
@@ -819,44 +921,59 @@ export function CaptureDemo() {
       }
     };
 
-    // Match real GPUI editor cursor rules: crosshair only over the canvas for drawing tools, arrow on chrome.
+    // Match real GPUI editor cursor rules using cached bounds (zero layout reads per frame).
     const syncEditorPointer = (pt: Pt) => {
-      const win = editorWindowRef.current;
-      const overCanvas = isPointInsideEl(pt, win, editorCanvasRef.current);
+      const overCanvas = isPtInRect(pt, geom.canvasRect);
       const wantsCrosshair =
         overCanvas && activeToolInLoop !== 'select' && activeToolInLoop !== 'frame';
       syncCursorKind(wantsCrosshair ? 'crosshair' : 'arrow');
 
-      if (isPointInsideEl(pt, win, toolBtnRefs.current.step)) {
+      if (isPtInRect(pt, geom.stepRect)) {
         syncHover('step');
-      } else if (isPointInsideEl(pt, win, toolBtnRefs.current.redact)) {
+      } else if (isPtInRect(pt, geom.redactRect)) {
         syncHover('redact');
-      } else if (isPointInsideEl(pt, win, toolBtnRefs.current.frame)) {
+      } else if (isPtInRect(pt, geom.frameRect)) {
         syncHover('frame');
-      } else if (isPointInsideEl(pt, win, solsticeBtnRef.current)) {
+      } else if (isPtInRect(pt, geom.solsticeRect)) {
         syncHover('solstice');
-      } else if (isPointInsideEl(pt, win, editorCopyBtnRef.current)) {
+      } else if (isPtInRect(pt, geom.copyRect)) {
         syncHover('ed-copy');
       } else {
         syncHover(null);
       }
     };
 
-    // Direct 60fps canvas repaint during active strokes without React tree churn.
-    const paintLiveCanvas = (liveDoc: EditorDoc) => {
-      liveDemoDocRef.current = liveDoc;
+    // Bake static layers once into a reusable offscreen canvas before a live drag so each animation
+    // frame only does one GPU blit plus the single active shape (zero canvas allocations per frame).
+    const prepareLiveBase = (baseShapes: Shape[]) => {
       const source = capturedCanvasRef.current;
-      const view = editorCanvasRef.current;
-      if (!source || !view) return;
-      const composed = composeDocument(source, liveDoc, true, true);
-      if (view.width !== composed.width || view.height !== composed.height) {
-        view.width = composed.width;
-        view.height = composed.height;
+      if (!source) return;
+      if (!liveBaseCanvasRef.current) {
+        liveBaseCanvasRef.current = document.createElement('canvas');
       }
+      const base = liveBaseCanvasRef.current;
+      if (base.width !== source.width) base.width = source.width;
+      if (base.height !== source.height) base.height = source.height;
+      const bctx = base.getContext('2d');
+      if (!bctx) return;
+      bctx.clearRect(0, 0, base.width, base.height);
+      bctx.drawImage(source, 0, 0);
+      for (const s of baseShapes) {
+        drawShape(bctx, base, s);
+      }
+    };
+
+    const paintLiveShape = (liveDoc: EditorDoc, liveShape: Shape) => {
+      liveDemoDocRef.current = liveDoc;
+      const base = liveBaseCanvasRef.current;
+      const view = editorCanvasRef.current;
+      if (!base || !view) return;
+      if (view.width !== base.width) view.width = base.width;
+      if (view.height !== base.height) view.height = base.height;
       const ctx = view.getContext('2d');
       if (!ctx) return;
-      ctx.clearRect(0, 0, view.width, view.height);
-      ctx.drawImage(composed, 0, 0);
+      ctx.drawImage(base, 0, 0);
+      drawShape(ctx, view, liveShape);
     };
 
     const arrowShape = (toPt: Pt): Shape => ({
@@ -890,6 +1007,14 @@ export function CaptureDemo() {
       strength: 0.55,
     });
 
+    refreshEditorGeom();
+    let ro: ResizeObserver | null = null;
+    if (editorWindowRef.current && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(refreshEditorGeom);
+      ro.observe(editorWindowRef.current);
+      if (editorCanvasRef.current) ro.observe(editorCanvasRef.current);
+    }
+
     // Clean starting state on entry into Editor phase.
     liveDemoDocRef.current = null;
     setDoc(defaultDoc());
@@ -910,40 +1035,44 @@ export function CaptureDemo() {
     setCursorPos(winPt(entryNorm.nx, entryNorm.ny));
 
     const tick = (now: number) => {
-      if (cancelled) return;
+      if (cancelled || !demoVisibleRef.current) {
+        rafId = 0;
+        return;
+      }
       const elapsed = now - startedAt;
 
-      if (elapsed < 880) {
-        // Glide smoothly from Edit-click handoff position into the canvas.
+      if (elapsed < 860) {
         if (lastPhase !== 'ed-to-arrow') {
           lastPhase = 'ed-to-arrow';
           activeToolInLoop = 'arrow';
+          refreshEditorGeom();
         }
         const from = winPt(entryNorm.nx, entryNorm.ny);
         const to = canvasPt(arrowFrom.x, arrowFrom.y);
-        const pt = arcPt(from, to, elapsed / 880, 22);
+        const pt = arcPt(from, to, elapsed / 860, 22);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 1040) {
+      } else if (elapsed < 1020) {
         if (lastPhase !== 'ed-pause-arrow') {
           lastPhase = 'ed-pause-arrow';
+          prepareLiveBase([]);
         }
         const pt = canvasPt(arrowFrom.x, arrowFrom.y);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 2080) {
-        // Smooth 60fps direct-canvas arrow drag pointing to 64.8 ms.
+      } else if (elapsed < 2040) {
         if (lastPhase !== 'ed-draw-arrow') {
           lastPhase = 'ed-draw-arrow';
           syncCursorKind('crosshair');
           syncHover(null);
         }
-        const cur = arcPt(arrowFrom, arrowTo, (elapsed - 1040) / 1040, 8);
+        const cur = arcPt(arrowFrom, arrowTo, (elapsed - 1020) / 1020, 8);
         setCursorPos(canvasPt(cur.x, cur.y));
         if (Math.hypot(cur.x - arrowFrom.x, cur.y - arrowFrom.y) >= 4) {
-          paintLiveCanvas({ ...defaultDoc(), shapes: [arrowShape(cur)] });
+          const shape = arrowShape(cur);
+          paintLiveShape({ ...defaultDoc(), shapes: [shape] }, shape);
         }
-      } else if (elapsed < 2280) {
+      } else if (elapsed < 2240) {
         if (lastPhase !== 'ed-commit-arrow') {
           lastPhase = 'ed-commit-arrow';
           const committed = { ...defaultDoc(), shapes: [arrowShape(arrowTo)] };
@@ -951,18 +1080,17 @@ export function CaptureDemo() {
           setDoc(committed);
         }
         setCursorPos(canvasPt(arrowTo.x, arrowTo.y));
-      } else if (elapsed < 3080) {
-        // Glide up out of canvas to the Numbered step tool button.
+      } else if (elapsed < 3020) {
         if (lastPhase !== 'ed-to-step') {
           lastPhase = 'ed-to-step';
         }
         const from = canvasPt(arrowTo.x, arrowTo.y);
-        const to = elCenter(toolBtnRefs.current.step, winPt(0.66, 0.16));
-        const pt = arcPt(from, to, (elapsed - 2280) / 800, -18);
+        const to = rectCenter(geom.stepRect, winPt(0.66, 0.16));
+        const pt = arcPt(from, to, (elapsed - 2240) / 780, -18);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 3260) {
-        const pt = elCenter(toolBtnRefs.current.step, winPt(0.66, 0.16));
+      } else if (elapsed < 3200) {
+        const pt = rectCenter(geom.stepRect, winPt(0.66, 0.16));
         if (lastPhase !== 'ed-click-step') {
           lastPhase = 'ed-click-step';
           activeToolInLoop = 'step';
@@ -971,18 +1099,18 @@ export function CaptureDemo() {
           setDemoActiveEl('step');
         }
         setCursorPos(pt);
-      } else if (elapsed < 3980) {
+      } else if (elapsed < 3920) {
         if (lastPhase !== 'ed-to-step-pt') {
           lastPhase = 'ed-to-step-pt';
           setDemoClicking(false);
           setDemoActiveEl(null);
         }
-        const from = elCenter(toolBtnRefs.current.step, winPt(0.66, 0.16));
+        const from = rectCenter(geom.stepRect, winPt(0.66, 0.16));
         const to = canvasPt(stepAt.x, stepAt.y);
-        const pt = arcPt(from, to, (elapsed - 3260) / 720, 16);
+        const pt = arcPt(from, to, (elapsed - 3200) / 720, 16);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 4240) {
+      } else if (elapsed < 4180) {
         const pt = canvasPt(stepAt.x, stepAt.y);
         if (lastPhase !== 'ed-place-step') {
           lastPhase = 'ed-place-step';
@@ -990,18 +1118,18 @@ export function CaptureDemo() {
           setDoc({ ...defaultDoc(), shapes: [arrowShape(arrowTo), stepShape] });
         }
         setCursorPos(pt);
-      } else if (elapsed < 5000) {
+      } else if (elapsed < 4920) {
         if (lastPhase !== 'ed-to-redact') {
           lastPhase = 'ed-to-redact';
           setDemoClicking(false);
         }
         const from = canvasPt(stepAt.x, stepAt.y);
-        const to = elCenter(toolBtnRefs.current.redact, winPt(0.55, 0.16));
-        const pt = arcPt(from, to, (elapsed - 4240) / 760, -16);
+        const to = rectCenter(geom.redactRect, winPt(0.55, 0.16));
+        const pt = arcPt(from, to, (elapsed - 4180) / 740, -16);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 5180) {
-        const pt = elCenter(toolBtnRefs.current.redact, winPt(0.55, 0.16));
+      } else if (elapsed < 5100) {
+        const pt = rectCenter(geom.redactRect, winPt(0.55, 0.16));
         if (lastPhase !== 'ed-click-redact') {
           lastPhase = 'ed-click-redact';
           activeToolInLoop = 'redact';
@@ -1010,33 +1138,35 @@ export function CaptureDemo() {
           setDemoActiveEl('redact');
         }
         setCursorPos(pt);
-      } else if (elapsed < 5880) {
+      } else if (elapsed < 5780) {
         if (lastPhase !== 'ed-to-redact-start') {
           lastPhase = 'ed-to-redact-start';
           setDemoClicking(false);
           setDemoActiveEl(null);
+          prepareLiveBase([arrowShape(arrowTo), stepShape]);
         }
-        const from = elCenter(toolBtnRefs.current.redact, winPt(0.55, 0.16));
+        const from = rectCenter(geom.redactRect, winPt(0.55, 0.16));
         const to = canvasPt(redactStart.x, redactStart.y);
-        const pt = arcPt(from, to, (elapsed - 5180) / 700, -24);
+        const pt = arcPt(from, to, (elapsed - 5100) / 680, -24);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 6940) {
-        // Smooth 60fps direct-canvas pixelation drag across the ShareX row.
+      } else if (elapsed < 6820) {
+        // Locked 60fps+ 1-blit + GPU pixelation drag with zero getImageData or canvas allocations.
         if (lastPhase !== 'ed-drag-redact') {
           lastPhase = 'ed-drag-redact';
           syncCursorKind('crosshair');
           syncHover(null);
         }
-        const cur = arcPt(redactStart, redactEnd, (elapsed - 5880) / 1060, -5);
+        const cur = arcPt(redactStart, redactEnd, (elapsed - 5780) / 1040, -5);
         setCursorPos(canvasPt(cur.x, cur.y));
         if (cur.x - redactStart.x >= 8 && cur.y - redactStart.y >= 6) {
-          paintLiveCanvas({
-            ...defaultDoc(),
-            shapes: [arrowShape(arrowTo), stepShape, redactShape(cur.x, cur.y)],
-          });
+          const shape = redactShape(cur.x, cur.y);
+          paintLiveShape(
+            { ...defaultDoc(), shapes: [arrowShape(arrowTo), stepShape, shape] },
+            shape
+          );
         }
-      } else if (elapsed < 7140) {
+      } else if (elapsed < 7020) {
         if (lastPhase !== 'ed-commit-redact') {
           lastPhase = 'ed-commit-redact';
           const committed = {
@@ -1047,17 +1177,17 @@ export function CaptureDemo() {
           setDoc(committed);
         }
         setCursorPos(canvasPt(redactEnd.x, redactEnd.y));
-      } else if (elapsed < 7880) {
+      } else if (elapsed < 7740) {
         if (lastPhase !== 'ed-to-frame') {
           lastPhase = 'ed-to-frame';
         }
         const from = canvasPt(redactEnd.x, redactEnd.y);
-        const to = elCenter(toolBtnRefs.current.frame, winPt(0.61, 0.16));
-        const pt = arcPt(from, to, (elapsed - 7140) / 740, 18);
+        const to = rectCenter(geom.frameRect, winPt(0.61, 0.16));
+        const pt = arcPt(from, to, (elapsed - 7020) / 720, 18);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 8060) {
-        const pt = elCenter(toolBtnRefs.current.frame, winPt(0.61, 0.16));
+      } else if (elapsed < 7920) {
+        const pt = rectCenter(geom.frameRect, winPt(0.61, 0.16));
         if (lastPhase !== 'ed-click-frame') {
           lastPhase = 'ed-click-frame';
           activeToolInLoop = 'frame';
@@ -1066,19 +1196,23 @@ export function CaptureDemo() {
           setDemoActiveEl('frame');
         }
         setCursorPos(pt);
-      } else if (elapsed < 8680) {
+      } else if (elapsed < 8540) {
         if (lastPhase !== 'ed-to-solstice') {
           lastPhase = 'ed-to-solstice';
           setDemoClicking(false);
           setDemoActiveEl(null);
+          refreshEditorGeom();
         }
-        const from = elCenter(toolBtnRefs.current.frame, winPt(0.61, 0.16));
-        const to = elCenter(solsticeBtnRef.current, winPt(0.45, 0.25));
-        const pt = arcPt(from, to, (elapsed - 8060) / 620, -10);
+        if (!geom.solsticeRect && solsticeBtnRef.current) {
+          refreshEditorGeom();
+        }
+        const from = rectCenter(geom.frameRect, winPt(0.61, 0.16));
+        const to = rectCenter(geom.solsticeRect, winPt(0.45, 0.25));
+        const pt = arcPt(from, to, (elapsed - 7920) / 620, -10);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 8880) {
-        const pt = elCenter(solsticeBtnRef.current, winPt(0.45, 0.25));
+      } else if (elapsed < 8740) {
+        const pt = rectCenter(geom.solsticeRect, winPt(0.45, 0.25));
         if (lastPhase !== 'ed-apply-frame') {
           lastPhase = 'ed-apply-frame';
           setDemoClicking(true);
@@ -1086,19 +1220,20 @@ export function CaptureDemo() {
           setDoc(settledEditorShowcaseDoc());
         }
         setCursorPos(pt);
-      } else if (elapsed < 9520) {
+      } else if (elapsed < 9380) {
         if (lastPhase !== 'ed-to-copy') {
           lastPhase = 'ed-to-copy';
           setDemoClicking(false);
           setDemoActiveEl(null);
+          refreshEditorGeom();
         }
-        const from = elCenter(solsticeBtnRef.current, winPt(0.45, 0.25));
-        const to = elCenter(editorCopyBtnRef.current, winPt(0.72, 0.05));
-        const pt = arcPt(from, to, (elapsed - 8880) / 640, 14);
+        const from = rectCenter(geom.solsticeRect, winPt(0.45, 0.25));
+        const to = rectCenter(geom.copyRect, winPt(0.72, 0.05));
+        const pt = arcPt(from, to, (elapsed - 8740) / 640, 14);
         setCursorPos(pt);
         syncEditorPointer(pt);
-      } else if (elapsed < 9740) {
-        const pt = elCenter(editorCopyBtnRef.current, winPt(0.72, 0.05));
+      } else if (elapsed < 9600) {
+        const pt = rectCenter(geom.copyRect, winPt(0.72, 0.05));
         if (lastPhase !== 'ed-click-copy') {
           lastPhase = 'ed-click-copy';
           setDemoClicking(true);
@@ -1106,15 +1241,14 @@ export function CaptureDemo() {
           setEditorCopyState('copied');
         }
         setCursorPos(pt);
-      } else if (elapsed < 11250) {
+      } else if (elapsed < 11050) {
         if (lastPhase !== 'ed-hold') {
           lastPhase = 'ed-hold';
           setDemoClicking(false);
           setDemoActiveEl(null);
         }
-        setCursorPos(elCenter(editorCopyBtnRef.current, winPt(0.72, 0.05)));
+        setCursorPos(rectCenter(geom.copyRect, winPt(0.72, 0.05)));
       } else {
-        // Loop cleanly back to Capture screen for the next full cycle.
         liveDemoDocRef.current = null;
         handoffCursorRef.current = null;
         setDemoClicking(false);
@@ -1132,10 +1266,31 @@ export function CaptureDemo() {
       rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
+    const handleVisibility = (visible: boolean) => {
+      if (cancelled) return;
+      if (!visible) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        pausedElapsed = performance.now() - startedAt;
+      } else if (!rafId) {
+        startedAt = performance.now() - pausedElapsed;
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const listeners = visibilityListenersRef.current;
+    listeners.add(handleVisibility);
+    if (demoVisibleRef.current) {
+      rafId = requestAnimationFrame(tick);
+    }
+
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      listeners.delete(handleVisibility);
+      ro?.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
     };
   }, [autoPlaying, mode]);
 
@@ -1346,6 +1501,15 @@ export function CaptureDemo() {
   };
 
   const openInEditor = (rectToEdit: Rect, startLoop = false) => {
+    if (!startLoop) {
+      handoffCursorRef.current = null;
+      liveDemoDocRef.current = null;
+      setDemoDragging(false);
+      setDemoHoverEl(null);
+      setDemoActiveEl(null);
+      setDemoClicking(false);
+      setDemoShortcutBadge(false);
+    }
     const desktop = desktopBitmapRef.current;
     if (desktop) {
       capturedCanvasRef.current = cropDesktopCanvas(desktop, rectToEdit, DESKTOP_SCALE);
@@ -1719,28 +1883,39 @@ export function CaptureDemo() {
     );
   };
 
+  useEffect(() => {
+    if (tool !== 'crop') return;
+    const source = capturedCanvasRef.current;
+    if (!source) return;
+    const { w, h } = getOrientedSize(source.width, source.height, doc.turns);
+    setDraftCrop(
+      doc.crop
+        ? { ...doc.crop }
+        : {
+            x: Math.round(w * 0.08),
+            y: Math.round(h * 0.08),
+            w: Math.round(w * 0.84),
+            h: Math.round(h * 0.84),
+          }
+    );
+  }, [tool, doc.turns, doc.flip, doc.crop]);
+
   const rotateEditorDoc = () => {
     const source = capturedCanvasRef.current;
     if (!source) return;
-    const next = rotateDocClockwise(doc, source.width, source.height);
-    commitDoc(() => next);
-    if (tool === 'crop') enterCropTool(next);
+    commitDoc((prev) => rotateDocClockwise(prev, source.width, source.height));
   };
 
   const flipEditorDoc = () => {
     const source = capturedCanvasRef.current;
     if (!source) return;
-    const next = flipDocHorizontal(doc, source.width, source.height);
-    commitDoc(() => next);
-    if (tool === 'crop') enterCropTool(next);
+    commitDoc((prev) => flipDocHorizontal(prev, source.width, source.height));
   };
 
   const resetEditorDoc = () => {
     const source = capturedCanvasRef.current;
     if (!source) return;
-    const next = resetDocOrientationAndCrop(doc, source.width, source.height);
-    commitDoc(() => next);
-    if (tool === 'crop') enterCropTool(next);
+    commitDoc((prev) => resetDocOrientationAndCrop(prev, source.width, source.height));
   };
 
   const applyCrop = () => {
@@ -1750,17 +1925,17 @@ export function CaptureDemo() {
       return;
     }
     const source = capturedCanvasRef.current;
-    if (source) {
-      const { w, h } = getOrientedSize(source.width, source.height, doc.turns);
+    const cropToApply = draftCrop;
+    commitDoc((prev) => {
+      if (!source) return { ...prev, crop: cropToApply };
+      const { w, h } = getOrientedSize(source.width, source.height, prev.turns);
       const isWhole =
-        Math.round(draftCrop.x) <= 0 &&
-        Math.round(draftCrop.y) <= 0 &&
-        Math.round(draftCrop.w) >= w &&
-        Math.round(draftCrop.h) >= h;
-      commitDoc((prev) => ({ ...prev, crop: isWhole ? null : draftCrop }));
-    } else {
-      commitDoc((prev) => ({ ...prev, crop: draftCrop }));
-    }
+        Math.round(cropToApply.x) <= 0 &&
+        Math.round(cropToApply.y) <= 0 &&
+        Math.round(cropToApply.w) >= w &&
+        Math.round(cropToApply.h) >= h;
+      return { ...prev, crop: isWhole ? null : cropToApply };
+    });
     setDraftCrop(null);
     setTool('select');
   };
@@ -1890,6 +2065,41 @@ export function CaptureDemo() {
     selected && !dragStart && activeStageRect
       ? placeActionBar(activeStageRect, stageDims.barW, stageDims.barH, stageDims.w, stageDims.h)
       : null;
+
+  const activeStageX = activeStageRect?.x ?? null;
+  const activeStageY = activeStageRect?.y ?? null;
+  const activeStageW = activeStageRect?.w ?? null;
+  const activeStageH = activeStageRect?.h ?? null;
+
+  // Keep the lightweight capture overlay canvas synced for manual selection, hover snap, and settled states.
+  useEffect(() => {
+    if (mode !== 'capture' || demoDragging) return;
+    const rect: Rect | null =
+      activeStageX !== null && activeStageY !== null && activeStageW !== null && activeStageH !== null
+        ? { x: activeStageX, y: activeStageY, w: activeStageW, h: activeStageH }
+        : null;
+    paintCaptureOverlay(
+      captureOverlayRef.current,
+      stageDims.w,
+      stageDims.h,
+      !autoPlaying || demoOverlayActive,
+      rect,
+      !selected && !dragStart
+    );
+  }, [
+    mode,
+    demoDragging,
+    autoPlaying,
+    demoOverlayActive,
+    selected,
+    dragStart,
+    stageDims.w,
+    stageDims.h,
+    activeStageX,
+    activeStageY,
+    activeStageW,
+    activeStageH,
+  ]);
 
   // ---- Active tray metadata ----
   const currentToolDef = EDITOR_TOOLS.find((t) => t.id === tool) ?? EDITOR_TOOLS[0];
@@ -2054,7 +2264,7 @@ export function CaptureDemo() {
       </div>
 
       {/* Shared locked viewport so Capture screen and Annotation editor match 1:1 in width and height */}
-      <div className="enq-demo-viewport">
+      <div ref={viewportRef} className="enq-demo-viewport">
         {mode === 'capture' ? (
           <div className={`enq-capture-stage${autoPlaying ? ' is-demo' : ''}`}>
             <div
@@ -2071,10 +2281,7 @@ export function CaptureDemo() {
               onKeyDown={onCaptureKeyDown}
             >
               <canvas ref={captureViewRef} className="enq-capture-canvas" />
-
-            {(!autoPlaying || demoOverlayActive) && !activeStageRect ? (
-              <div ref={fullDimRef} className="enq-full-dim" />
-            ) : null}
+              <canvas ref={captureOverlayRef} className="enq-capture-overlay" aria-hidden="true" />
 
             {/* Subtle shortcut toast when capture overlay opens */}
             {demoShortcutBadge ? (
@@ -2083,39 +2290,23 @@ export function CaptureDemo() {
               </div>
             ) : null}
 
-            {/* Exact src/win/overlay.rs outline + surrounding dim (60fps ref-driven during demo drag) */}
+            {/* Exact src/chrome.rs::badge size pill (transform3d ref-driven during demo drag) */}
             {demoDragging ? (
-              <>
-                <div ref={selBoxRef} className="enq-sel-box" style={{ display: 'none' }} />
-                <div
-                  ref={sizeBadgeRef}
-                  className="enq-panel enq-size-badge"
-                  style={{ display: 'none' }}
-                >
-                  <span ref={sizeBadgeTextRef} />
-                </div>
-              </>
-            ) : activeStageRect ? (
-              <>
-                <div
-                  className={`enq-sel-box${!selected && !dragStart ? ' is-hover' : ''}`}
-                  style={{
-                    left: activeStageRect.x,
-                    top: activeStageRect.y,
-                    width: activeStageRect.w,
-                    height: activeStageRect.h,
-                  }}
-                />
-                {activeLogicalRect && badgePos ? (
-                  <div
-                    className="enq-panel enq-size-badge"
-                    style={{ transform: `translate(${badgePos.x}px, ${badgePos.y}px)` }}
-                  >
-                    {Math.round(activeLogicalRect.w * DESKTOP_SCALE)} ×{' '}
-                    {Math.round(activeLogicalRect.h * DESKTOP_SCALE)}
-                  </div>
-                ) : null}
-              </>
+              <div
+                ref={sizeBadgeRef}
+                className="enq-panel enq-size-badge"
+                style={{ display: 'none' }}
+              >
+                <span ref={sizeBadgeTextRef} />
+              </div>
+            ) : activeLogicalRect && badgePos ? (
+              <div
+                className="enq-panel enq-size-badge"
+                style={{ transform: `translate3d(${badgePos.x}px, ${badgePos.y}px, 0)` }}
+              >
+                {Math.round(activeLogicalRect.w * DESKTOP_SCALE)} ×{' '}
+                {Math.round(activeLogicalRect.h * DESKTOP_SCALE)}
+              </div>
             ) : null}
 
             {/* Exact src/chrome.rs::bar: Copy / Save / Edit */}

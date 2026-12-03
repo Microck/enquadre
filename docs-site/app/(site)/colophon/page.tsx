@@ -11,7 +11,7 @@ const ROWS: { label: string; value: string; href?: string }[] = [
   { label: 'Tray & capture', value: 'Win32, AppKit, X11, Wayland' },
   { label: 'Website', value: 'Next.js static export', href: 'https://nextjs.org' },
   { label: 'Documentation', value: 'Fumadocs', href: '/docs/' },
-  { label: 'Typefaces', value: 'Inter & JetBrains Mono', href: 'https://rsms.me/inter' },
+  { label: 'Typefaces', value: 'Inter & Ioskeley Mono', href: 'https://rsms.me/inter' },
   { label: 'Icons', value: 'Hugeicons Free (MIT) & Lucide', href: 'https://hugeicons.com' },
   { label: 'Editor layout', value: 'Inspired by edit.here (MIT)', href: 'https://github.com/opencoredev/edit.here' },
   { label: 'License', value: 'AGPLv3', href: `${REPO_URL}/blob/main/LICENSE` },

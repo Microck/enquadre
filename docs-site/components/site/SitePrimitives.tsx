@@ -1,9 +1,53 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, useRef } from 'react';
-import { ArrowRight, Check, ChevronDown, Copy, X } from 'lucide-react';
-import type { FaqCategory } from '@/lib/site/data';
+import { useEffect, useState, useRef } from 'react';
+import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Copy, X } from 'lucide-react';
+import {
+  PLATFORM_HEADLINE_STATS,
+  VERSION,
+  detectVisitorPlatform,
+  type FaqCategory,
+  type PlatformKey,
+} from '@/lib/site/data';
+
+export function OverviewPlatformHeader() {
+  const [platform, setPlatform] = useState<PlatformKey>('windows');
+
+  useEffect(() => {
+    setPlatform(detectVisitorPlatform());
+  }, []);
+
+  const stat = PLATFORM_HEADLINE_STATS[platform];
+
+  return (
+    <>
+      <div className="docs-install-stats">
+        <Link href="/benchmarks/" className="stat-summary-link">
+          <span>{stat.capture}</span>
+          <span className="stat-muted">capture</span>
+          <span className="stat-muted" aria-hidden="true">
+            ·
+          </span>
+          <span>{stat.idle}</span>
+          <span className="stat-muted">idle ({stat.label})</span>
+        </Link>
+
+        <div className="stat-cta-group">
+          <Link href="/install/" className="stat-download-link">
+            <ArrowDownToLine size={13} aria-hidden="true" />
+            <span>Download v{VERSION}</span>
+          </Link>
+        </div>
+      </div>
+
+      <header className="docs-header">
+        <h1>The fastest screenshot tool, without the bloat</h1>
+        <p className="tagline">{stat.tagline}</p>
+      </header>
+    </>
+  );
+}
 
 export function BrandMark({ size = 18 }: { size?: number }) {
   return (

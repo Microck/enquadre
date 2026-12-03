@@ -1,24 +1,17 @@
 import './site.css';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import { Inter } from 'next/font/google';
 import type { Metadata, Viewport } from 'next';
+import type { ReactNode } from 'react';
+import { SiteShell } from '@/components/site/SiteShell';
 
 export const viewport: Viewport = {
   themeColor: '#131315',
   colorScheme: 'dark',
 };
-import type { ReactNode } from 'react';
-import { SiteShell } from '@/components/site/SiteShell';
 
 const inter = Inter({
   subsets: ['latin'],
   variable: '--font-inter',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500'],
-  variable: '--font-jetbrains-mono',
   display: 'swap',
 });
 
@@ -60,7 +53,7 @@ export const metadata: Metadata = {
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" className={inter.variable}>
       <body>
         <SiteShell>{children}</SiteShell>
       </body>

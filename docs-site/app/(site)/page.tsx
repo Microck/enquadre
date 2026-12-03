@@ -1,39 +1,12 @@
 import Link from 'next/link';
-import { ArrowDownToLine } from 'lucide-react';
 import { CaptureDemo } from '@/components/site/CaptureDemo';
 import { SpeedRace } from '@/components/site/BenchmarksClient';
-import { RelatedLinks } from '@/components/site/SitePrimitives';
-import { VERSION } from '@/lib/site/data';
+import { OverviewPlatformHeader, RelatedLinks } from '@/components/site/SitePrimitives';
 
 export default function OverviewPage() {
   return (
     <article className="article article-home">
-      <div className="docs-install-stats">
-        <Link href="/benchmarks/" className="stat-summary-link">
-          <span>64.8 ms</span>
-          <span className="stat-muted">capture</span>
-          <span className="stat-muted" aria-hidden="true">
-            ·
-          </span>
-          <span>1.2 MiB</span>
-          <span className="stat-muted">idle (Windows)</span>
-        </Link>
-
-        <div className="stat-cta-group">
-          <Link href="/install/" className="stat-download-link">
-            <ArrowDownToLine size={13} aria-hidden="true" />
-            <span>Download v{VERSION}</span>
-          </Link>
-        </div>
-      </div>
-
-      <header className="docs-header">
-        <h1>The fastest screenshot tool, without the bloat</h1>
-        <p className="tagline">
-          Opens in 64.8 ms and idles at 1.2 MiB on Windows, with native offline builds for macOS
-          and Linux.
-        </p>
-      </header>
+      <OverviewPlatformHeader />
 
       <CaptureDemo />
 
@@ -65,24 +38,6 @@ export default function OverviewPage() {
 
       <section id="benchmarks">
         <h2>Benchmarks</h2>
-        <div className="stat-strip" aria-label="Measured highlights for enquadre 0.1.9">
-          <div className="stat-card">
-            <span className="stat-card-os">Windows (13 tools)</span>
-            <strong className="stat-card-val">64.8 ms</strong>
-            <span className="stat-card-sub">1.2 MiB idle · 1.9 MB installer</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-card-os">macOS (3 tools)</span>
-            <strong className="stat-card-val">45.3 ms</strong>
-            <span className="stat-card-sub">12.2 MiB idle · 2.0 MB disk image</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-card-os">Linux X11 (5 tools)</span>
-            <strong className="stat-card-val">67.6 ms</strong>
-            <span className="stat-card-sub">6.9 MiB idle · 4.0 MB tarball</span>
-          </div>
-        </div>
-
         <SpeedRace compact />
 
         <p className="docs-note">
