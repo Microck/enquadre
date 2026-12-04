@@ -10,15 +10,15 @@ export interface PlatformHeadlineStat {
   tagline: string;
 }
 
-// Verified 0.1.9 figures from docs/COPY.md, scoped to each measured OS.
+// Verified figures from docs/COPY.md, scoped to each measured build and OS.
 export const PLATFORM_HEADLINE_STATS: Record<PlatformKey, PlatformHeadlineStat> = {
   windows: {
     id: 'windows',
     label: 'Windows',
-    capture: '64.8 ms',
+    capture: '59.3 ms',
     idle: '1.2 MiB',
     tagline:
-      'Opens in 64.8 ms and idles at 1.2 MiB on Windows, with native offline builds for macOS and Linux.',
+      'Opens in 59.3 ms and idles at 1.2 MiB on Windows, with native offline builds for macOS and Linux.',
   },
   macos: {
     id: 'macos',
@@ -200,26 +200,26 @@ export interface WindowsBenchRow {
 export const WINDOWS_BENCH: WindowsBenchRow[] = [
   {
     tool: 'enquadre',
-    version: '0.1.9',
+    version: '0.1.11',
     logo: '/enquadre-icon.png',
     isEnquadre: true,
     featured: true,
-    captureMs: 64.8,
-    captureLabel: '64.8 ms',
-    firstPressMs: 93.4,
-    firstPressLabel: '93.4 ms',
+    captureMs: 59.3,
+    captureLabel: '59.3 ms',
+    firstPressMs: 89.2,
+    firstPressLabel: '89.2 ms',
     idleMb: 1.2,
     idleLabel: '1.2 MiB',
-    editorOpenMs: 29.8,
-    editorOpenLabel: '29.8 ms',
-    editingMb: 28.3,
-    editingLabel: '28.3 MiB',
-    afterCloseMb: 2.0,
-    afterCloseLabel: '2.0 MiB',
-    downloadMb: 1.9,
-    downloadLabel: '1.9 MB',
-    diskMb: 4.0,
-    diskLabel: '4.0 MiB',
+    editorOpenMs: 24.3,
+    editorOpenLabel: '24.3 ms',
+    editingMb: 28.6,
+    editingLabel: '28.6 MiB',
+    afterCloseMb: 2.1,
+    afterCloseLabel: '2.1 MiB',
+    downloadMb: 1.87,
+    downloadLabel: '1.87 MB',
+    diskMb: 4.01,
+    diskLabel: '4.01 MiB',
   },
   {
     tool: 'ksnip',
@@ -666,7 +666,6 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
     changes: [
       'On macOS, enquadre no longer asks for permission to control other apps when showing notifications, routing them directly through Notification Center.',
       'On macOS, enquadre no longer touches screen capture at launch, so the Screen Recording prompt appears only when you take your first screenshot.',
-      'Enquadre is now licensed under AGPLv3 on main.',
     ],
   },
   {
@@ -815,9 +814,9 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         ],
       },
       {
-        question: 'Where does enquadre not rank outright first?',
+        question: 'Which Windows metrics does enquadre lead?',
         answer: [
-          'On Windows (0.1.9 vs. 12 tools), enquadre ranks #1 on capture latency, first press, idle/edit/post-close RAM, download, and disk size, and ties ksnip on editor-open time (29.8 ms vs. 30.7 ms lower middle; 30.80 ms vs. 30.75 ms average of the two middle samples; XerahS completed 9 of 11 opens and is unranked).',
+          'The Windows build tested for 0.1.11 ranked first across all eight published metrics against 12 other tools. Only tools with a completed measurement rank in each metric.',
         ],
       },
     ],

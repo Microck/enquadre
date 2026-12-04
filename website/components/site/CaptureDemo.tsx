@@ -207,8 +207,8 @@ function DesktopSkeletonSample() {
           </div>
         </div>
         <div className="enq-skel-body">
-          <div className="enq-skel-h1">Windows capture latency (0.1.9)</div>
-          <div className="enq-skel-sub">Ryzen 5 5600X · 239 Hz · Median of presses 2 to 21</div>
+          <div className="enq-skel-h1">Windows capture latency</div>
+          <div className="enq-skel-sub">Ryzen 5 5600X · 239.964 Hz · Median of presses 2 to 21</div>
           <div className="enq-skel-table">
             <div className="enq-skel-row is-head">
               <span>Tool</span>
@@ -217,9 +217,9 @@ function DesktopSkeletonSample() {
               <span>Idle RAM</span>
             </div>
             <div className="enq-skel-row">
-              <span>enquadre 0.1.9</span>
-              <span>64.8 ms</span>
-              <span>93.4 ms</span>
+              <span>enquadre 0.1.11</span>
+              <span>59.3 ms</span>
+              <span>89.2 ms</span>
               <span>1.2 MiB</span>
             </div>
             <div className="enq-skel-row">

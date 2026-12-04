@@ -42,7 +42,7 @@ export default function BenchmarksPage() {
             bench/
           </a>
           :{' '}
-          <a href={`${REPO_URL}/blob/main/bench/windows-v019/run-record.md`} target="_blank" rel="noopener noreferrer">
+          <a href={`${REPO_URL}/blob/main/bench/windows-v011/run-record.md`} target="_blank" rel="noopener noreferrer">
             Windows
           </a>
           ,{' '}

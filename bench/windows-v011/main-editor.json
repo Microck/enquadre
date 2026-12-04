@@ -1,0 +1,138 @@
+{
+    "machine":  {
+                    "os":  "Microsoft Windows 10 Pro 10.0.19045.0",
+                    "cpu":  "AMD Ryzen 5 5600X 6-Core Processor",
+                    "gpu":  "NVIDIA GeForce GTX 1660 SUPER",
+                    "date":  "2026-12-04"
+                },
+    "results":  [
+                    {
+                        "tool":  "enquadre",
+                        "version":  "0.1.10",
+                        "disk_bytes":  4112896,
+                        "disk_mb":  3.9,
+                        "idle_mb":  1.1,
+                        "editor_clock":  "left-button-up",
+                        "first_ms":  32.4,
+                        "median_ms":  24.3,
+                        "editor_mb":  28.6,
+                        "after_close_mb":  2.1,
+                        "misses":  0,
+                        "runs":  [
+                                     {
+                                         "idle_mb":  1.1
+                                     },
+                                     {
+                                         "run":  0,
+                                         "ms":  32.4,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  31.8,
+                                         "after_mb":  1.8,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  1,
+                                         "ms":  33.5,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  28.4,
+                                         "after_mb":  2.0,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  2,
+                                         "ms":  20.1,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  31.9,
+                                         "after_mb":  2.0,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  3,
+                                         "ms":  25.3,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  28.5,
+                                         "after_mb":  2.1,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  4,
+                                         "ms":  24.3,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  31.9,
+                                         "after_mb":  2.0,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  5,
+                                         "ms":  30.1,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  28.7,
+                                         "after_mb":  2.2,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  6,
+                                         "ms":  21.8,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  28.6,
+                                         "after_mb":  2.2,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  7,
+                                         "ms":  23.2,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  28.5,
+                                         "after_mb":  2.1,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  8,
+                                         "ms":  20.9,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  28.4,
+                                         "after_mb":  2.2,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  9,
+                                         "ms":  32.7,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  32.2,
+                                         "after_mb":  2.2,
+                                         "closed":  true,
+                                         "answered":  false
+                                     },
+                                     {
+                                         "run":  10,
+                                         "ms":  27.5,
+                                         "window":  "Enquadre.exe/Zed::Window",
+                                         "title":  "Enquadre",
+                                         "editor_mb":  28.5,
+                                         "after_mb":  2.2,
+                                         "closed":  true,
+                                         "answered":  false
+                                     }
+                                 ]
+                    }
+                ]
+}

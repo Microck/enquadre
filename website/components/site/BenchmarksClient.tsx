@@ -252,7 +252,7 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
 
       <p className="docs-caption">
         {platform === 'windows'
-          ? 'Windows 10 Pro · Ryzen 5 5600X · 239 Hz'
+          ? 'Windows 10 Pro · Ryzen 5 5600X · 239.964 Hz'
           : platform === 'macos'
             ? 'MacBook Pro M5 · macOS 26.3'
             : 'Ubuntu 24.04 VM · X11'}
@@ -485,18 +485,18 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 64.8 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 93.4 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
-                    <td className={`num${row.idleMb === 1.2 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.idleLabel}
                     </td>
                     <td
                       className={`num${
-                        row.downloadMb === 1.9
+                        row.isEnquadre
                           ? ' cell-best'
                           : row.downloadMb === null
                             ? ' cell-na'
@@ -585,7 +585,7 @@ export function BenchmarkTables() {
                     </td>
                     <td
                       className={`num${
-                        row.editorOpenMs === 29.8 || row.editorOpenMs === 30.7
+                        row.isEnquadre
                           ? ' cell-best'
                           : row.editorOpenMs === null
                             ? ' cell-na'
@@ -594,12 +594,12 @@ export function BenchmarkTables() {
                     >
                       {row.editorOpenLabel}
                     </td>
-                    <td className={`num${row.editingMb === 28.3 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.editingLabel}
                     </td>
                     <td
                       className={`num${
-                        row.afterCloseMb === 2.0
+                        row.isEnquadre
                           ? ' cell-best'
                           : row.afterCloseMb === null
                             ? ' cell-na'
@@ -608,7 +608,7 @@ export function BenchmarkTables() {
                     >
                       {row.afterCloseLabel}
                     </td>
-                    <td className={`num${row.diskMb === 4.0 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                   </tr>
@@ -617,8 +617,7 @@ export function BenchmarkTables() {
             </table>
           </div>
           <p className="docs-caption">
-            Enquadre (29.8 ms) and ksnip (30.7 ms) tied on editor open time; dashes edit on the
-            overlay.
+            Tools with a dash edit directly on the capture overlay.
           </p>
         </div>
       ) : null}

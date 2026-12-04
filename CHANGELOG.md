@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### 0.1.11
+
+- Fixed sideways or stretched capture overlays on rotated Hyprland displays.
+- Wayland now redraws the capture overlay at most once per display frame, making the magnifier follow the pointer smoothly.
+- The editor uses Ioskeley Mono for measurements, shortcuts, and other monospaced text.
+- Update checks use enquadre.micr.dev and avoid GitHub API rate limits on shared networks.
 - Enquadre is now licensed under AGPLv3.
-- Update checks no longer fail with "GitHub rate limit reached" on shared networks such as VPNs and office connections. Enquadre now checks enquadre.micr.dev instead of the GitHub API.
 
 ### 0.1.10
 

@@ -53,7 +53,7 @@ Benchmark claims are only persuasive if a skeptical reader can click `/benchmark
 1. **Claim only what `/benchmarks/` publishes.** Never write "#1 on everything" or "fastest on every platform" while `/benchmarks/` has unmeasured platforms or columns where another tool ranks higher.
 2. **Scope every figure to its measured platform and version.** A Windows idle-memory figure belongs to the Windows run.
 3. **Cite the exact winning columns.** Use the platform, release, metric, rank and comparison from the verified numbers in [COPY.md](COPY.md).
-4. **Treat Windows editor-open time as a tie.** Never claim that enquadre opens the editor faster than ksnip. Averaging the two middle warm samples reverses their order.
+4. **Keep Windows editor-open claims tied to the measured build.** The 0.1.9 result was a tie with ksnip. Use the current values and ranking in [COPY.md](COPY.md) for later measurements.
 5. **Update copy in one order.** When publishing new benchmark tables, update the verified numbers in [COPY.md](COPY.md) first, then sync the website and `README.md`.
 
 ## Writing mechanics and banned patterns

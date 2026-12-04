@@ -255,9 +255,9 @@ export interface DesktopOcrRegion {
 
 // Text lines painted onto the mock desktop so OCR extracts what is actually inside a capture.
 export const DESKTOP_OCR_REGIONS: DesktopOcrRegion[] = [
-  { rect: { x: 48, y: 100, w: 300, h: 28 }, text: 'Windows capture latency (0.1.9)' },
+  { rect: { x: 48, y: 100, w: 300, h: 28 }, text: 'Windows capture latency' },
   { rect: { x: 48, y: 140, w: 468, h: 32 }, text: 'Tool | Capture | First press | Idle RAM' },
-  { rect: { x: 48, y: 174, w: 468, h: 32 }, text: 'enquadre 0.1.9 | 64.8 ms | 93.4 ms | 1.2 MiB' },
+  { rect: { x: 48, y: 174, w: 468, h: 32 }, text: 'enquadre 0.1.11 | 59.3 ms | 89.2 ms | 1.2 MiB' },
   { rect: { x: 48, y: 208, w: 468, h: 32 }, text: 'ksnip 1.10 | 120.6 ms | 372.4 ms | 10.0 MiB' },
   { rect: { x: 48, y: 242, w: 468, h: 32 }, text: 'Snipaste 2.11 | 135.6 ms | 283.1 ms | 18.2 MiB' },
   { rect: { x: 48, y: 276, w: 468, h: 32 }, text: 'Flameshot 15.0 | 136.1 ms | 162.8 ms | 6.0 MiB' },
@@ -277,7 +277,7 @@ export function extractOcrForRect(captureRect: Rect): string {
     const ry = Math.min(captureRect.y + captureRect.h, region.rect.y + region.rect.h);
     return rx - ix > 20 && ry - iy > 8;
   }).map((r) => r.text);
-  return lines.length > 0 ? lines.join('\n') : 'enquadre 0.1.9 | 64.8 ms | 1.2 MiB idle';
+  return lines.length > 0 ? lines.join('\n') : 'enquadre 0.1.11 | 59.3 ms | 1.2 MiB idle';
 }
 
 export function isLightColor(hex: string): boolean {
@@ -375,10 +375,10 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   // Window body heading
   ctx.fillStyle = '#18181b';
   ctx.font = '600 16px Inter, system-ui, sans-serif';
-  ctx.fillText('Windows capture latency (0.1.9)', 48, 116);
+  ctx.fillText('Windows capture latency', 48, 116);
   ctx.fillStyle = '#71717a';
   ctx.font = '400 11.5px Inter, system-ui, sans-serif';
-  ctx.fillText('Ryzen 5 5600X · 239 Hz · Median of presses 2 to 21', 48, 132);
+  ctx.fillText('Ryzen 5 5600X · 239.964 Hz · Median of presses 2 to 21', 48, 132);
 
   // Inner snap-target table pane (x=48, y=140, w=468, h=196)
   roundRectPath(ctx, 48, 140, 468, 196, 7);
@@ -390,7 +390,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
 
   const rows: [string, string, string, string, boolean][] = [
     ['Tool', 'Capture', 'First press', 'Idle RAM', false],
-    ['enquadre 0.1.9', '64.8 ms', '93.4 ms', '1.2 MiB', true],
+    ['enquadre 0.1.11', '59.3 ms', '89.2 ms', '1.2 MiB', true],
     ['ksnip 1.10', '120.6 ms', '372.4 ms', '10.0 MiB', false],
     ['Snipaste 2.11', '135.6 ms', '283.1 ms', '18.2 MiB', false],
     ['Flameshot 15.0', '136.1 ms', '162.8 ms', '6.0 MiB', false],

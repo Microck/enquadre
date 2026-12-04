@@ -9,7 +9,7 @@ Each platform was measured the same way: a test program fills the screen with it
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download |
 | --- | --- | --- | --- | --- |
-| enquadre 0.1.9 | 64.8 ms | 93.4 ms | 1.2 MiB | 1.9 MB |
+| enquadre 0.1.11 | 59.3 ms | 89.2 ms | 1.2 MiB | 1.87 MB |
 | ksnip 1.10.1 | 120.6 ms | 372.4 ms | 10.0 MiB | 15.8 MB |
 | Snipaste 2.11.3 | 135.6 ms | 283.1 ms | 18.2 MiB | 19.5 MB |
 | Flameshot 15.0.0 | 136.1 ms | 162.8 ms | 6.0 MiB | 19.1 MB |
@@ -23,7 +23,7 @@ Each platform was measured the same way: a test program fills the screen with it
 | Snagit 13.1.2 | 760.4 ms | 914.8 ms | 162 MiB | - |
 | PicPick 7.7.0 | 842.0 ms | 922.4 ms | 42.8 MiB | 106 MB |
 
-The Windows PC ran Windows 10 Pro 22H2 on a Ryzen 5 5600X with a GTX 1660 Super and a 1920 × 1080 primary display at 239 Hz. The 1 December run measured build `b489c8c3`, which uses the Windows product source shipped in 0.1.9. Competitor capture times and idle memory come from the 30 November run on the same PC. The setup download is the released x64 installer. [Windows run record and raw samples](https://github.com/Microck/enquadre/tree/main/bench/windows-v019)
+The Windows PC ran Windows 10 Pro 22H2 on a Ryzen 5 5600X with a GTX 1660 Super and a 1920 × 1080 primary display at 239.964 Hz. The 4 December run measured the Windows build from commit `3c26d42e` ahead of the 0.1.11 release. Competitor capture times and idle memory come from the 30 November run on the same PC. Package sizes come from the tested build’s x64 installer. [Windows run record and raw samples](https://github.com/Microck/enquadre/tree/main/bench/windows-v011)
 
 ## macOS
 
@@ -51,7 +51,7 @@ The ARM64 release ran on 1 December 2026 in the Ubuntu 24.04 Lima VM on the same
 
 | Tool | Editor opens from mouse release | Memory while editing | Memory after close | Installed folder |
 | --- | --- | --- | --- | --- |
-| enquadre 0.1.9 | 29.8 ms | 28.3 MiB | 2.0 MiB | 4.0 MiB |
+| enquadre 0.1.11 | 24.3 ms | 28.6 MiB | 2.1 MiB | 4.01 MiB |
 | ksnip 1.10.1 | 30.7 ms | 110.0 MiB | 110.0 MiB | 37.7 MiB |
 | PicPick 7.7.0 | 60.3 ms | 77.2 MiB | 77.4 MiB | 190 MiB |
 | ShareX 21.0.0 | 98.7 ms | 171.9 MiB | 171.4 MiB | 517 MiB |
@@ -67,9 +67,9 @@ The ARM64 release ran on 1 December 2026 in the Ubuntu 24.04 Lima VM on the same
 
 All separate-editor timings start on left mouse-button release. The harness detects a new visible editor window of at least 500 × 350 pixels and stops at the next desktop composition. If no composition arrives within 250 ms, it uses the window detection time. This measures window appearance. The screenshot can finish drawing later.
 
-The table reports the lower middle of ten warm opens after one first open. Enquadre and ksnip tied on this PC. Averaging the two middle samples gives 30.80 ms and 30.75 ms, respectively. XerahS completed 9 of 11 attempts. Its memory figures cover the successful opens, and its time is unranked.
+The table reports the lower middle of ten warm opens after one first open. The lower middle was 24.3 ms for enquadre and 30.7 ms for ksnip. Averaging the two middle samples gives 24.8 ms and 30.75 ms, respectively. XerahS completed 9 of 11 attempts. Its memory figures cover the successful opens, and its time is unranked.
 
-The harness samples private working set three seconds after opening and three seconds after closing the editor. Lightshot, Flameshot, Snow Shot, PixPin and Snipaste edit in the capture overlay, so they have no separate editor-open time. Their editing memory was measured with a region selected and the drawing tools visible. Flameshot’s overlay did not close between runs. Installed folder size sums file lengths, including the uninstaller when present. [Windows run record](https://github.com/Microck/enquadre/blob/main/bench/windows-v019/run-record.md)
+The harness samples private working set three seconds after opening and three seconds after closing the editor. Lightshot, Flameshot, Snow Shot, PixPin and Snipaste edit in the capture overlay, so they have no separate editor-open time. Their editing memory was measured with a region selected and the drawing tools visible. Flameshot’s overlay did not close between runs. Installed folder size sums file lengths, including the uninstaller when present. [Windows run record](https://github.com/Microck/enquadre/blob/main/bench/windows-v011/run-record.md)
 
 ## How each tool was measured
 

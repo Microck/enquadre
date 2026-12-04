@@ -1,0 +1,232 @@
+{
+    "machine":  {
+                    "os":  "Microsoft Windows 10 Pro 10.0.19045.0",
+                    "cpu":  "AMD Ryzen 5 5600X 6-Core Processor",
+                    "gpu":  "NVIDIA GeForce GTX 1660 SUPER",
+                    "date":  "2026-12-04"
+                },
+    "results":  [
+                    {
+                        "tool":  "enquadre",
+                        "version":  "0.1.10",
+                        "keys":  "ctrl+snapshot",
+                        "disk_mb":  3.9,
+                        "idle_private_mb":  1.2,
+                        "memory_samples":  [
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2,
+                                               1.2
+                                           ],
+                        "first_frozen_ms":  89.2,
+                        "frozen_median_ms":  59.3,
+                        "frozen_min_ms":  51.1,
+                        "frozen_max_ms":  308.1,
+                        "appear_median_ms":  {
+
+                                             },
+                        "misses":  0,
+                        "runs_frozen_ms":  [
+                                               89.2,
+                                               308.1,
+                                               58.0,
+                                               61.8,
+                                               56.7,
+                                               59.3,
+                                               63.0,
+                                               56.4,
+                                               62.2,
+                                               56.5,
+                                               58.6,
+                                               66.3,
+                                               60.3,
+                                               51.1,
+                                               61.0,
+                                               58.9,
+                                               64.1,
+                                               57.9,
+                                               56.1,
+                                               71.3,
+                                               61.8
+                                           ],
+                        "runs":  [
+                                     {
+                                         "run":  0,
+                                         "appear":  null,
+                                         "frozen":  89.2,
+                                         "frames":  17,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  1,
+                                         "appear":  null,
+                                         "frozen":  308.1,
+                                         "frames":  11,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  2,
+                                         "appear":  null,
+                                         "frozen":  58.0,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  3,
+                                         "appear":  null,
+                                         "frozen":  61.8,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  4,
+                                         "appear":  null,
+                                         "frozen":  56.7,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  5,
+                                         "appear":  null,
+                                         "frozen":  59.3,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  6,
+                                         "appear":  null,
+                                         "frozen":  63.0,
+                                         "frames":  11,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  7,
+                                         "appear":  null,
+                                         "frozen":  56.4,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  8,
+                                         "appear":  null,
+                                         "frozen":  62.2,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  9,
+                                         "appear":  null,
+                                         "frozen":  56.5,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  10,
+                                         "appear":  null,
+                                         "frozen":  58.6,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  11,
+                                         "appear":  null,
+                                         "frozen":  66.3,
+                                         "frames":  9,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  12,
+                                         "appear":  null,
+                                         "frozen":  60.3,
+                                         "frames":  11,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  13,
+                                         "appear":  null,
+                                         "frozen":  51.1,
+                                         "frames":  11,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  14,
+                                         "appear":  null,
+                                         "frozen":  61.0,
+                                         "frames":  9,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  15,
+                                         "appear":  null,
+                                         "frozen":  58.9,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  16,
+                                         "appear":  null,
+                                         "frozen":  64.1,
+                                         "frames":  11,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  17,
+                                         "appear":  null,
+                                         "frozen":  57.9,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  18,
+                                         "appear":  null,
+                                         "frozen":  56.1,
+                                         "frames":  10,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  19,
+                                         "appear":  null,
+                                         "frozen":  71.3,
+                                         "frames":  12,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     },
+                                     {
+                                         "run":  20,
+                                         "appear":  null,
+                                         "frozen":  61.8,
+                                         "frames":  11,
+                                         "top":  "Enquadre.exe/Enquadre.Window",
+                                         "closed":  "escape"
+                                     }
+                                 ]
+                    }
+                ]
+}

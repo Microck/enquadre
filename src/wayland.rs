@@ -697,6 +697,17 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
     app.activate(0);
     while app.outcome.is_none() {
         queue.blocking_dispatch(&mut app).map_err(|e| e.to_string())?;
+        if app.outcome.is_some() {
+            break;
+        }
+        // SCTK handles buffer releases during dispatch. A release can be later than
+        // the frame callback, so retry a queued draw after either event.
+        for index in 0..app.screens.len() {
+            let screen = &app.screens[index];
+            if screen.dirty && !screen.waiting {
+                app.draw(index, &qh);
+            }
+        }
     }
     // Unmap the capture screen before acting, so a dialog or editor isn't hidden behind it.
     for screen in app.screens.drain(..) {
@@ -759,14 +770,9 @@ impl App {
 impl CompositorHandler for App {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
-        let Some(index) = self.screen_of(surface) else {
-            return;
-        };
-        let screen = &mut self.screens[index];
-        screen.waiting = false;
-        if screen.dirty {
-            self.draw(index, qh);
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
+        if let Some(index) = self.screen_of(surface) {
+            self.screens[index].waiting = false;
         }
     }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}

@@ -315,8 +315,8 @@ export function CaptureVisualGrid() {
                   <span>Capture</span>
                 </div>
                 <div className="feat-md-row is-enq">
-                  <span>enquadre 0.1.9</span>
-                  <span>64.8 ms</span>
+                  <span>enquadre 0.1.11</span>
+                  <span>59.3 ms</span>
                 </div>
                 <div className="feat-md-row">
                   <span>ksnip 1.10</span>
@@ -442,7 +442,7 @@ export function CaptureVisualGrid() {
                     <span className="feat-ck">$</span> <span className="feat-cv">enquadre --status</span>
                   </div>
                   <div>
-                    <span className="feat-ck">capture</span> <span className="feat-cw">64.8 ms</span>
+                    <span className="feat-ck">capture</span> <span className="feat-cw">59.3 ms</span>
                   </div>
                   <div>
                     <span className="feat-ck">idle_ram</span> <span className="feat-cb">1.2 MiB</span>
@@ -879,12 +879,12 @@ export function EditorVisualGrid() {
           >
             <div className="feat-frame-shot">
               <div className="feat-frame-shot-bar">
-                <span>enquadre 0.1.9 · Windows</span>
+                <span>enquadre 0.1.11 · Windows</span>
                 <span className="feat-frame-fmt">{exportFmt}</span>
               </div>
               <div className="feat-frame-shot-row">
                 <span>Capture</span>
-                <strong>64.8 ms</strong>
+                <strong>59.3 ms</strong>
               </div>
               <div className="feat-frame-shot-row">
                 <span>Idle RAM</span>
@@ -1162,8 +1162,8 @@ export function WorkflowVisualGrid() {
             <div className={`feat-ocr-canvas${ocrStep === 'scan' ? ' is-sweeping' : ''}`}>
               <span className="feat-ocr-beam" aria-hidden="true" />
               <div className="feat-ocr-shot-row">
-                <span className={`feat-ocr-tok${ocrBoxed ? ' is-box' : ''}`}>enquadre 0.1.9</span>
-                <span className={`feat-ocr-tok${ocrBoxed ? ' is-box' : ''}`}>64.8 ms</span>
+                <span className={`feat-ocr-tok${ocrBoxed ? ' is-box' : ''}`}>enquadre 0.1.11</span>
+                <span className={`feat-ocr-tok${ocrBoxed ? ' is-box' : ''}`}>59.3 ms</span>
                 <span className={`feat-ocr-tok${ocrBoxed ? ' is-box' : ''}`}>1.2 MiB</span>
               </div>
               <div className="feat-ocr-shot-row">
@@ -1181,7 +1181,7 @@ export function WorkflowVisualGrid() {
               <span className="feat-ocr-clip-v">
                 {ocrStep === 'scan'
                   ? 'Recognizing text locally...'
-                  : 'enquadre 0.1.9  64.8 ms  1.2 MiB'}
+                  : 'enquadre 0.1.11  59.3 ms  1.2 MiB'}
               </span>
             </div>
 
