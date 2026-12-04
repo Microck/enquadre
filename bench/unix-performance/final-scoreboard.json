@@ -1,0 +1,24 @@
+{
+  "macos": {
+    "capture_first_ms": 65.4,
+    "capture_warm_ms": 37.2,
+    "idle_mib": 13.3,
+    "download_bytes": 1997152,
+    "installed_bytes": 3943968,
+    "editor_first_ms": 42.4,
+    "editor_warm_ms": 39.95,
+    "editing_mib": 79.1,
+    "after_close_mib": 19.8
+  },
+  "linux_x11": {
+    "capture_first_ms": 87.0,
+    "capture_warm_ms": 60.25,
+    "idle_mib": 6.5,
+    "download_bytes": 3684540,
+    "installed_bytes": 11361629,
+    "editor_first_ms": 14.4,
+    "editor_warm_ms": 29.35,
+    "editing_mib": 18.3,
+    "after_close_mib": 10.5
+  }
+}

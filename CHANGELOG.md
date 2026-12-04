@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### 0.1.12
+
+- Editors open faster on macOS and Linux by preparing their windows while you select a region.
+- Linux editing uses less memory with a native software renderer; closing the editor keeps the tray and shortcut available.
+- macOS editing uses less graphics memory and prepares its editor controls before showing the window.
+- Right-click cancels a capture on Windows, macOS, X11 and Wayland.
+- Copy and Save from a standalone macOS or Linux editor now run the configured after-capture command.
+
 ### 0.1.11
 
 - Fixed sideways or stretched capture overlays on rotated Hyprland displays.

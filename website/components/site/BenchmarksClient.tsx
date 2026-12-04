@@ -706,19 +706,19 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 45.3 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.captureMs === 37.2 ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 81.8 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.firstPressMs === 65.4 ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
-                    <td className={`num${row.idleMb === 12.2 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.idleMb === 13.3 ? ' cell-best' : ''}`}>
                       {row.idleLabel}
                     </td>
-                    <td className={`num${row.downloadMb === 2.0 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.downloadMb === 1.997152 ? ' cell-best' : ''}`}>
                       {row.downloadLabel}
                     </td>
-                    <td className={`num${row.diskMb === 3.9 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.diskMb === 3.943968 ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                     <td className={`num${row.priceUsd === 0 ? ' cell-best' : ''}`}>
@@ -804,23 +804,23 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 67.6 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.captureMs === 60.25 ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 98.2 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.firstPressMs === 87.0 ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
                     <td
                       className={`num${
-                        row.idleMb === 6.9 ? ' cell-best' : row.idleMb === null ? ' cell-na' : ''
+                        row.idleMb === 6.5 ? ' cell-best' : row.idleMb === null ? ' cell-na' : ''
                       }`}
                     >
                       {row.idleLabel}
                     </td>
-                    <td className={`num${row.downloadMb === 4.0 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.downloadMb === 3.68454 ? ' cell-best' : ''}`}>
                       {row.downloadLabel}
                     </td>
-                    <td className={`num${row.diskMb === 12.4 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.diskMb === 11.361629 ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                   </tr>

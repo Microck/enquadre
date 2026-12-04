@@ -1,0 +1,12 @@
+snap on
+magnifier on
+cursor off
+icon-only off
+notifications off
+quality 92
+quick-copy off
+quick-save off
+delay 0
+editor tool=4 color=ff3b30 highlight=ffcc00 size=4 redact=0 strength=0.5 format=0
+exports 1
+check-updates on

@@ -1,0 +1,3 @@
+c97d8ab2515761cc157c2a68209052f0ecb2d0282dedec1fc4f08623bfa72a53  D:/T3Code/enquadre-configure-full-source.tar.gz
+91f4e5c5dad0ddcb4f60361bd19bf480c526d7779512395bf41fcd417223916a  D:/T3Code/enquadre-configure-artifact/Enquadre
+28df12da8c456a422a75cf5f82df07cd7e809408a328d31e1b3854c5dd62871a  D:/T3Code/candidate-configure-final.dmg

@@ -8,13 +8,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 
-#[cfg(any(
-    all(
-        any(target_os = "linux", target_os = "freebsd"),
-        any(feature = "x11", feature = "wayland")
-    ),
-    all(target_os = "macos", feature = "macos-blade")
-))]
+#[cfg(all(target_os = "macos", feature = "macos-blade"))]
 mod blade;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -541,6 +535,9 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_app_id(&mut self, _app_id: &str) {}
     fn map_window(&mut self) -> anyhow::Result<()> {
         Ok(())
+    }
+    fn show_at(&mut self, _bounds: Bounds<Pixels>) -> anyhow::Result<()> {
+        anyhow::bail!("this platform cannot position and reveal a hidden window")
     }
     fn window_controls(&self) -> WindowControls {
         WindowControls::default()

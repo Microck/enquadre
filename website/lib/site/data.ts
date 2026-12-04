@@ -23,18 +23,18 @@ export const PLATFORM_HEADLINE_STATS: Record<PlatformKey, PlatformHeadlineStat> 
   macos: {
     id: 'macos',
     label: 'macOS',
-    capture: '45.3 ms',
-    idle: '12.2 MiB',
+    capture: '37.2 ms',
+    idle: '13.3 MiB',
     tagline:
-      'Opens in 45.3 ms and idles at 12.2 MiB on macOS, with native offline builds for Windows and Linux.',
+      'Opens in 37.2 ms and idles at 13.3 MiB on macOS, with native offline builds for Windows and Linux.',
   },
   linux: {
     id: 'linux',
     label: 'Linux',
-    capture: '67.6 ms',
-    idle: '6.9 MiB',
+    capture: '60.25 ms',
+    idle: '6.5 MiB',
     tagline:
-      'Opens in 67.6 ms and idles at 6.9 MiB on Linux, with native offline builds for Windows and macOS.',
+      'Opens in 60.25 ms and idles at 6.5 MiB on Linux, with native offline builds for Windows and macOS.',
   },
 };
 
@@ -99,6 +99,9 @@ export const PRIMARY_NAV: NavItem[] = [
     toc: [
       { id: 'race', label: 'Speed race' },
       { id: 'tables', label: 'Full measurements' },
+      { id: 'mac-editor', label: 'macOS editor' },
+      { id: 'linux-editor', label: 'Linux editor' },
+      { id: 'wayland', label: 'Wayland capture' },
       { id: 'methodology', label: 'Methodology' },
     ],
   },
@@ -439,7 +442,7 @@ export const WINDOWS_BENCH: WindowsBenchRow[] = [
   },
   {
     tool: 'Snagit',
-    version: '13.1',
+    version: '13.1.2',
     logo: '/logos/snagit.svg',
     captureMs: 760.4,
     captureLabel: '760.4 ms',
@@ -453,8 +456,8 @@ export const WINDOWS_BENCH: WindowsBenchRow[] = [
     editingLabel: '412.1 MiB',
     afterCloseMb: 411.7,
     afterCloseLabel: '411.7 MiB',
-    downloadMb: null,
-    downloadLabel: '-',
+    downloadMb: 106.232264,
+    downloadLabel: '106.2 MB',
     diskMb: 174,
     diskLabel: '174 MiB',
   },
@@ -503,18 +506,18 @@ export interface MacBenchRow {
 export const MAC_BENCH: MacBenchRow[] = [
   {
     tool: 'enquadre',
-    version: '0.1.9',
+    version: 'perf candidate',
     logo: '/enquadre-icon.png',
     isEnquadre: true,
-    captureMs: 45.3,
-    captureLabel: '45.3 ms',
-    firstPressMs: 81.8,
-    firstPressLabel: '81.8 ms',
-    idleMb: 12.2,
-    idleLabel: '12.2 MiB',
-    downloadMb: 2.0,
+    captureMs: 37.2,
+    captureLabel: '37.2 ms',
+    firstPressMs: 65.4,
+    firstPressLabel: '65.4 ms',
+    idleMb: 13.3,
+    idleLabel: '13.3 MiB',
+    downloadMb: 1.997152,
     downloadLabel: '2.0 MB',
-    diskMb: 3.9,
+    diskMb: 3.943968,
     diskLabel: '3.9 MB',
     priceUsd: 0,
     priceLabel: 'Free',
@@ -555,6 +558,78 @@ export const MAC_BENCH: MacBenchRow[] = [
   },
 ];
 
+export const MAC_EDITOR_BENCH = [
+  {
+    tool: 'enquadre candidate',
+    start: 'Edit command',
+    first: '42.4 ms',
+    warm: '39.95 ms',
+    editing: '79.1 MiB',
+    after: '19.8 MiB',
+  },
+  {
+    tool: 'Shottr 1.10.0',
+    start: 'Selection release',
+    first: '173.7 ms',
+    warm: '42.2 ms',
+    editing: '100.4 MiB',
+    after: '102.1 MiB',
+  },
+  {
+    tool: 'CleanShot X 5.0.4',
+    start: 'Annotate from preview',
+    first: '203.5 ms',
+    warm: '184.25 ms',
+    editing: '86.5 MiB',
+    after: '84.0 MiB',
+  },
+];
+
+export const LINUX_EDITOR_BENCH = [
+  {
+    tool: 'enquadre candidate',
+    start: 'Edit command',
+    first: '14.4 ms',
+    warm: '29.35 ms',
+    editing: '18.3 MiB',
+    after: '10.5 MiB',
+  },
+  {
+    tool: 'ksnip 1.10.1',
+    start: 'Selection release',
+    first: '47.8 ms',
+    warm: '30.65 ms',
+    editing: '138.1 MiB',
+    after: '138.1 MiB',
+  },
+  {
+    tool: 'Shutter 0.99.2',
+    start: 'Annotate from preview',
+    first: '91.9 ms',
+    warm: '43.4 ms',
+    editing: '201.6 MiB',
+    after: '201.6 MiB',
+  },
+  {
+    tool: 'Flameshot 15.0.0',
+    start: 'In capture overlay',
+    first: null,
+    warm: null,
+    editing: '34.3 MiB',
+    after: '25.9 MiB',
+  },
+  {
+    tool: 'Spectacle 23.08.5',
+    start: 'In capture overlay',
+    first: null,
+    warm: null,
+    editing: '178.1 MiB',
+    after: '-',
+  },
+];
+
+export const WAYLAND_BENCH = { first: '115.6 ms', warm: '116.35 ms', completed: 21 };
+
 export interface LinuxBenchRow {
   tool: string;
   version: string;
@@ -575,19 +650,19 @@ export interface LinuxBenchRow {
 export const LINUX_BENCH: LinuxBenchRow[] = [
   {
     tool: 'enquadre',
-    version: '0.1.9',
+    version: 'perf candidate',
     logo: '/enquadre-icon.png',
     isEnquadre: true,
-    captureMs: 67.6,
-    captureLabel: '67.6 ms',
-    firstPressMs: 98.2,
-    firstPressLabel: '98.2 ms',
-    idleMb: 6.9,
-    idleLabel: '6.9 MiB',
-    downloadMb: 4.0,
-    downloadLabel: '4.0 MB',
-    diskMb: 12.4,
-    diskLabel: '12.4 MB',
+    captureMs: 60.25,
+    captureLabel: '60.25 ms',
+    firstPressMs: 87.0,
+    firstPressLabel: '87.0 ms',
+    idleMb: 6.5,
+    idleLabel: '6.5 MiB',
+    downloadMb: 3.68454,
+    downloadLabel: '3.68 MB',
+    diskMb: 11.361629,
+    diskLabel: '11.36 MB',
   },
   {
     tool: 'ksnip',

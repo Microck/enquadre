@@ -229,12 +229,21 @@ fn init_report_writer() {
 // to `Selecting` and finishes it from another process.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 enum Capture {
-    Starting { lock: Option<File> },
-    Selecting { id: u32, _lock: Option<File> },
+    Starting { lock: Option<CaptureLock> },
+    Selecting { id: u32, _lock: Option<CaptureLock> },
+}
+
+struct CaptureLock(File);
+
+impl Drop for CaptureLock {
+    fn drop(&mut self) {
+        // A concurrently forked child can retain this open file description until exec.
+        let _ = self.0.unlock();
+    }
 }
 
 enum LockOutcome {
-    Acquired(File),
+    Acquired(CaptureLock),
     Busy,
     Unavailable,
 }
@@ -247,7 +256,7 @@ fn try_lock_capture(path: &Path) -> LockOutcome {
         return LockOutcome::Unavailable;
     };
     match file.try_lock() {
-        Ok(()) => LockOutcome::Acquired(file),
+        Ok(()) => LockOutcome::Acquired(CaptureLock(file)),
         Err(TryLockError::WouldBlock) => LockOutcome::Busy,
         Err(TryLockError::Error(_)) => LockOutcome::Unavailable,
     }
@@ -268,7 +277,7 @@ impl CaptureSlot {
             return false;
         }
         let lock = match lock_path.map(try_lock_capture) {
-            Some(LockOutcome::Acquired(file)) => Some(file),
+            Some(LockOutcome::Acquired(lock)) => Some(lock),
             Some(LockOutcome::Busy) => return false,
             Some(LockOutcome::Unavailable) | None => None,
         };
@@ -528,12 +537,19 @@ fn layout(monitor: &xcap::Monitor, width: u32, trigger: settings::Trigger) -> La
 #[cfg(target_os = "linux")]
 fn capture(trigger: settings::Trigger, guard: StartingGuard) {
     let saved = settings::load();
-    let capture = crate::x11_overlay::capture(saved.cursor, saved.quick_actions(trigger), |monitor| {
+    let quick = saved.quick_actions(trigger);
+    let mut editor = None;
+    let capture = crate::x11_overlay::capture(saved.cursor, quick, |monitor| {
         state().lock().unwrap().last.get(monitor).copied()
+    }, || {
+        if !quick.any() {
+            editor = PreparedChild::start("--editor");
+        }
     });
+    crate::trace("overlay-closed");
     drop(guard);
     match capture {
-        Ok((outcome, anchor, name)) => native_outcome(outcome, anchor, &name),
+        Ok((outcome, anchor, name)) => native_outcome(outcome, anchor, &name, editor),
         Err(error) => eprintln!("Could not open the X11 capture screen: {error}"),
     }
 }
@@ -565,13 +581,22 @@ fn capture_native(trigger: settings::Trigger, position: (i32, i32), guard: Start
     let cursor = settings::load().cursor;
     let shot = Shot { image, origin: l.origin, scale: l.scale, targets: l.targets, last: l.last, quick: l.quick, cursor };
     let name = l.name;
+    let prepare_editor = !shot.quick.any();
     dispatch2::DispatchQueue::main().exec_async(move || {
+        let editor = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let pending = editor.clone();
         mac_overlay::open(
             shot,
+            move || {
+                if prepare_editor {
+                    *pending.borrow_mut() = PreparedChild::start("--editor");
+                }
+            },
             Box::new(move |outcome, anchor| {
+                let editor = editor.borrow_mut().take();
                 drop(guard);
                 std::thread::spawn(move || {
-                    native_outcome(outcome, anchor, &name);
+                    native_outcome(outcome, anchor, &name, editor);
                     dispatch2::DispatchQueue::main().exec_async(after);
                 });
             }),
@@ -580,17 +605,24 @@ fn capture_native(trigger: settings::Trigger, position: (i32, i32), guard: Start
 }
 
 /// Handles native captures after the overlay has released its window and input grabs.
-fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor: &str) {
+fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor: &str, mut editor: Option<PreparedChild>) {
     use crate::protocol::Outcome;
     if let Some(r) = outcome.region() {
         state().lock().unwrap().last.insert(monitor.to_owned(), r);
+    }
+    if !matches!(outcome, Outcome::Edit(..)) {
+        drop(editor.take());
     }
     match outcome {
         Outcome::Cancel => {}
         Outcome::Copy(image, _) => on_copy(Clip::Image(image), false),
         Outcome::Quick(image, _, quick) => quick_finish(image, quick),
         Outcome::Save(image, _) => hand_to("--save", image, anchor),
-        Outcome::Edit(image, _) => hand_to("--editor", image, anchor),
+        Outcome::Edit(image, _) => {
+            if let Some(editor) = editor {
+                editor.send(image, anchor);
+            }
+        }
     }
 }
 
@@ -937,39 +969,66 @@ fn hold_clipboard() {
     }
 }
 
-/// Starts `Enquadre <arg>` on `image` (an editor or the save dialog) and leaves it running.
-pub(crate) fn hand_to(arg: &str, image: RgbaImage, anchor: (i32, i32)) {
-    let handoff = Handoff { image, name: crate::protocol::CAPTURE.to_owned(), anchor, previous: 0 };
-    let send = |child: &mut Child| {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = handoff.write(&mut stdin);
-        }
-    };
-    // The tray opens native capture screens in its own process, so it reads this child's
-    // reports itself, as it does for children it starts from the menu.
-    if STATE.get().is_some_and(|state| state.lock().unwrap().tray) {
-        if let Some((mut child, reports)) = spawn(&[arg]) {
-            send(&mut child);
-            listen(child, Some(reports), None, false);
-        }
-        return;
+/// A child waiting for its image. Closing an unused input ends the child, and the
+/// waiter reaps it without blocking the capture thread or AppKit.
+pub(crate) struct PreparedChild {
+    process: Option<(Child, Option<PipeReader>)>,
+}
+
+impl PreparedChild {
+    pub(crate) fn start(arg: &str) -> Option<Self> {
+        let process = if STATE.get().is_some_and(|state| state.lock().unwrap().tray) {
+            let (child, reports) = spawn(&[arg])?;
+            (child, Some(reports))
+        } else {
+            let mut command = Command::new(std::env::current_exe().ok()?);
+            command.arg(arg).stdin(Stdio::piped());
+            // A standalone capture forwards its coordinator's report pipe.
+            let spawned = if let Some(writer) = REPORT_WRITER.get() {
+                let guard = writer.lock().unwrap();
+                unsafe { inherit_report_fd(&mut command, guard.as_raw_fd()) };
+                command.spawn()
+            } else {
+                command.env_remove(REPORT_FD_ENV).spawn()
+            };
+            let child = spawned.map_err(|error| eprintln!("Could not start {arg}: {error}")).ok()?;
+            (child, None)
+        };
+        crate::trace("child-prepared");
+        Some(Self { process: Some(process) })
     }
-    let Some(exe) = std::env::current_exe().ok() else {
-        return;
-    };
-    let mut command = Command::new(exe);
-    command.arg(arg).stdin(Stdio::piped());
-    // Under a coordinator, forward the dedicated report pipe so the child's copies go through it.
-    let spawned = if let Some(writer) = REPORT_WRITER.get() {
-        let guard = writer.lock().unwrap();
-        unsafe { inherit_report_fd(&mut command, guard.as_raw_fd()) };
-        command.spawn()
-    } else {
-        command.env_remove(REPORT_FD_ENV);
-        command.spawn()
-    };
-    if let Ok(mut child) = spawned {
-        send(&mut child);
+
+    pub(crate) fn send(mut self, image: RgbaImage, anchor: (i32, i32)) {
+        let (mut child, reports) = self.process.take().unwrap();
+        let handoff = Handoff { image, name: crate::protocol::CAPTURE.to_owned(), anchor, previous: 0 };
+        if let Some(mut stdin) = child.stdin.take() {
+            if let Err(error) = handoff.write(&mut stdin) {
+                eprintln!("Could not send the capture to its window: {error}");
+            }
+        }
+        crate::trace("handoff-sent");
+        if reports.is_some() {
+            listen(child, reports, None, false);
+        } else {
+            std::thread::spawn(move || { let _ = child.wait(); });
+        }
+    }
+}
+
+impl Drop for PreparedChild {
+    fn drop(&mut self) {
+        if let Some((mut child, reports)) = self.process.take() {
+            drop(child.stdin.take());
+            drop(reports);
+            std::thread::spawn(move || { let _ = child.wait(); });
+        }
+    }
+}
+
+/// Starts a save dialog or editor and sends it the capture.
+pub(crate) fn hand_to(arg: &str, image: RgbaImage, anchor: (i32, i32)) {
+    if let Some(child) = PreparedChild::start(arg) {
+        child.send(image, anchor);
     }
 }
 
@@ -1813,6 +1872,24 @@ mod platform {
             .collect()
     }
 
+    /// Native screen origins are global; GPUI's Mac display bounds are screen-local.
+    pub fn screen_geometry(anchor: (i32, i32)) -> Option<(gpui::Bounds<gpui::Pixels>, f32)> {
+        use gpui::{Bounds, point, px, size};
+        let screens = NSScreen::screens(MainThreadMarker::new()?);
+        let height = screens.firstObject()?.frame().size.height;
+        let bounds = |screen: &NSScreen| {
+            let frame = screen.frame();
+            Bounds::new(
+                point(px(frame.origin.x as f32), px((height - frame.origin.y - frame.size.height) as f32)),
+                size(px(frame.size.width as f32), px(frame.size.height as f32)),
+            )
+        };
+        let geometry = |screen: &NSScreen| (bounds(screen), screen.backingScaleFactor() as f32);
+        screens.iter().map(|s| geometry(&s))
+            .find(|(b, _)| b.contains(&point(px(anchor.0 as f32), px(anchor.1 as f32))))
+            .or_else(|| screens.firstObject().map(|s| geometry(&s)))
+    }
+
     /// The pointer in points with a top-left origin, matching `xcap`'s monitor coordinates
     /// (AppKit measures from the bottom-left of the primary screen).
     pub fn cursor() -> Option<(i32, i32)> {
@@ -2613,32 +2690,143 @@ fn chrono_name() -> String {
 }
 
 /// Opens an editor window near `anchor` (screen coordinates) and quits when it closes.
-fn open_editor_window(image: RgbaImage, name: String, anchor: (i32, i32), cx: &mut gpui::App) {
-    let display = cx
-        .displays()
-        .into_iter()
-        .find(|d| d.bounds().contains(&point(px(anchor.0 as f32), px(anchor.1 as f32))))
-        .or_else(|| cx.primary_display());
-    let (w, h) = editor_ui::preferred_size(image.dimensions(), 1.);
+fn open_editor_window(
+    image: RgbaImage, name: String, anchor: (i32, i32), cx: &mut gpui::App,
+    prepared: Option<gpui::WindowHandle<editor_ui::EditorView>>,
+) {
+    crate::trace("editor-window-start");
+    #[cfg(target_os = "linux")]
+    let display = if prepared.is_some() {
+        // X11 coordinates belong to the DISPLAY connection's root. Other X screen
+        // roots also start at (0, 0), so an anchor cannot distinguish them.
+        cx.primary_display()
+    } else {
+        cx.displays().into_iter()
+            .find(|d| d.bounds().contains(&point(px(anchor.0 as f32), px(anchor.1 as f32))))
+            .or_else(|| cx.primary_display())
+    };
+    #[cfg(target_os = "linux")]
     let area = display.as_ref().map(|d| d.bounds());
+    #[cfg(target_os = "linux")]
+    let scale = 1.;
+    #[cfg(target_os = "macos")]
+    let (area, scale) = platform::screen_geometry(anchor)
+        .map_or((None, 1.), |(bounds, scale)| (Some(bounds), scale));
+    let (w, h) = editor_ui::preferred_size(image.dimensions(), scale);
     let (w, h) = area.map_or((w, h), |a| (w.min(f32::from(a.size.width) * 0.9), h.min(f32::from(a.size.height) * 0.9)));
     let bounds = match area {
         Some(a) => Bounds::centered_at(a.center(), size(px(w), px(h))),
         None => Bounds::new(point(px(80.), px(80.)), size(px(w), px(h))),
     };
-    let mut options = editor_ui::window_options(bounds);
-    options.display_id = display.map(|d| d.id());
-    let hooks = hooks();
-    let _ = cx.open_window(options, |window, cx| {
-        #[cfg(target_os = "linux")]
-        window.activate_window();
-        cx.new(|cx| editor_ui::EditorView::new(image, name.into(), hooks, window, cx))
-    });
-    cx.activate(true);
+    #[cfg(target_os = "macos")]
+    cx.spawn(async move |cx| {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use objc2_app_kit::{NSScreen, NSView, NSWindowAnimationBehavior};
+        use objc2_foundation::{NSPoint, NSSize};
+        let prepared = prepared.expect("prepared Mac editor");
+        let opened = (|| -> gpui::Result<()> {
+            let native = prepared.update(cx, |_, window, _| {
+                let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).expect("native editor window").as_raw() else {
+                    unreachable!("macOS editor uses an AppKit window")
+                };
+                let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+                view.window().expect("editor view belongs to its window")
+            })?;
+            // AppKit can synchronously call GPUI's resize/move handlers. Keep native
+            // geometry changes outside the App borrow so those handlers can update it.
+            native.setAnimationBehavior(NSWindowAnimationBehavior::None);
+            if let Some(minimum) = editor_ui::window_options(bounds).window_min_size {
+                native.setContentMinSize(NSSize::new(f64::from(f32::from(minimum.width)), f64::from(f32::from(minimum.height))));
+            }
+            let mtm = objc2::MainThreadMarker::new().unwrap();
+            let primary = NSScreen::screens(mtm).firstObject().unwrap().frame().size.height;
+            native.setContentSize(NSSize::new(f64::from(w), f64::from(h)));
+            crate::trace("editor-content-sized");
+            native.setFrameTopLeftPoint(NSPoint::new(f64::from(f32::from(bounds.origin.x)), primary - f64::from(f32::from(bounds.origin.y))));
+            crate::trace("editor-positioned");
+            prepared.update(cx, |_, window, cx| {
+                window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
+            })?;
+            crate::trace("editor-root-ready");
+            native.makeKeyAndOrderFront(None);
+            crate::trace("editor-ordered");
+            objc2_quartz_core::CATransaction::flush();
+            crate::trace("editor-flushed");
+            cx.update(|cx| cx.activate(true))?;
+            crate::trace("editor-window-open");
+            Ok(())
+        })();
+        if let Err(error) = opened {
+            eprintln!("Could not open the editor: {error}");
+            let _ = cx.update(|cx| cx.quit());
+        }
+    }).detach();
+    #[cfg(target_os = "linux")]
+    {
+        let opened = if let Some(prepared) = prepared {
+            prepared.update(cx, |_, window, cx| -> gpui::Result<()> {
+                window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
+                window.show_at(bounds)?;
+                window.activate_window();
+                Ok(())
+            }).and_then(|result| result)
+        } else {
+            let mut options = editor_ui::window_options(bounds);
+            options.display_id = display.map(|d| d.id());
+            cx.open_window(options, |window, cx| {
+                window.activate_window();
+                cx.new(|cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx))
+            }).map(|_| ())
+        };
+        if let Err(error) = opened {
+            eprintln!("Could not open the editor: {error}");
+            cx.quit();
+            return;
+        }
+        cx.activate(true);
+        crate::trace("editor-window-open");
+    }
 }
 
 fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
     editor_ui::run_windowed(move |cx| {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+            let mtm = objc2::MainThreadMarker::new().expect("editor runs on the main thread");
+            NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        }
+        crate::trace("editor-platform-ready");
+        #[cfg(target_os = "macos")]
+        let prepare_window = true;
+        #[cfg(target_os = "linux")]
+        let prepare_window = gpui::guess_compositor() == "X11";
+        let prepared = if prepare_window {
+            // Draw the editor chrome while selecting, so its fonts and render resources
+            // are ready. The blank document stays hidden until the capture replaces it.
+            #[cfg(target_os = "macos")]
+            let prepare_size = size(px(1.), px(1.));
+            #[cfg(target_os = "linux")]
+            let prepare_size = {
+                let (width, height) = editor_ui::preferred_size((1, 1), 1.);
+                size(px(width), px(height))
+            };
+            let mut options = editor_ui::window_options(Bounds::new(point(px(0.), px(0.)), prepare_size));
+            options.show = false;
+            options.focus = false;
+            #[cfg(target_os = "macos")]
+            { options.window_min_size = None; }
+            match cx.open_window(options, |window, cx| {
+                cx.new(|cx| editor_ui::EditorView::new(RgbaImage::new(1, 1), "".into(), hooks(), window, cx))
+            }) {
+                Ok(window) => Some(window),
+                Err(error) => {
+                    eprintln!("Could not prepare the editor: {error}");
+                    cx.quit();
+                    return;
+                }
+            }
+        } else { None };
         if !reports_to_tray() {
             cx.on_app_quit(|cx| {
                 if let Some(link) = STANDALONE_AFTER.finish_all() {
@@ -2649,6 +2837,7 @@ fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
             .detach();
         }
         if ask {
+            cx.activate(true);
             let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
                 directories: false,
@@ -2661,7 +2850,7 @@ fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
                     _ => None,
                 };
                 let _ = cx.update(|cx| match image {
-                    Some((image, name)) => open_editor_window(image.into_rgba8(), name, cursor(), cx),
+                    Some((image, name)) => open_editor_window(image.into_rgba8(), name, cursor(), cx, prepared),
                     None => cx.quit(),
                 });
             })
@@ -2670,7 +2859,7 @@ fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
         }
         cx.spawn(async move |cx| {
             let opened = match handoff.recv().await {
-                Ok(Handoff { image, name, anchor, .. }) => cx.update(|cx| open_editor_window(image, name, anchor, cx)).is_ok(),
+                Ok(Handoff { image, name, anchor, .. }) => cx.update(|cx| open_editor_window(image, name, anchor, cx, prepared)).is_ok(),
                 Err(_) => false,
             };
             if !opened {
@@ -2688,6 +2877,7 @@ fn run_save() {
     };
     // No window ever opens here, so nothing would quit the app: exit once the dialog is done.
     editor_ui::run_windowed(move |cx| {
+        cx.activate(true);
         save_with_dialog(handoff.image, Format::Png, cx, |saved, _| {
             // Without a tray (a Wayland shortcut's `--capture`), this process runs the
             // after-capture command itself; nothing else is drawing, so blocking is fine.
@@ -2714,6 +2904,23 @@ mod capture_tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("enquadre-{name}-{}-{nonce}.lock", std::process::id()))
+    }
+
+    #[test]
+    fn capture_lock_releases_while_a_duplicate_descriptor_remains_open() {
+        let path = temp_lock_path("duplicate");
+        let LockOutcome::Acquired(lock) = try_lock_capture(&path) else {
+            panic!("initial capture lock unavailable");
+        };
+        let duplicate = lock.0.try_clone().unwrap();
+        assert!(matches!(try_lock_capture(&path), LockOutcome::Busy));
+        drop(lock);
+        let LockOutcome::Acquired(next) = try_lock_capture(&path) else {
+            panic!("capture lock remained held after selection closed");
+        };
+        drop(next);
+        drop(duplicate);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

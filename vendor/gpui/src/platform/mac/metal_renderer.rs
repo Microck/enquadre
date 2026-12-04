@@ -59,7 +59,9 @@ pub(crate) struct InstanceBufferPool {
 impl Default for InstanceBufferPool {
     fn default() -> Self {
         Self {
-            buffer_size: 2 * 1024 * 1024,
+            // Small editor scenes need little instance data. The renderer doubles
+            // this allocation when a larger scene exceeds it.
+            buffer_size: 256 * 1024,
             buffers: Vec::new(),
         }
     }
@@ -143,7 +145,9 @@ impl MetalRenderer {
         layer.set_device(&device);
         layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
         layer.set_opaque(false);
-        layer.set_maximum_drawable_count(3);
+        // An input-driven editor needs one displayed frame and one being rendered.
+        // Avoid retaining a third full Retina surface between interactions.
+        layer.set_maximum_drawable_count(2);
         unsafe {
             let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: NO];
             let _: () = msg_send![&*layer, setNeedsDisplayOnBoundsChange: YES];
@@ -306,11 +310,10 @@ impl MetalRenderer {
                 setDrawableSize: size
             ];
         }
-        let device_pixels_size = Size {
-            width: DevicePixels(size.width as i32),
-            height: DevicePixels(size.height as i32),
-        };
-        self.update_path_intermediate_textures(device_pixels_size);
+        // A resized window invalidates scratch targets, but ordinary sprite/quad
+        // frames need none. Allocate them only when a path is actually drawn.
+        self.path_intermediate_texture = None;
+        self.path_intermediate_msaa_texture = None;
     }
 
     fn update_path_intermediate_textures(&mut self, size: Size<DevicePixels>) {
@@ -334,7 +337,14 @@ impl MetalRenderer {
         if self.path_sample_count > 1 {
             let mut msaa_descriptor = texture_descriptor;
             msaa_descriptor.set_texture_type(metal::MTLTextureType::D2Multisample);
-            msaa_descriptor.set_storage_mode(metal::MTLStorageMode::Private);
+            // MSAA samples are resolved within this pass and never read afterwards.
+            // Apple GPUs can keep them in tile memory; other GPUs need private storage.
+            msaa_descriptor.set_usage(metal::MTLTextureUsage::RenderTarget);
+            msaa_descriptor.set_storage_mode(if self.device.supports_family(metal::MTLGPUFamily::Apple2) {
+                metal::MTLStorageMode::Memoryless
+            } else {
+                metal::MTLStorageMode::Private
+            });
             msaa_descriptor.set_sample_count(self.path_sample_count as _);
             self.path_intermediate_msaa_texture = Some(self.device.new_texture(&msaa_descriptor));
         } else {
@@ -357,6 +367,9 @@ impl MetalRenderer {
             (viewport_size.width.ceil() as i32).into(),
             (viewport_size.height.ceil() as i32).into(),
         );
+        if !scene.paths.is_empty() && self.path_intermediate_texture.is_none() {
+            self.update_path_intermediate_textures(viewport_size);
+        }
         let drawable = if let Some(drawable) = layer.next_drawable() {
             drawable
         } else {
