@@ -35,7 +35,10 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     rc::Rc,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 pub enum Launch {
@@ -47,6 +50,8 @@ pub enum Launch {
     Editor,
     Open,
     File(PathBuf),
+    #[cfg(target_os = "linux")]
+    HoldClipboard,
 }
 
 /// Cinnamon reserves Super shortcuts. Ctrl+Shift+F9 avoids its desklets binding.
@@ -135,6 +140,8 @@ pub fn run(launch: Launch) {
             }
             Err(error) => eprintln!("Could not open {}: {error}", path.display()),
         },
+        #[cfg(target_os = "linux")]
+        Launch::HoldClipboard => run_hold_clipboard(),
     }
 }
 
@@ -718,7 +725,7 @@ fn after_capture(
     match run(&command) {
         Ok(Some(link)) => deliver(&link),
         Ok(None) => {}
-        Err(error) => notify(&format!("After-capture command failed: {error}")),
+        Err(error) => notify(&crate::after::failure_message(&error)),
     }
 }
 
@@ -1818,22 +1825,705 @@ mod platform {
 
 // ---- GPUI processes ---------------------------------------------------------------------------------
 
+/// Tracks standalone editor clipboard writes and off-UI-thread after-capture workers so a slow
+/// command cannot overwrite a newer copy or OCR result, and app quit waits for in-flight workers
+/// instead of killing an upload or leaking its temporary PNG.
+struct StandaloneAfter {
+    generation: AtomicU64,
+    workers: Mutex<Vec<StandaloneAfterWorker>>,
+}
+
+struct StandaloneAfterWorker {
+    generation: u64,
+    handle: std::thread::JoinHandle<()>,
+    /// Printed link awaiting clipboard delivery by either the live task or quit hook.
+    pending_link: Arc<Mutex<Option<String>>>,
+}
+
+impl StandaloneAfter {
+    const fn new() -> Self {
+        Self { generation: AtomicU64::new(0), workers: Mutex::new(Vec::new()) }
+    }
+
+    fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::Relaxed) == generation
+    }
+
+    /// Runs `run` with `command` on a worker thread. Any printed link is stored in the returned
+    /// slot and signaled on `done_rx`; failures go to `on_error` on the worker thread.
+    fn spawn(
+        &self,
+        command: String,
+        generation: Option<u64>,
+        run: impl FnOnce(&str) -> Result<Option<String>, String> + Send + 'static,
+        on_error: impl FnOnce(String) + Send + 'static,
+    ) -> (u64, Arc<Mutex<Option<String>>>, async_channel::Receiver<()>) {
+        let generation = generation.unwrap_or_else(|| self.next_generation());
+        let pending_link: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let worker_link = Arc::clone(&pending_link);
+        let (done_tx, done_rx) = async_channel::bounded::<()>(1);
+        let handle = std::thread::spawn(move || match run(&command) {
+            Ok(Some(link)) => {
+                *worker_link.lock().unwrap() = Some(link);
+                let _ = done_tx.try_send(());
+            }
+            Ok(None) => {}
+            Err(error) => on_error(error),
+        });
+        let mut workers = self.workers.lock().unwrap();
+        workers.retain(|worker| !worker.handle.is_finished());
+        workers.push(StandaloneAfterWorker {
+            generation,
+            handle,
+            pending_link: Arc::clone(&pending_link),
+        });
+        (generation, pending_link, done_rx)
+    }
+
+    /// Claims the link from `pending_link` only if `generation` is still the latest clipboard write.
+    fn take_if_current(&self, generation: u64, pending_link: &Mutex<Option<String>>) -> Option<String> {
+        let link = pending_link.lock().unwrap().take()?;
+        self.is_current(generation).then_some(link)
+    }
+
+    /// Joins all tracked workers and returns the newest undelivered link if still current.
+    fn finish_all(&self) -> Option<String> {
+        let workers = std::mem::take(&mut *self.workers.lock().unwrap());
+        let mut latest: Option<(u64, String)> = None;
+        for worker in workers {
+            let _ = worker.handle.join();
+            if let Some(link) = worker.pending_link.lock().unwrap().take()
+                && latest.as_ref().is_none_or(|(latest_gen, _)| worker.generation > *latest_gen)
+            {
+                latest = Some((worker.generation, link));
+            }
+        }
+        latest.and_then(|(generation, link)| self.is_current(generation).then_some(link))
+    }
+}
+
+static STANDALONE_AFTER: StandaloneAfter = StandaloneAfter::new();
+
+/// `--hold-clipboard` (Linux): reads UTF-8 text from stdin, publishes it once (Wayland
+/// data-control, falling back to X11, both independent of window focus), signals readiness on
+/// stdout after ownership is established, and serves that same selection until another app
+/// replaces it.
+#[cfg(target_os = "linux")]
+fn run_hold_clipboard() {
+    use std::io::Read;
+
+    let mut text = String::new();
+    if std::io::stdin().read_to_string(&mut text).is_err() || text.is_empty() {
+        return;
+    }
+    if hold_wayland_clipboard(text.as_bytes()) {
+        return;
+    }
+    hold_x11_clipboard(text.as_bytes());
+}
+
+#[cfg(target_os = "linux")]
+fn encode_latin1(text: &[u8]) -> Option<Vec<u8>> {
+    // Per ICCCM 2.7.1, STRING is ISO Latin-1 printable characters plus TAB and NEWLINE.
+    std::str::from_utf8(text)
+        .ok()?
+        .chars()
+        .map(|ch| {
+            matches!(ch, '\t' | '\n' | ' '..='~' | '\u{00A0}'..='\u{00FF}').then_some(ch as u8)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn hold_wayland_clipboard(text: &[u8]) -> bool {
+    use std::io::Write;
+    use wayland_client::protocol::wl_registry::{self, WlRegistry};
+    use wayland_client::protocol::wl_seat::WlSeat;
+    use wayland_client::{Connection, Dispatch, QueueHandle, event_created_child};
+    use wayland_protocols::ext::data_control::v1::client::{
+        ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+        ext_data_control_manager_v1::ExtDataControlManagerV1,
+        ext_data_control_offer_v1::ExtDataControlOfferV1,
+        ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+    };
+    use wayland_protocols_wlr::data_control::v1::client::{
+        zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
+        zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
+        zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
+        zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
+    };
+
+    const UTF8_MIME_TYPES: &[&str] = &[
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "TEXT",
+    ];
+    const F_SETFL: c_int = 4;
+    const SYNC_WRITE_LIMIT: usize = 32 * 1024;
+
+    struct WaylandHold {
+        text: Arc<[u8]>,
+        latin1: Option<Arc<[u8]>>,
+        seats: Vec<WlSeat>,
+        ext_manager: Option<ExtDataControlManagerV1>,
+        wlr_manager: Option<ZwlrDataControlManagerV1>,
+        active: Vec<bool>,
+    }
+
+    fn send_to_fd(text: &Arc<[u8]>, fd: std::os::fd::OwnedFd) {
+        let write_pipe = |data: &[u8], fd: std::os::fd::OwnedFd| {
+            // Clear O_NONBLOCK so write_all completes on non-blocking compositor pipes.
+            unsafe { fcntl(fd.as_raw_fd(), F_SETFL, 0) };
+            let mut file = std::fs::File::from(fd);
+            let _ = file.write_all(data);
+        };
+        if text.len() <= SYNC_WRITE_LIMIT {
+            write_pipe(text, fd);
+        } else {
+            let data = Arc::clone(text);
+            std::thread::spawn(move || write_pipe(&data, fd));
+        }
+    }
+
+    impl Dispatch<WlRegistry, ()> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            registry: &WlRegistry,
+            event: wl_registry::Event,
+            _: &(),
+            _: &Connection,
+            qh: &QueueHandle<Self>,
+        ) {
+            if let wl_registry::Event::Global { name, interface, .. } = event {
+                match interface.as_str() {
+                    "wl_seat" => state.seats.push(registry.bind::<WlSeat, _, _>(name, 1, qh, ())),
+                    "ext_data_control_manager_v1" if state.ext_manager.is_none() => {
+                        state.ext_manager =
+                            Some(registry.bind::<ExtDataControlManagerV1, _, _>(name, 1, qh, ()));
+                    }
+                    "zwlr_data_control_manager_v1" if state.wlr_manager.is_none() => {
+                        state.wlr_manager =
+                            Some(registry.bind::<ZwlrDataControlManagerV1, _, _>(name, 1, qh, ()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    impl Dispatch<WlSeat, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &WlSeat,
+            _: <WlSeat as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtDataControlManagerV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ExtDataControlManagerV1,
+            _: <ExtDataControlManagerV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwlrDataControlManagerV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ZwlrDataControlManagerV1,
+            _: <ZwlrDataControlManagerV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtDataControlOfferV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ExtDataControlOfferV1,
+            _: <ExtDataControlOfferV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwlrDataControlOfferV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ZwlrDataControlOfferV1,
+            _: <ZwlrDataControlOfferV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtDataControlDeviceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ExtDataControlDeviceV1,
+            event: ext_data_control_device_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                ext_data_control_device_v1::Event::DataOffer { id } => id.destroy(),
+                ext_data_control_device_v1::Event::Finished => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+
+        event_created_child!(WaylandHold, ExtDataControlDeviceV1, [
+            ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+        ]);
+    }
+
+    impl Dispatch<ZwlrDataControlDeviceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ZwlrDataControlDeviceV1,
+            event: zwlr_data_control_device_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                zwlr_data_control_device_v1::Event::DataOffer { id } => id.destroy(),
+                zwlr_data_control_device_v1::Event::Finished => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+
+        event_created_child!(WaylandHold, ZwlrDataControlDeviceV1, [
+            zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ZwlrDataControlOfferV1, ()),
+        ]);
+    }
+
+    impl Dispatch<ExtDataControlSourceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ExtDataControlSourceV1,
+            event: ext_data_control_source_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                ext_data_control_source_v1::Event::Send { mime_type, fd } => {
+                    if mime_type == "STRING" {
+                        if let Some(latin1) = &state.latin1 {
+                            send_to_fd(latin1, fd);
+                        }
+                    } else if UTF8_MIME_TYPES.contains(&mime_type.as_str()) {
+                        send_to_fd(&state.text, fd);
+                    }
+                }
+                ext_data_control_source_v1::Event::Cancelled => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<ZwlrDataControlSourceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ZwlrDataControlSourceV1,
+            event: zwlr_data_control_source_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                zwlr_data_control_source_v1::Event::Send { mime_type, fd } => {
+                    if mime_type == "STRING" {
+                        if let Some(latin1) = &state.latin1 {
+                            send_to_fd(latin1, fd);
+                        }
+                    } else if UTF8_MIME_TYPES.contains(&mime_type.as_str()) {
+                        send_to_fd(&state.text, fd);
+                    }
+                }
+                zwlr_data_control_source_v1::Event::Cancelled => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return false;
+    }
+    let Ok(conn) = Connection::connect_to_env() else {
+        return false;
+    };
+    let mut queue = conn.new_event_queue::<WaylandHold>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut state = WaylandHold {
+        text: Arc::from(text),
+        latin1: encode_latin1(text).map(Arc::from),
+        seats: Vec::new(),
+        ext_manager: None,
+        wlr_manager: None,
+        active: Vec::new(),
+    };
+    if queue.roundtrip(&mut state).is_err() || state.seats.is_empty() {
+        return false;
+    }
+
+    let _ext_handles;
+    let _wlr_handles;
+    if let Some(manager) = state.ext_manager.clone() {
+        let mut handles = Vec::with_capacity(state.seats.len());
+        for (index, seat) in state.seats.iter().enumerate() {
+            let device = manager.get_data_device(seat, &qh, index);
+            let source = manager.create_data_source(&qh, index);
+            for mime in UTF8_MIME_TYPES {
+                source.offer((*mime).to_owned());
+            }
+            if state.latin1.is_some() {
+                source.offer("STRING".to_owned());
+            }
+            device.set_selection(Some(&source));
+            state.active.push(true);
+            handles.push((device, source));
+        }
+        _ext_handles = Some(handles);
+        _wlr_handles = None;
+    } else if let Some(manager) = state.wlr_manager.clone() {
+        let mut handles = Vec::with_capacity(state.seats.len());
+        for (index, seat) in state.seats.iter().enumerate() {
+            let device = manager.get_data_device(seat, &qh, index);
+            let source = manager.create_data_source(&qh, index);
+            for mime in UTF8_MIME_TYPES {
+                source.offer((*mime).to_owned());
+            }
+            if state.latin1.is_some() {
+                source.offer("STRING".to_owned());
+            }
+            device.set_selection(Some(&source));
+            state.active.push(true);
+            handles.push((device, source));
+        }
+        _ext_handles = None;
+        _wlr_handles = Some(handles);
+    } else {
+        return false;
+    }
+
+    // Round-trip so the compositor processes set_selection before acknowledging readiness.
+    if queue.roundtrip(&mut state).is_err() {
+        return false;
+    }
+
+    let _ = std::io::stdout().write_all(b"1");
+    let _ = std::io::stdout().flush();
+
+    while state.active.iter().any(|&active| active) {
+        if queue.blocking_dispatch(&mut state).is_err() {
+            break;
+        }
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn hold_x11_clipboard(text: &[u8]) -> bool {
+    use std::io::Write;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::xproto::{
+        AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
+        SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, WindowClass,
+    };
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return false;
+    };
+    let Some(screen) = conn.setup().roots.get(screen_num) else {
+        return false;
+    };
+    let intern = |name: &[u8]| -> Option<u32> {
+        conn.intern_atom(false, name).ok()?.reply().ok().map(|r| r.atom)
+    };
+    let (
+        Some(clipboard),
+        Some(targets_atom),
+        Some(utf8_string),
+        Some(utf8_mime),
+        Some(utf8_mime_upper),
+        Some(text_plain),
+        Some(text_atom),
+    ) = (
+        intern(b"CLIPBOARD"),
+        intern(b"TARGETS"),
+        intern(b"UTF8_STRING"),
+        intern(b"text/plain;charset=utf-8"),
+        intern(b"text/plain;charset=UTF-8"),
+        intern(b"text/plain"),
+        intern(b"TEXT"),
+    ) else {
+        return false;
+    };
+    let string_atom: u32 = AtomEnum::STRING.into();
+    let Ok(win) = conn.generate_id() else {
+        return false;
+    };
+    if conn
+        .create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            win,
+            screen.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new(),
+        )
+        .is_err()
+    {
+        return false;
+    }
+    if conn.set_selection_owner(win, clipboard, x11rb::CURRENT_TIME).is_err() {
+        return false;
+    }
+    let owner = conn
+        .get_selection_owner(clipboard)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|reply| reply.owner);
+    if owner != Some(win) {
+        return false;
+    }
+
+    let _ = std::io::stdout().write_all(b"1");
+    let _ = std::io::stdout().flush();
+
+    let latin1 = encode_latin1(text);
+    let utf8_targets = [utf8_string, utf8_mime, utf8_mime_upper, text_plain];
+    let mut advertised = vec![targets_atom, utf8_string, utf8_mime, utf8_mime_upper, text_plain, text_atom];
+    if latin1.is_some() {
+        advertised.push(string_atom);
+    }
+
+    while let Ok(event) = conn.wait_for_event() {
+        match event {
+            Event::SelectionClear(clear) if clear.selection == clipboard => break,
+            Event::DestroyNotify(destroy) if destroy.window == win => break,
+            Event::SelectionRequest(req) if req.selection == clipboard => {
+                // Per ICCCM 2.2, an obsolete requestor may pass property = NONE; use target.
+                let dest = if req.property == x11rb::NONE { req.target } else { req.property };
+                let ok = if req.target == targets_atom {
+                    conn.change_property32(
+                        PropMode::REPLACE,
+                        req.requestor,
+                        dest,
+                        AtomEnum::ATOM,
+                        &advertised,
+                    )
+                    .is_ok()
+                } else if utf8_targets.contains(&req.target) {
+                    conn.change_property8(
+                        PropMode::REPLACE,
+                        req.requestor,
+                        dest,
+                        req.target,
+                        text,
+                    )
+                    .is_ok()
+                } else if req.target == text_atom {
+                    // Per ICCCM, TEXT replies carry the concrete encoding atom as the property type.
+                    conn.change_property8(
+                        PropMode::REPLACE,
+                        req.requestor,
+                        dest,
+                        utf8_string,
+                        text,
+                    )
+                    .is_ok()
+                } else if req.target == string_atom {
+                    latin1.as_deref().is_some_and(|bytes| {
+                        conn.change_property8(
+                            PropMode::REPLACE,
+                            req.requestor,
+                            dest,
+                            string_atom,
+                            bytes,
+                        )
+                        .is_ok()
+                    })
+                } else {
+                    false
+                };
+                let notify = SelectionNotifyEvent {
+                    response_type: SELECTION_NOTIFY_EVENT,
+                    sequence: req.sequence,
+                    time: req.time,
+                    requestor: req.requestor,
+                    selection: req.selection,
+                    target: req.target,
+                    property: if ok { dest } else { x11rb::NONE },
+                };
+                let _ = conn.send_event(false, req.requestor, EventMask::NO_EVENT, notify);
+                let _ = conn.flush();
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Spawns a detached `--hold-clipboard` helper on Linux so an after-capture link is published
+/// even after the standalone editor loses focus or closes, without keeping the GPUI process alive.
+#[cfg(target_os = "linux")]
+fn hold_clipboard_text(text: &str) -> bool {
+    use std::io::{Read, Write};
+
+    static HOLDERS: Mutex<Vec<Child>> = Mutex::new(Vec::new());
+
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Ok(mut child) = Command::new(exe)
+        .arg("--hold-clipboard")
+        .env_remove(REPORT_FD_ENV)
+        .env_remove("ENQUADRE_CAPTURE_DELAY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let wrote = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+    if !wrote {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    }
+    let ready = child
+        .stdout
+        .take()
+        .is_some_and(|mut stdout| stdout.read_exact(&mut [0u8; 1]).is_ok());
+    if !ready {
+        let _ = child.wait();
+        return false;
+    }
+    let mut holders = HOLDERS.lock().unwrap();
+    holders.retain_mut(|holder| matches!(holder.try_wait(), Ok(None)));
+    holders.push(child);
+    true
+}
+
+/// Publishes an after-capture link from a standalone editor. On Linux, GPUI's Wayland clipboard
+/// ignores writes once the editor loses focus or closes and any in-process selection dies on exit,
+/// so a detached helper owns the selection via Wayland data-control or X11 until another app
+/// replaces it (falling back to GPUI's clipboard if neither is available). On macOS, GPUI writes
+/// to `NSPasteboard`, which requires no focus and persists after exit.
+fn deliver_standalone_link(link: String, cx: &mut gpui::App) {
+    #[cfg(target_os = "linux")]
+    if hold_clipboard_text(&link) {
+        return;
+    }
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+}
+
+/// Runs the after-capture command off the UI thread for a standalone editor and publishes any
+/// link it prints to the clipboard. Copy passes the generation it already claimed; Save passes
+/// `None` so it claims a generation only when a command is configured.
+fn standalone_after_capture(
+    cx: &mut gpui::App,
+    generation: Option<u64>,
+    run: impl FnOnce(&str) -> Result<Option<String>, String> + Send + 'static,
+) {
+    let Some(command) = crate::after::command() else {
+        return;
+    };
+    let (generation, pending_link, done_rx) = STANDALONE_AFTER.spawn(command, generation, run, |error| {
+        notify(&crate::after::failure_message(&error));
+    });
+    cx.spawn(async move |cx| {
+        if done_rx.recv().await.is_err() {
+            return;
+        }
+        let _ = cx.update(|cx| {
+            if let Some(link) = STANDALONE_AFTER.take_if_current(generation, &pending_link) {
+                deliver_standalone_link(link, cx);
+            }
+        });
+    })
+    .detach();
+}
+
 /// Editor hooks for macOS and Linux. Copies go to the tray when it started this process (so
-/// they outlive it); otherwise to GPUI's clipboard. Saving asks with the platform dialog.
+/// they outlive it); otherwise to GPUI's clipboard with the after-capture command run here.
+/// Saving asks with the platform dialog.
 fn hooks() -> editor_ui::Hooks {
     editor_ui::Hooks {
-        output: Rc::new(|image, format, _, cx| {
-            match format {
-                None => copy_from_child(Clip::Image(image), cx),
-                Some(format) => save_with_dialog(image, format, cx, |_| {}),
+        output: Rc::new(|image, format, _, cx| match format {
+            None => copy_from_child(Clip::Image(image), cx),
+            Some(format) => {
+                save_with_dialog(image, format, cx, |saved, cx| {
+                    if let Some(path) = saved
+                        && !reports_to_tray()
+                    {
+                        let _ = cx.update(|cx| {
+                            standalone_after_capture(cx, None, move |command| {
+                                crate::after::run(command, &path)
+                            });
+                        });
+                    }
+                });
+                true
             }
-            true
         }),
         // Unix clipboard failures are announced by the tray (or by `deliver_copy`) themselves.
-        copy_text: Rc::new(|text, cx| {
-            copy_from_child(Clip::Text(text), cx);
-            true
-        }),
+        copy_text: Rc::new(|text, cx| copy_from_child(Clip::Text(text), cx)),
         paste: Rc::new(|cx| {
             let item = cx.read_from_clipboard()?;
             item.entries().iter().find_map(|entry| match entry {
@@ -1849,32 +2539,46 @@ fn hooks() -> editor_ui::Hooks {
 }
 
 /// A GPUI process's copy: to the tray when it started this process (so the copy outlives it),
-/// else to GPUI's clipboard.
-fn copy_from_child(clip: Clip, cx: &mut gpui::App) {
+/// else to GPUI's clipboard and, for images, running the after-capture command off the UI thread.
+fn copy_from_child(clip: Clip, cx: &mut gpui::App) -> bool {
     if reports_to_tray() {
-        return copy_and_hold(clip);
+        copy_and_hold(clip);
+        return true;
     }
-    let item = match clip {
-        Clip::Text(text) => gpui::ClipboardItem::new_string(text),
+    let (item, image) = match clip {
+        Clip::Text(text) => (gpui::ClipboardItem::new_string(text), None),
         Clip::Image(image) => {
             let mut png = Vec::new();
             if crate::render::write_png(&image, &mut png).is_err() {
-                return;
+                return false;
             }
-            gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
+            let item = gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, png));
+            (item, Some(image))
         }
     };
+    let generation = STANDALONE_AFTER.next_generation();
     cx.write_to_clipboard(item);
+    if let Some(image) = image {
+        standalone_after_capture(cx, Some(generation), move |command| {
+            crate::after::run_on_image(command, &image)
+        });
+    }
+    true
 }
 
 /// Asks where to save (a timestamped name in the last folder), saves, then calls `done` with
 /// whether it worked.
-fn save_with_dialog(image: RgbaImage, format: Format, cx: &mut gpui::App, done: impl FnOnce(Option<PathBuf>) + 'static) {
+fn save_with_dialog(
+    image: RgbaImage,
+    format: Format,
+    cx: &mut gpui::App,
+    done: impl FnOnce(Option<PathBuf>, &mut gpui::AsyncApp) + 'static,
+) {
     let folder = settings::load().save_folder();
     let now = chrono_name();
     let name = format!("Enquadre {now}.{}", format.extension());
     let answer = cx.prompt_for_new_path(&folder, Some(&name));
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let saved = match answer.await {
             Ok(Ok(Some(path))) => match render::save(&image, &path, format, settings::load().quality) {
                 Ok(()) => {
@@ -1891,7 +2595,7 @@ fn save_with_dialog(image: RgbaImage, format: Format, cx: &mut gpui::App, done: 
             },
             _ => None,
         };
-        done(saved);
+        done(saved, cx);
     })
     .detach();
 }
@@ -1935,6 +2639,15 @@ fn open_editor_window(image: RgbaImage, name: String, anchor: (i32, i32), cx: &m
 
 fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
     editor_ui::run_windowed(move |cx| {
+        if !reports_to_tray() {
+            cx.on_app_quit(|cx| {
+                if let Some(link) = STANDALONE_AFTER.finish_all() {
+                    deliver_standalone_link(link, cx);
+                }
+                async {}
+            })
+            .detach();
+        }
         if ask {
             let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
@@ -1975,7 +2688,7 @@ fn run_save() {
     };
     // No window ever opens here, so nothing would quit the app: exit once the dialog is done.
     editor_ui::run_windowed(move |cx| {
-        save_with_dialog(handoff.image, Format::Png, cx, |saved| {
+        save_with_dialog(handoff.image, Format::Png, cx, |saved, _| {
             // Without a tray (a Wayland shortcut's `--capture`), this process runs the
             // after-capture command itself; nothing else is drawing, so blocking is fine.
             if let Some(path) = saved
@@ -2137,5 +2850,154 @@ mod capture_tests {
         assert!(second.is_some());
         drop(second);
         let _ = std::fs::remove_file(&lock);
+    }
+
+    #[test]
+    fn standalone_after_copy_runs_on_image_off_thread_and_delivers_link_once() {
+        let after = StandaloneAfter::new();
+        let caller = std::thread::current().id();
+        let worker_thread = Arc::new(Mutex::new(None));
+        let seen_thread = Arc::clone(&worker_thread);
+        let image = RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        let generation = after.next_generation();
+
+        let (claimed, pending_link, done_rx) = after.spawn(
+            "test -f {file} && echo https://example.com/copied.png".into(),
+            Some(generation),
+            move |command| {
+                *seen_thread.lock().unwrap() = Some(std::thread::current().id());
+                crate::after::run_on_image(command, &image)
+            },
+            |error| panic!("unexpected after-capture error: {error}"),
+        );
+
+        assert_eq!(claimed, generation);
+        done_rx.recv_blocking().expect("worker should signal printed link");
+        assert_ne!(*worker_thread.lock().unwrap(), Some(caller));
+        assert_eq!(
+            after.take_if_current(claimed, &pending_link).as_deref(),
+            Some("https://example.com/copied.png"),
+        );
+        // Once delivered on the UI thread, neither a second read nor app quit writes it again.
+        assert_eq!(after.take_if_current(claimed, &pending_link), None);
+        assert_eq!(after.finish_all(), None);
+    }
+
+    #[test]
+    fn standalone_after_save_runs_with_saved_path_and_delivers_link() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("enquadre-standalone-save-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let saved_path = dir.join("saved shot.png");
+        let marker = dir.join("seen-path.txt");
+        let image = RgbaImage::from_pixel(2, 2, image::Rgba([40, 50, 60, 255]));
+        crate::render::save_png(&image, &saved_path).unwrap();
+
+        let after = StandaloneAfter::new();
+        let path_for_worker = saved_path.clone();
+        let command = format!(
+            "printf '%s' {{file}} > '{}' && echo https://example.com/saved.png",
+            marker.to_string_lossy().replace('\'', "'\\''"),
+        );
+
+        let (generation, pending_link, done_rx) = after.spawn(
+            command,
+            None,
+            move |command| crate::after::run(command, &path_for_worker),
+            |error| panic!("unexpected after-capture error: {error}"),
+        );
+
+        done_rx.recv_blocking().expect("worker should signal printed link");
+        assert_eq!(
+            after.take_if_current(generation, &pending_link).as_deref(),
+            Some("https://example.com/saved.png"),
+        );
+        assert_eq!(after.finish_all(), None);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), saved_path.to_string_lossy());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn standalone_after_drops_stale_link_when_newer_clipboard_write_occurs() {
+        let after = StandaloneAfter::new();
+        let image = RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        let first_gen = after.next_generation();
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+
+        let (claimed, pending_link, done_rx) = after.spawn(
+            "echo https://example.com/stale.png".into(),
+            Some(first_gen),
+            move |command| {
+                let _ = release_rx.recv();
+                crate::after::run_on_image(command, &image)
+            },
+            |error| panic!("unexpected after-capture error: {error}"),
+        );
+
+        // Simulate a newer copy or OCR text copy before the first command finishes.
+        let newer_gen = after.next_generation();
+        assert!(newer_gen > first_gen);
+        release_tx.send(()).unwrap();
+
+        done_rx.recv_blocking().expect("stale worker still runs to completion");
+        assert_eq!(after.take_if_current(claimed, &pending_link), None);
+        assert_eq!(after.finish_all(), None);
+    }
+
+    #[test]
+    fn standalone_after_finish_all_waits_for_inflight_worker_and_returns_newest_link() {
+        let after = StandaloneAfter::new();
+        let first_image = RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        let second_image = RgbaImage::from_pixel(1, 1, image::Rgba([4, 5, 6, 255]));
+
+        let first_gen = after.next_generation();
+        let _ = after.spawn(
+            "sleep 0.05 && echo https://example.com/first.png".into(),
+            Some(first_gen),
+            move |command| crate::after::run_on_image(command, &first_image),
+            |error| panic!("unexpected error: {error}"),
+        );
+
+        let second_gen = after.next_generation();
+        let _ = after.spawn(
+            "sleep 0.1 && echo https://example.com/second.png".into(),
+            Some(second_gen),
+            move |command| crate::after::run_on_image(command, &second_image),
+            |error| panic!("unexpected error: {error}"),
+        );
+
+        // App quits before either UI task polls done_rx: finish_all joins both and picks the newest.
+        assert_eq!(after.finish_all().as_deref(), Some("https://example.com/second.png"));
+    }
+
+    #[test]
+    fn standalone_after_reports_command_error_without_delivering_link() {
+        let after = StandaloneAfter::new();
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let seen_errors = Arc::clone(&errors);
+
+        let (generation, pending_link, done_rx) = after.spawn(
+            "echo upload failed >&2; exit 3".into(),
+            None,
+            |command| crate::after::run(command, Path::new("/nonexistent")),
+            move |error| seen_errors.lock().unwrap().push(error),
+        );
+
+        assert!(done_rx.recv_blocking().is_err());
+        assert_eq!(after.take_if_current(generation, &pending_link), None);
+        assert_eq!(after.finish_all(), None);
+        assert_eq!(*errors.lock().unwrap(), vec!["upload failed".to_owned()]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn encode_latin1_converts_latin1_and_rejects_non_latin1() {
+        assert_eq!(encode_latin1("https://example.com/café".as_bytes()), Some(b"https://example.com/caf\xE9".to_vec()));
+        assert_eq!(encode_latin1("https://example.com/日本語".as_bytes()), None);
+        assert_eq!(encode_latin1("https://example.com/€".as_bytes()), None);
     }
 }

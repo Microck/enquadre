@@ -398,7 +398,7 @@ fn after_capture(image: RgbaImage, saved: Option<PathBuf>) {
                 (message.to_owned(), true)
             }
             Ok(None) => return,
-            Err(error) => (format!("After-capture command failed: {error}"), true),
+            Err(error) => (crate::after::failure_message(&error), true),
         };
         if tray != 0 {
             let message = Box::into_raw(Box::new(message));
