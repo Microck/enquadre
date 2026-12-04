@@ -510,11 +510,16 @@ pub(super) fn run_tray() {
             w!("Local\\Enquadre.Tray"),
         );
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            crate::debug::mark("tray.already_running");
             return;
         }
         mutex
     };
-    if !init_tray() {
+    let ok = {
+        let _span = crate::debug::span("win.init_tray");
+        init_tray()
+    };
+    if !ok {
         return;
     }
     unsafe {

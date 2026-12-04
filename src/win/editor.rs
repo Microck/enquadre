@@ -40,6 +40,7 @@ pub(super) fn spawn_editor(arg: &std::ffi::OsStr) -> Option<std::process::Child>
 /// closes without an image and it exits.
 pub(super) fn prestart_editor() {
     if APP.with(|app| app.borrow().editor.is_none()) {
+        crate::debug::mark("win.prestart_editor");
         let child = spawn_editor("--editor".as_ref());
         APP.with(|app| app.borrow_mut().editor = child);
     }
@@ -47,9 +48,10 @@ pub(super) fn prestart_editor() {
 
 /// Hands `image` to the prestarted editor, or a new one.
 pub(super) fn send_to_editor(image: RgbaImage, name: &str, anchor: POINT, previous: HWND) -> bool {
-    let child = APP
-        .with(|app| app.borrow_mut().editor.take())
-        .or_else(|| spawn_editor("--editor".as_ref()));
+    let (w, h) = image.dimensions();
+    let prestarted = APP.with(|app| app.borrow_mut().editor.take());
+    let was_prestarted = prestarted.is_some();
+    let child = prestarted.or_else(|| spawn_editor("--editor".as_ref()));
     let Some(mut child) = child else {
         return false;
     };
@@ -62,11 +64,14 @@ pub(super) fn send_to_editor(image: RgbaImage, name: &str, anchor: POINT, previo
         anchor: (anchor.x, anchor.y),
         previous: previous as isize,
     };
+    let span = crate::debug::span("win.handoff_write");
     // Dropping stdin after the write closes the pipe; the child keeps running on its own.
-    child
+    let ok = child
         .stdin
         .take()
-        .is_some_and(|mut stdin| handoff.write(&mut stdin).is_ok())
+        .is_some_and(|mut stdin| handoff.write(&mut stdin).is_ok());
+    span.finish_with(|| format!("{w}x{h} prestarted={was_prestarted} ok={ok}"));
+    ok
 }
 
 pub(super) fn restore_editor_focus() -> HWND {
@@ -217,8 +222,15 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<Handoff>) {
                 x: anchor.0,
                 y: anchor.1,
             };
-            match cx.update(|cx| open_editor(image, name, anchor, cx)) {
-                Ok(Ok((native, bounds))) => show_editor(native, bounds),
+            let (img_w, img_h) = image.dimensions();
+            let open_span = crate::debug::span("win.open_editor");
+            let opened = cx.update(|cx| open_editor(image, name, anchor, cx));
+            open_span.finish_with(|| format!("{img_w}x{img_h} ok={}", matches!(opened, Ok(Ok(_)))));
+            match opened {
+                Ok(Ok((native, bounds))) => {
+                    let _show_span = crate::debug::span("win.show_editor");
+                    show_editor(native, bounds);
+                }
                 Ok(Err(error)) => {
                     let previous = restore_editor_focus();
                     alert(previous, &format!("Could not open the editor. {error}"));

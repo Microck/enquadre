@@ -19,6 +19,7 @@ pub(super) struct Overlay {
     pub(super) buttons: chrome::Buttons,
     /// What finishing the selection does at once (with `sel.instant`).
     pub(super) quick: settings::QuickActions,
+    pub(super) paint_stats: crate::debug::FrameStats,
 }
 
 /// Dim two BGRA pixels at a time because size-optimized builds do not vectorize the byte loop.
@@ -45,8 +46,10 @@ fn dim_desktop(original: &[u8]) -> Vec<u8> {
 
 impl Overlay {
     pub(super) fn new(desktop: RECT, original: pixels::Screenshot, targets: Vec<RECT>, last: Option<RECT>, slop: i32) -> Self {
-        let dimmed = dim_desktop(&original);
         let size = (desktop.right - desktop.left, desktop.bottom - desktop.top);
+        let dim_span = crate::debug::span("win.dim_desktop");
+        let dimmed = dim_desktop(&original);
+        dim_span.finish_with(|| format!("{}x{}", size.0, size.1));
         Self {
             first_paint: std::cell::Cell::new(true),
             desktop,
@@ -57,6 +60,7 @@ impl Overlay {
             bar_scale: 1.,
             buttons: chrome::Buttons::saved(),
             quick: settings::QuickActions::default(),
+            paint_stats: crate::debug::FrameStats::new("win.paint"),
         }
     }
 
@@ -108,6 +112,7 @@ impl Overlay {
     }
 
     pub(super) fn crop(&self) -> RgbaImage {
+        let span = crate::debug::span("win.crop");
         let r = self.selection();
         let stride = self.width() as usize * 4;
         let width = (r.right - r.left) as u32;
@@ -118,7 +123,9 @@ impl Overlay {
             let row = &self.original[start..start + width as usize * 4];
             pixels.extend(row.as_chunks::<4>().0.iter().map(|&[b, g, r, _]| [r, g, b, 255]));
         }
-        RgbaImage::from_raw(width, height, pixels.into_flattened()).unwrap()
+        let image = RgbaImage::from_raw(width, height, pixels.into_flattened()).unwrap();
+        span.finish_with(|| format!("{width}x{height}"));
+        image
     }
 
     pub(super) fn width(&self) -> u32 {
@@ -242,10 +249,20 @@ pub(super) fn capture(quick: settings::QuickActions) {
         return;
     }
     let previous = unsafe { GetForegroundWindow() };
-    let Some((desktop, original)) = pixels::capture(settings::load().cursor) else {
+    let cursor = settings::load().cursor;
+    let capture_span = crate::debug::span("win.capture_desktop");
+    let Some((desktop, original)) = pixels::capture(cursor) else {
+        capture_span.finish_with(|| "failed".into());
         alert(null_mut(), "Could not capture the desktop.");
         return;
     };
+    capture_span.finish_with(|| {
+        format!(
+            "{}x{} cursor={cursor}",
+            desktop.right - desktop.left,
+            desktop.bottom - desktop.top
+        )
+    });
     crate::trace("capture-done");
     let hwnd = unsafe {
         window(
@@ -260,7 +277,9 @@ pub(super) fn capture(quick: settings::QuickActions) {
         alert(null_mut(), "Could not open the selection overlay.");
         return;
     }
+    let targets_span = crate::debug::span("win.snap_targets");
     let targets = snap_targets(desktop);
+    targets_span.finish_with(|| format!("targets={}", targets.len()));
     crate::trace("snap-targets-done");
     APP.with(|app| {
         let mut app = app.borrow_mut();
@@ -281,13 +300,16 @@ pub(super) fn capture(quick: settings::QuickActions) {
     let cloak = |value: i32| unsafe {
         DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, (&value as *const i32).cast(), size_of::<i32>() as u32)
     };
-    cloak(1);
-    show(hwnd, previous);
-    unsafe {
-        UpdateWindow(hwnd);
-        GdiFlush();
+    {
+        let _show_span = crate::debug::span("win.show_overlay");
+        cloak(1);
+        show(hwnd, previous);
+        unsafe {
+            UpdateWindow(hwnd);
+            GdiFlush();
+        }
+        cloak(0);
     }
-    cloak(0);
     crate::trace("window-shown");
     prestart_editor();
 }

@@ -220,11 +220,18 @@ impl AssetSource for Assets {
 
 /// Register the bundled fonts before the first window. Inflate them while the UI platform starts.
 pub(crate) fn run(start: impl FnOnce(&mut App) + 'static) {
-    let fonts = std::thread::spawn(crate::fonts::editor_faces);
+    let fonts = std::thread::spawn(|| {
+        let _span = crate::debug::span("editor.fonts_inflate");
+        crate::fonts::editor_faces()
+    });
     gpui::Application::new().with_assets(Assets).run(move |cx| {
-        cx.text_system()
-            .add_fonts(fonts.join().expect("bundled font loader panicked"))
-            .expect("bundled fonts are valid");
+        crate::debug::mark("editor.gpui_ready");
+        {
+            let _span = crate::debug::span("editor.fonts_add");
+            cx.text_system()
+                .add_fonts(fonts.join().expect("bundled font loader panicked"))
+                .expect("bundled fonts are valid");
+        }
         start(cx);
     });
 }
@@ -397,10 +404,14 @@ pub struct EditorView {
     /// Pending OCR may write only if no newer clipboard request occurred.
     copy_request: usize,
     star: Star,
+    render_stats: crate::debug::FrameStats,
+    frame_stats: crate::debug::FrameStats,
 }
 
 impl EditorView {
     pub fn new(image: RgbaImage, name: SharedString, hooks: Hooks, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let span = crate::debug::span("editor.view_new");
+        let (img_w, img_h) = image.dimensions();
         let focus = cx.focus_handle();
         focus.focus(window);
         let prefs = hooks.prefs.clone().unwrap_or_default();
@@ -455,9 +466,12 @@ impl EditorView {
                 last_input: Instant::now(),
                 armed: false,
             },
+            render_stats: crate::debug::FrameStats::new("editor.gpui_render"),
+            frame_stats: crate::debug::FrameStats::new("editor.image_frame"),
         };
         view.load_prefs(&prefs);
         view.arm_star(cx);
+        span.finish_with(|| format!("{img_w}x{img_h}"));
         view
     }
 
@@ -641,9 +655,17 @@ impl EditorView {
 
     fn image_frame(&mut self) -> Arc<RenderImage> {
         if self.frame.is_none() {
-            let frame = self.model.display(self.tool == Tool::Crop);
+            let timer = crate::debug::start_frame();
+            let crop = self.tool == Tool::Crop;
+            let frame = self.model.display(crop);
             let size = frame.size(0);
             self.frame_size = (size.width.0 as u32, size.height.0 as u32);
+            let (w, h) = self.frame_size;
+            let shapes = self.model.doc().shapes.len();
+            let framed = self.model.doc().frame.enabled;
+            self.frame_stats.record_with(timer, || {
+                format!("{w}x{h} shapes={shapes} framed={framed} crop={crop}")
+            });
             self.frame = Some(frame);
         }
         self.frame.clone().expect("frame was just rendered")
@@ -1106,7 +1128,16 @@ impl EditorView {
                     self.copied = None;
                 }
                 self.finish_text();
+                let render_span = crate::debug::span("editor.export_render");
                 let image = self.model.render(false);
+                render_span.finish_with(|| {
+                    format!(
+                        "{}x{} shapes={}",
+                        image.width(),
+                        image.height(),
+                        self.model.doc().shapes.len()
+                    )
+                });
                 let save = matches!(action, Action::Save).then_some(self.format);
                 if (self.hooks.output)(image, save, window, cx) {
                     if save.is_none() {
@@ -2622,6 +2653,7 @@ impl Render for Tip {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_timer = crate::debug::start_frame();
         // Menus and the picker remove their focused controls when they close; keep keyboard
         // shortcuts working by returning focus to the editor when nothing in it has focus.
         if !self.focus.contains_focused(window, cx) {
@@ -2690,7 +2722,7 @@ impl Render for EditorView {
         let centered = |top: f32| div().absolute().top(px(top)).left_0().w_full().flex().justify_center();
         let overlays = self.overlays(bounds);
 
-        div()
+        let view = div()
             .id("editor")
             .track_focus(&self.focus)
             .relative()
@@ -2750,7 +2782,12 @@ impl Render for EditorView {
             .child(div().absolute().right(px(12.)).bottom(px(12.)).child(self.zoom_pill(zoom, scale, cx)))
             .when(self.star.showing, |s| s.child(div().absolute().left(px(12.)).bottom(px(12.)).child(self.star_card(cx))))
             .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, cx)))
-            .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)))
+            .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)));
+        let shapes = self.model.doc().shapes.len();
+        self.render_stats.record_with(render_timer, || {
+            format!("{}x{} shapes={shapes}", self.frame_size.0, self.frame_size.1)
+        });
+        view
     }
 }
 

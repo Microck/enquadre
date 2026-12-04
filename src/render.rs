@@ -29,6 +29,7 @@ pub fn compose(
     layout: Layout,
     framed: bool,
 ) -> RgbaImage {
+    let span = crate::debug::slow_span("render.compose", crate::debug::SLOW_FRAME_US);
     let mut image = oriented(Cow::Owned(source), doc.turns, doc.flip);
     for shape in &doc.shapes {
         draw(&mut image, &shape.map(|p| orient.fwd(p)), doc.turns, doc.flip);
@@ -39,11 +40,20 @@ pub fn compose(
     } else {
         imageops::crop_imm(&image, x0, y0, (x1 - x0).max(1), (y1 - y0).max(1)).to_image()
     };
-    if framed {
+    let out = if framed {
         frame(&cropped, doc, layout.padding as u32)
     } else {
         cropped
-    }
+    };
+    span.finish_with(|| {
+        format!(
+            "{}x{} shapes={} framed={framed}",
+            out.width(),
+            out.height(),
+            doc.shapes.len()
+        )
+    });
+    out
 }
 
 /// Export formats, as in edit.here's export menu.
@@ -76,7 +86,10 @@ impl Format {
 
 /// A format-specific encoder keeps unrelated export codecs out of the release binary.
 pub fn write_png(image: &RgbaImage, writer: impl std::io::Write) -> image::ImageResult<()> {
-    image.write_with_encoder(image::codecs::png::PngEncoder::new(writer))
+    let span = crate::debug::span("render.write_png");
+    let result = image.write_with_encoder(image::codecs::png::PngEncoder::new(writer));
+    span.finish_with(|| format!("{}x{} ok={}", image.width(), image.height(), result.is_ok()));
+    result
 }
 
 pub fn save_png(image: &RgbaImage, path: &std::path::Path) -> image::ImageResult<()> {
@@ -92,7 +105,8 @@ pub fn save(
     format: Format,
     quality: u8,
 ) -> image::ImageResult<()> {
-    match format {
+    let span = crate::debug::span("render.save");
+    let result = match format {
         Format::Png => save_png(image, path),
         Format::Webp => {
             let file = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -105,7 +119,9 @@ pub fn save(
             let file = std::io::BufWriter::new(std::fs::File::create(path)?);
             image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality.clamp(1, 100)).encode_image(&rgb)
         }
-    }
+    };
+    span.finish_with(|| format!("{} {}x{} ok={}", format.label(), image.width(), image.height(), result.is_ok()));
+    result
 }
 
 /// The source flipped then turned, matching [`Orient::fwd`].

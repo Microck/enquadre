@@ -262,7 +262,9 @@ pub fn capture(
         .ok_or("no X11 monitor under the pointer")?;
     let origin = (i32::from(monitor.x), i32::from(monitor.y));
     let size = (u32::from(monitor.width), u32::from(monitor.height));
+    let freeze_span = crate::debug::span("x11.freeze");
     let buffers = freeze(&c, index, origin, size, include_cursor)?;
+    freeze_span.finish_with(|| format!("{}x{} cursor={include_cursor}", size.0, size.1));
     let name = String::from_utf8_lossy(&c.get_atom_name(monitor.name)?.reply()?.name).into_owned();
     let resources = c.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, u32::MAX)?.reply()?;
     let scale = String::from_utf8_lossy(&resources.value)
@@ -270,7 +272,9 @@ pub fn capture(
         .find_map(|line| line.strip_prefix("Xft.dpi:")?.trim().parse::<f32>().ok().map(|dpi| dpi / 96.))
         .filter(|scale| scale.is_finite() && *scale > 0.)
         .unwrap_or(1.);
+    let targets_span = crate::debug::span("x11.window_targets");
     let targets = window_targets(&c, root, origin, size)?;
+    targets_span.finish_with(|| format!("targets={}", targets.len()));
     let mut sel = Selector::new(
         (i32::from(monitor.width), i32::from(monitor.height)),
         targets,
@@ -479,7 +483,12 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
     let pos = c.query_pointer(buffers.window)?.reply()?;
     overlay.sel.pointer_move((pos.win_x.into(), pos.win_y.into()), None);
     crate::trace("x11-selector-ready");
-    buffers.draw(&overlay)?;
+    let mut draw_stats = crate::debug::FrameStats::new("x11.draw");
+    {
+        let timer = crate::debug::start_frame();
+        buffers.draw(&overlay)?;
+        draw_stats.record_with(timer, || format!("{}x{} initial=true", buffers.width, buffers.height));
+    }
     c.change_window_attributes(buffers.window, &ChangeWindowAttributesAux::new().background_pixmap(buffers.frame))?;
     c.flush()?;
     on_ready();
@@ -494,7 +503,12 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
                 let r = overlay.sel.rect();
                 let image = match crop.take() {
                     Some((rect, image)) if rect == r => image,
-                    _ => read_pixels(c, buffers.argb, r)?,
+                    _ => {
+                        let read_span = crate::debug::span("x11.read_pixels");
+                        let image = read_pixels(c, buffers.argb, r)?;
+                        read_span.finish_with(|| format!("{}x{} preread=false", image.width(), image.height()));
+                        image
+                    }
                 };
                 crate::trace("crop-finished");
                 return Ok(match response {
@@ -505,13 +519,18 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
                 });
             }
             Response::Cursor | Response::Redraw => {
+                let timer = crate::debug::start_frame();
                 buffers.draw(&overlay)?;
+                draw_stats.record_with(timer, || format!("{}x{}", buffers.width, buffers.height));
                 // The frozen pixmap is immutable. Read settled selections while the
                 // action bar is visible, keeping Edit/Copy/Save free of X11 readback.
                 if overlay.sel.selected {
                     let rect = overlay.sel.rect();
                     if crop.as_ref().map(|(r, _)| *r) != Some(rect) {
-                        crop = Some((rect, read_pixels(c, buffers.argb, rect)?));
+                        let read_span = crate::debug::span("x11.read_pixels");
+                        let image = read_pixels(c, buffers.argb, rect)?;
+                        read_span.finish_with(|| format!("{}x{} preread=true", image.width(), image.height()));
+                        crop = Some((rect, image));
                     }
                 } else {
                     crop = None;

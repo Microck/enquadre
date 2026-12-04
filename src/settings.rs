@@ -158,10 +158,11 @@ impl Default for Settings {
     }
 }
 
+/// Per-user app folder holding `settings.txt`, lock files, and opt-in `debug.jsonl`.
 /// `ENQUADRE_SETTINGS_DIR` overrides the folder, for tests.
-pub fn file() -> PathBuf {
+pub fn dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("ENQUADRE_SETTINGS_DIR") {
-        return PathBuf::from(dir).join("settings.txt");
+        return PathBuf::from(dir);
     }
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
@@ -172,12 +173,16 @@ pub fn file() -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
     };
-    base.unwrap_or_else(std::env::temp_dir)
-        .join("Enquadre")
-        .join("settings.txt")
+    base.unwrap_or_else(std::env::temp_dir).join("Enquadre")
+}
+
+/// `ENQUADRE_SETTINGS_DIR` overrides the folder, for tests.
+pub fn file() -> PathBuf {
+    dir().join("settings.txt")
 }
 
 pub fn load() -> Settings {
+    let _span = crate::debug::slow_span("settings.load", crate::debug::SLOW_IO_US);
     parse(&std::fs::read_to_string(file()).unwrap_or_default())
 }
 
@@ -186,6 +191,7 @@ pub fn load() -> Settings {
 /// others) checks the ones it is given, read from the file just now, rather than a copy another
 /// window may have made stale; to refuse, it leaves them as they are.
 pub fn update<T>(change: impl FnOnce(&mut Settings) -> T) -> std::io::Result<T> {
+    let _span = crate::debug::slow_span("settings.update", crate::debug::SLOW_IO_US);
     let mut settings = load();
     let answer = change(&mut settings);
     let path = file();
