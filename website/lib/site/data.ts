@@ -1,4 +1,4 @@
-export const VERSION = '0.1.10';
+export const VERSION = '0.1.11';
 
 export type PlatformKey = 'windows' | 'macos' | 'linux';
 
@@ -660,9 +660,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '0.1.11',
+    date: 'December 4, 2026',
+    label: 'Latest release',
+    changes: [
+      'Fixed sideways or stretched capture overlays on rotated Hyprland displays.',
+      'Wayland now redraws the capture overlay at most once per display frame, making the magnifier follow the pointer smoothly.',
+      'The editor uses Ioskeley Mono for measurements, shortcuts, and other monospaced text.',
+      'Update checks use enquadre.micr.dev and avoid GitHub API rate limits on shared networks.',
+      'Enquadre is now licensed under AGPLv3.',
+    ],
+  },
+  {
     version: '0.1.10',
     date: 'December 1, 2026',
-    label: 'Latest release',
     changes: [
       'On macOS, enquadre no longer asks for permission to control other apps when showing notifications, routing them directly through Notification Center.',
       'On macOS, enquadre no longer touches screen capture at launch, so the Screen Recording prompt appears only when you take your first screenshot.',
