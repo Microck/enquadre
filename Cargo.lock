@@ -1781,6 +1781,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "winresource",
+ "wl-clipboard-rs",
  "x11rb",
  "xcap",
  "xkeysym",
