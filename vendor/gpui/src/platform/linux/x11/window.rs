@@ -1,7 +1,7 @@
 use anyhow::{Context as _, anyhow};
 use x11rb::connection::RequestConnection;
 
-use crate::platform::blade::{BladeContext, BladeRenderer, BladeSurfaceConfig};
+use crate::platform::linux::software::{SoftwareRenderer, Surface};
 use crate::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
@@ -10,7 +10,6 @@ use crate::{
     WindowDecorations, WindowKind, WindowParams, X11ClientStatePtr, px, size,
 };
 
-use blade_graphics as gpu;
 use raw_window_handle as rwh;
 use util::{ResultExt, maybe};
 use x11rb::{
@@ -28,7 +27,7 @@ use x11rb::{
 };
 
 use std::{
-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ops::Div, ptr::NonNull, rc::Rc,
+    cell::RefCell, fmt::Display, ops::Div, rc::Rc,
     sync::Arc,
 };
 
@@ -87,13 +86,9 @@ x11rb::atom_manager! {
 fn query_render_extent(
     xcb: &Rc<XCBConnection>,
     x_window: xproto::Window,
-) -> anyhow::Result<gpu::Extent> {
+) -> anyhow::Result<Size<DevicePixels>> {
     let reply = get_reply(|| "X11 GetGeometry failed.", xcb.get_geometry(x_window))?;
-    Ok(gpu::Extent {
-        width: reply.width as u32,
-        height: reply.height as u32,
-        depth: 1,
-    })
+    Ok(size(DevicePixels(reply.width as i32), DevicePixels(reply.height as i32)))
 }
 
 impl ResizeEdge {
@@ -227,13 +222,6 @@ fn find_visuals(xcb: &XCBConnection, screen_index: usize) -> VisualSet {
     set
 }
 
-struct RawWindow {
-    connection: *mut c_void,
-    screen_id: usize,
-    window_id: u32,
-    visual_id: u32,
-}
-
 #[derive(Default)]
 pub struct Callbacks {
     request_frame: Option<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -257,7 +245,7 @@ pub struct X11WindowState {
     pub(crate) last_sync_counter: Option<sync::Int64>,
     bounds: Bounds<Pixels>,
     scale_factor: f32,
-    renderer: BladeRenderer,
+    renderer: SoftwareRenderer,
     display: Rc<dyn PlatformDisplay>,
     input_handler: Option<PlatformInputHandler>,
     appearance: WindowAppearance,
@@ -287,28 +275,6 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
     xcb: Rc<XCBConnection>,
     pub(crate) x_window: xproto::Window,
-}
-
-impl rwh::HasWindowHandle for RawWindow {
-    fn window_handle(&self) -> Result<rwh::WindowHandle<'_>, rwh::HandleError> {
-        let Some(non_zero) = NonZeroU32::new(self.window_id) else {
-            log::error!("RawWindow.window_id zero when getting window handle.");
-            return Err(rwh::HandleError::Unavailable);
-        };
-        let mut handle = rwh::XcbWindowHandle::new(non_zero);
-        handle.visual_id = NonZeroU32::new(self.visual_id);
-        Ok(unsafe { rwh::WindowHandle::borrow_raw(handle.into()) })
-    }
-}
-impl rwh::HasDisplayHandle for RawWindow {
-    fn display_handle(&self) -> Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
-        let Some(non_zero) = NonNull::new(self.connection) else {
-            log::error!("Null RawWindow.connection when getting display handle.");
-            return Err(rwh::HandleError::Unavailable);
-        };
-        let handle = rwh::XcbDisplayHandle::new(Some(non_zero), self.screen_id as i32);
-        Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
-    }
 }
 
 impl rwh::HasWindowHandle for X11Window {
@@ -385,7 +351,6 @@ impl X11WindowState {
         handle: AnyWindowHandle,
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
-        gpu_context: &BladeContext,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
         client_side_decorations_supported: bool,
@@ -642,27 +607,11 @@ impl X11WindowState {
 
             xcb_flush(xcb);
 
-            let renderer = {
-                let raw_window = RawWindow {
-                    connection: as_raw_xcb_connection::AsRawXcbConnection::as_raw_xcb_connection(
-                        xcb,
-                    ) as *mut _,
-                    screen_id: x_screen_index,
-                    window_id: x_window,
-                    visual_id: visual.id,
-                };
-                let config = BladeSurfaceConfig {
-                    // Note: this has to be done after the GPU init, or otherwise
-                    // the sizes are immediately invalidated.
-                    size: query_render_extent(xcb, x_window)?,
-                    // We set it to transparent by default, even if we have client-side
-                    // decorations, since those seem to work on X11 even without `true` here.
-                    // If the window appearance changes, then the renderer will get updated
-                    // too
-                    transparent: false,
-                };
-                BladeRenderer::new(gpu_context, &raw_window, config)?
-            };
+            let renderer = SoftwareRenderer::new(
+                Surface::x11(xcb.clone(), x_window, visual.depth, visual.id)?,
+                query_render_extent(xcb, x_window)?,
+                false,
+            );
 
             let display = Rc::new(X11Display::new(xcb, scale_factor, x_screen_index)?);
 
@@ -709,8 +658,8 @@ impl X11WindowState {
     fn content_size(&self) -> Size<Pixels> {
         let size = self.renderer.viewport_size();
         Size {
-            width: size.width.into(),
-            height: size.height.into(),
+            width: (size.width.0 as f32).into(),
+            height: (size.height.0 as f32).into(),
         }
     }
 }
@@ -720,7 +669,6 @@ pub(crate) struct X11Window(pub X11WindowStatePtr);
 impl Drop for X11Window {
     fn drop(&mut self) {
         let mut state = self.0.state.borrow_mut();
-        state.renderer.destroy();
 
         let destroy_x_window = maybe!({
             check_reply(
@@ -764,7 +712,6 @@ impl X11Window {
         handle: AnyWindowHandle,
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
-        gpu_context: &BladeContext,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
         client_side_decorations_supported: bool,
@@ -780,7 +727,6 @@ impl X11Window {
                 handle,
                 client,
                 executor,
-                gpu_context,
                 params,
                 xcb,
                 client_side_decorations_supported,
@@ -1077,6 +1023,7 @@ impl X11WindowStatePtr {
         let is_resize;
         {
             let mut state = self.state.borrow_mut();
+            let physical_size = bounds.size.map(DevicePixels);
             let bounds = bounds.map(|f| px(f as f32 / state.scale_factor));
 
             is_resize = bounds.size.width != state.bounds.size.width
@@ -1090,12 +1037,10 @@ impl X11WindowStatePtr {
                 state.bounds = bounds;
             }
 
-            let gpu_size = query_render_extent(&self.xcb, self.x_window)?;
-            if true {
-                state.renderer.update_drawable_size(size(
-                    DevicePixels(gpu_size.width as i32),
-                    DevicePixels(gpu_size.height as i32),
-                ));
+            if is_resize {
+                // ConfigureNotify supplies the client size. Moving a window does not
+                // change its software framebuffer or require another layout pass.
+                state.renderer.update_drawable_size(physical_size);
                 resize_args = Some((state.content_size(), state.scale_factor));
             }
             if let Some(value) = state.last_sync_counter.take() {
@@ -1377,6 +1322,19 @@ impl PlatformWindow for X11Window {
         Ok(())
     }
 
+    fn show_at(&mut self, bounds: Bounds<Pixels>) -> anyhow::Result<()> {
+        let bounds = bounds.to_device_pixels(self.0.state.borrow().scale_factor);
+        check_reply(
+            || "X11 ConfigureWindow before reveal failed.",
+            self.0.xcb.configure_window(self.0.x_window, &xproto::ConfigureWindowAux::new()
+                .x(bounds.origin.x.0).y(bounds.origin.y.0)
+                .width(bounds.size.width.0 as u32).height(bounds.size.height.0 as u32)),
+        )?;
+        self.map_window()?;
+        self.0.xcb.flush()?;
+        Ok(())
+    }
+
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         let mut state = self.0.state.borrow_mut();
         state.background_appearance = background_appearance;
@@ -1641,12 +1599,12 @@ impl PlatformWindow for X11Window {
             WindowDecorations::Server => {
                 state.decorations = WindowDecorations::Server;
                 let is_transparent = state.is_transparent();
-                state.renderer.update_transparency(is_transparent);
+        state.renderer.update_transparency(is_transparent);
             }
             WindowDecorations::Client => {
                 state.decorations = WindowDecorations::Client;
                 let is_transparent = state.is_transparent();
-                state.renderer.update_transparency(is_transparent);
+        state.renderer.update_transparency(is_transparent);
             }
         }
 

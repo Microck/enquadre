@@ -307,8 +307,9 @@ pub fn cancel_preparation() {
     });
 }
 
-/// Opens the capture screen on `shot` (main thread). `on_done` runs once it closes.
-pub fn open(shot: Shot, on_done: DoneHandler) {
+/// Opens the capture screen on `shot` (main thread). Once visible, `on_ready` prepares
+/// the editor. `on_done` runs when the capture closes, including failed preparation.
+pub fn open(shot: Shot, on_ready: impl FnOnce(), on_done: DoneHandler) {
     crate::trace("main-thread-entry");
     let Some(surface) = SPARE.take() else {
         return on_done(Outcome::Cancel, (0, 0));
@@ -371,6 +372,7 @@ pub fn open(shot: Shot, on_done: DoneHandler) {
     NSCursor::crosshairCursor().set();
     crate::trace("window-shown");
     OPEN.with_borrow(|open| open.as_ref().unwrap().render());
+    on_ready();
 }
 
 impl Surface {
@@ -764,7 +766,9 @@ fn close(outcome: impl FnOnce(&Open) -> Outcome) {
     let Some(mut open) = OPEN.take() else {
         return;
     };
+    crate::trace("selection-finished");
     let outcome = outcome(&open);
+    crate::trace("crop-finished");
     NSCursor::arrowCursor().set();
     let r = open.sel.rect();
     // Where the editor or save dialog opens: the selection's bottom-right corner.

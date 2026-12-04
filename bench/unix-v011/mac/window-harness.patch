@@ -1,0 +1,68 @@
+--- a/bench/mac-latency/main.swift
++++ b/bench/mac-latency/main.swift
+@@ -465,7 +465,6 @@
+     sleepMs(30)
+     // Keep the opaque cover raised across release: some tools capture on mouse-up.
+     var up = before.union(owned().map(\.id))
+-    var first = log.count
+     var asked = mach_absolute_time()
+     mouse(.leftMouseUp, point(0.6))
+     let editing: VisibleWindow
+@@ -487,7 +486,7 @@
+             let point = CGPoint(x: thumbnail.bounds.midX, y: thumbnail.bounds.midY)
+             mouse(.mouseMoved, point); sleepMs(50)
+             guard visibleWindows().first(where: { $0.bounds.contains(point) })?.id == thumbnail.id else { fail("preview covered") }
+-            up.formUnion(owned().map(\.id)); first = log.count
++            up.formUnion(owned().map(\.id))
+             mouse(.leftMouseDown, point); sleepMs(30)
+             asked = mach_absolute_time()
+             mouse(.leftMouseUp, point)
+@@ -497,7 +496,6 @@
+             for (i, key) in steps.enumerated() {
+                 guard let front = visibleWindows().first, toolPids(bundles).contains(front.pid) else { fail("capture lost foreground") }
+                 up.formUnion(owned().map(\.id))
+-                first = log.count
+                 asked = press(String(key), to: front.pid)
+                 if i + 1 < steps.count { sleepMs(150) }
+             }
+@@ -506,33 +504,25 @@
+         while ms(asked, mach_absolute_time()) < 10000 {
+             if let candidate = owned().first(where: { !up.contains($0.id) && $0.bounds.width >= 280 && $0.bounds.height >= 220 }) {
+                 // The tool has created the editor. Only now may it uncover the saved crop.
+-                DispatchQueue.main.sync { pattern.level = .normal }
+-                let center = CGPoint(x: candidate.bounds.midX, y: candidate.bounds.midY)
+-                if visibleWindows().first(where: { $0.bounds.contains(center) })?.id == candidate.id {
+-                    editorWindow = candidate
+-                    break
+-                }
++                editorWindow = candidate
++                break
+             }
+             sleepMs(1)
+         }
+         guard let editorWindow else { fail("no new editor window") }
+         editing = editorWindow
+         let shown = mach_absolute_time()
+-        var presented = shown
++        let presented = shown
+         method = "window"
+-        while streamedPids.contains(editing.pid) && ms(shown, mach_absolute_time()) < 250 {
+-            if let frame = log.since(first).first(where: { $0.time >= shown }) {
+-                presented = frame.time; method = "frame"; break
+-            }
+-            sleepMs(1)
+-        }
+         sampleFrom = presented
+         latency = String(format: "%.1f", ms(asked, presented))
+     }
+     sleepMs(max(0, Int(3000 - ms(sampleFrom, mach_absolute_time()))))
+-    guard visibleWindows().first(where: { $0.bounds.contains(CGPoint(x: editing.bounds.midX, y: editing.bounds.midY)) })?.id == editing.id else { fail("editing window lost foreground") }
++    guard owned().contains(where: { $0.id == editing.id }) else { fail("editing window closed before memory sampling") }
+     let editingMB = memory()
+-    press(action == "overlay" ? "esc" : "cmd+w", to: editing.pid)
++    DispatchQueue.main.sync { pattern.orderOut(nil) }
++    let closeKey = opt("close-key") ?? (action == "overlay" ? "esc" : "cmd+w")
++    press(closeKey, to: editing.pid)
+     let closing = mach_absolute_time()
+     while owned().contains(where: { $0.id == editing.id }) && ms(closing, mach_absolute_time()) < 5000 { sleepMs(25) }
+     guard !owned().contains(where: { $0.id == editing.id }) else { fail("editing window still open") }

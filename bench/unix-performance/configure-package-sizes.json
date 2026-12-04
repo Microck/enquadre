@@ -1,0 +1,10 @@
+{
+  "macos": {
+    "download_bytes": 1997152,
+    "installed_regular_file_bytes": 3943968
+  },
+  "linux_amd64": {
+    "download_bytes": 3684540,
+    "installed_regular_file_bytes": 11361629
+  }
+}
