@@ -72,7 +72,7 @@ after curl -s -F file=@{file} https://example.com/upload
 
 | mode | key | action |
 | --- | --- | --- |
-| capture | `Ctrl+C` / `enter` | copy selection (`Cmd+C` on macos) |
+| capture | `Ctrl+C` / `enter` | copy (`Cmd+C` on macos) / focused action (copy by default) |
 | capture | `arrows` / `Shift+arrows` | move or resize by 1 px (`Ctrl`: 10 px) |
 | capture | `r` / `w` / `m` | last region, window snap, magnifier |
 | editor | `1-9` / `s` / `n` | switch annotation tools |
