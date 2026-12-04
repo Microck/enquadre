@@ -1,6 +1,6 @@
 # macOS and Linux candidate scoreboard
 
-Measured on 4 December 2026. This unreleased candidate leads all nine comparative metrics on each platform. Final Wayland verification and cleanup are complete. The measurements below precede the 0.1.12 release integration; public tables cite this candidate explicitly.
+Measured on 4 December 2026. This unreleased candidate leads all nine comparative metrics on each platform. Final Wayland verification and cleanup are complete. The measurements below precede the 0.1.12 release integration; public tables use the 0.1.12 release label, and the benchmark documentation identifies these measured development builds explicitly.
 
 | Metric | macOS candidate | Best comparable competitor | Linux X11 candidate | Best comparable competitor |
 | --- | ---: | --- | ---: | --- |

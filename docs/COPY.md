@@ -19,7 +19,7 @@ Each table covers one machine. Ranks count tools with a measurement in that colu
 | Installer download | 1.87 MB | #1 of 13 | Lightshot, 2.8 MB |
 | Installed folder | 4.01 MiB | #1 of 13 | Lightshot, 4.1 MiB |
 
-**macOS** (4 December performance candidate, MacBook Pro M5, macOS 26.3)
+**macOS** (0.1.12 development build measured on 4 December, MacBook Pro M5, macOS 26.3)
 
 | Metric | enquadre | Rank | Other tools |
 | --- | --- | --- | --- |
@@ -27,10 +27,10 @@ Each table covers one machine. Ranks count tools with a measurement in that colu
 | First press | 65.4 ms | #1 of 3 | Shottr, 113.1 ms and CleanShot X, 129.2 ms |
 | Memory at idle | 13.3 MiB | #1 of 3 | CleanShot X, 54.0 MiB and Shottr, 60.4 MiB |
 | Download | 2.0 MB | #1 of 3 | Shottr, 2.6 MB and CleanShot X, 48.8 MB |
-| Disk | 3.9 MB | #1 of 3 | Shottr, 7.3 MB and CleanShot X, 69.6 MB |
+| Disk | 3.94 MB | #1 of 3 | Shottr, 7.3 MB and CleanShot X, 69.6 MB |
 | Price | Free | | Shottr, $12 and CleanShot X, $35 |
 
-**Linux** (4 December performance candidate, Ubuntu 24.04 ARM64 Lima VM, Cinnamon on X11). Package sizes are for amd64 and include dependencies on a stock Ubuntu desktop.
+**Linux** (0.1.12 development build measured on 4 December, Ubuntu 24.04 ARM64 Lima VM, Cinnamon on X11). Package sizes are for amd64 and include dependencies on a stock Ubuntu desktop.
 
 | Metric | enquadre | Rank | Other tools |
 | --- | --- | --- | --- |
@@ -44,15 +44,15 @@ Each table covers one machine. Ranks count tools with a measurement in that colu
 
 | Tool | Start of timing | First open | Warm open | Memory while editing | Memory after close |
 | --- | --- | ---: | ---: | ---: | ---: |
-| enquadre candidate | Edit command | 42.4 ms | 39.95 ms | 79.1 MiB | 19.8 MiB |
+| enquadre 0.1.12 | Edit command | 42.4 ms | 39.95 ms | 79.1 MiB | 19.8 MiB |
 | Shottr 1.10.0 | Selection release | 173.7 ms | 42.2 ms | 100.4 MiB | 102.1 MiB |
 | CleanShot X 5.0.4 | Annotate from preview | 203.5 ms | 184.25 ms | 86.5 MiB | 84.0 MiB |
 
-**Linux editor** (enquadre candidate, same Lima VM, Cinnamon on X11 at 2632 × 1646).
+**Linux editor** (enquadre 0.1.12, same Lima VM, Cinnamon on X11 at 2632 × 1646).
 
 | Tool | First open | Warm open | Memory while editing | Memory after close |
 | --- | ---: | ---: | ---: | ---: |
-| enquadre candidate | 14.4 ms | 29.35 ms | 18.3 MiB | 10.5 MiB |
+| enquadre 0.1.12 | 14.4 ms | 29.35 ms | 18.3 MiB | 10.5 MiB |
 | ksnip 1.10.1 | 47.8 ms | 30.65 ms | 138.1 MiB | 138.1 MiB |
 | Shutter 0.99.2 | 91.9 ms | 43.4 ms | 201.6 MiB | 201.6 MiB |
 | Flameshot 15.0.0 | In capture overlay | In capture overlay | 34.3 MiB | 25.9 MiB |
@@ -60,7 +60,7 @@ Each table covers one machine. Ranks count tools with a measurement in that colu
 
 Editor times start at the Edit command for enquadre and at selection release for ksnip and at the annotation command from the preview for Shutter. The harness stops when it detects the editor window. The warm result is the median of ten opens. Spectacle exits on close, so its after-close memory is not comparable with resident tools and is excluded from that ranking.
 
-**Wayland capture** (enquadre candidate, Sway 1.9 headless at 1920 × 1080 and 60 Hz on the Lima VM). The first frozen observation arrived at 115.6 ms after three minutes idle. The warm median was 116.35 ms. All 21 overlays showed a frozen fixture and closed with Escape. These are CLI-to-observation times from a sampled Wayland probe.
+**Wayland capture** (enquadre 0.1.12, Sway 1.9 headless at 1920 × 1080 and 60 Hz on the Lima VM). The first frozen observation arrived at 115.6 ms after three minutes idle. The warm median was 116.35 ms. All 21 overlays showed a frozen fixture and closed with Escape. These are CLI-to-observation times from a sampled Wayland probe.
 
 The Windows download comparison includes the 106.2 MB TechSmith installer for Snagit 13.1.2.
 
@@ -162,11 +162,11 @@ Match the crisp, concrete style in [CHANGELOG.md](../CHANGELOG.md):
 - **Small QoL:** `Press Ctrl+C (or Cmd+C on macOS) directly on the capture screen to copy the selection even when Save or Edit has focus.`
 - **Bug fix:** `Fixed a crash in the settings window when toggling switches rapidly on debug builds.`
 
-## Unix performance candidate, 4 December 2026
+## Unix 0.1.12 measurements, 4 December 2026
 
-The measured candidate leads all nine comparative metrics on both macOS and Linux X11. These figures identify the tested candidate, not the later signed 0.1.12 release artifacts. Exact executable hashes, package bytes, display modes and complete raw series are in [the scoreboard](performance/scoreboard.md).
+The measured development build leads all nine comparative metrics on both macOS and Linux X11. These figures identify the tested candidate, not the later signed 0.1.12 release artifacts. Exact executable hashes, package bytes, display modes and complete raw series are in [the scoreboard](performance/scoreboard.md).
 
-| Metric | macOS candidate | Next tool | Linux X11 candidate | Next tool |
+| Metric | macOS 0.1.12 | Next tool | Linux X11 0.1.12 | Next tool |
 | --- | ---: | --- | ---: | --- |
 | First editor | 42.4 ms | Shottr 173.7 ms | 14.4 ms | ksnip 47.8 ms |
 | Warm editor | 39.95 ms | Shottr 42.2 ms | 29.35 ms | ksnip 30.65 ms |

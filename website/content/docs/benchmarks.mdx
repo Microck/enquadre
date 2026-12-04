@@ -29,23 +29,23 @@ The Windows PC ran Windows 10 Pro 22H2 on a Ryzen 5 5600X with a GTX 1660 Super 
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk | Price |
 | --- | --- | --- | --- | --- | --- | --- |
-| enquadre candidate | 37.2 ms | 65.4 ms | 13.3 MiB | 2.0 MB | 3.94 MB | Free |
+| enquadre 0.1.12 | 37.2 ms | 65.4 ms | 13.3 MiB | 2.0 MB | 3.94 MB | Free |
 | Shottr 1.10.0 | 53.3 ms | 113.1 ms | 60.4 MiB | 2.6 MB | 7.3 MB | $12 |
 | CleanShot X 5.0.4 | 58.3 ms | 129.2 ms | 54.0 MiB | 48.8 MB | 69.6 MB | $35 |
 
-The ARM64 performance candidate ran on 4 December 2026 on a MacBook Pro M5 with macOS 26.3 and a built-in 3024 × 1964 display. Shottr and CleanShot X ran on the same Mac with the same harness. Download is the candidate disk image or the measured competitor archive. The candidate Mac bundle is ad-hoc signed; it is not the notarized release artifact. Disk is the sum of regular-file lengths in the app bundle. Prices are for one license. [Candidate run record](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md) · [Competitor package sizes](https://github.com/Microck/enquadre/blob/main/bench/mac-sizes.json)
+The ARM64 development build for 0.1.12 ran on 4 December 2026 on a MacBook Pro M5 with macOS 26.3 and a built-in 3024 × 1964 display. Shottr and CleanShot X ran on the same Mac with the same harness. Download is the tested disk image or the measured competitor archive. The tested Mac bundle is ad-hoc signed; it is not the notarized release artifact. Disk is the sum of regular-file lengths in the app bundle. Prices are for one license. [Build and run record](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md) · [Competitor package sizes](https://github.com/Microck/enquadre/blob/main/bench/mac-sizes.json)
 
 ## Linux
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk |
 | --- | --- | --- | --- | --- | --- |
-| enquadre candidate | 60.25 ms | 87.0 ms | 6.5 MiB | 3.68 MB | 11.36 MB |
+| enquadre 0.1.12 | 60.25 ms | 87.0 ms | 6.5 MiB | 3.68 MB | 11.36 MB |
 | ksnip 1.10.1 | 137.4 ms | 167.7 ms | 35.8 MiB | 17.6 MB | 67.7 MB |
 | Flameshot 15.0.0 | 202.5 ms | 183.4 ms | 25.9 MiB | 16.9 MB | 64.9 MB |
 | Spectacle 23.08.5 | 639.7 ms | 642.2 ms | - | 124 MB | 435 MB |
 | Shutter 0.99.2 | 745.4 ms | 794.6 ms | 91.4 MiB | 15.1 MB | 70.9 MB |
 
-The ARM64 performance candidate ran on 4 December 2026 in the Ubuntu 24.04 Lima VM on the same M5 MacBook, with Cinnamon on X11. Spectacle starts on demand, so it has no resident idle memory. Package sizes use amd64 builds. For enquadre, download is the candidate tar.xz and disk is the sum of its files. Competitor sizes include dependencies on a stock Ubuntu 24.04 desktop. The Flameshot size is for Ubuntu’s 12.1 package. [Candidate run record](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md) · [Competitor package sizes](https://github.com/Microck/enquadre/blob/main/bench/size-record.md)
+The ARM64 development build for 0.1.12 ran on 4 December 2026 in the Ubuntu 24.04 Lima VM on the same M5 MacBook, with Cinnamon on X11. Spectacle starts on demand, so it has no resident idle memory. Package sizes use amd64 builds. For enquadre, download is the tested tar.xz and disk is the sum of its files. Competitor sizes include dependencies on a stock Ubuntu 24.04 desktop. The Flameshot size is for Ubuntu’s 12.1 package. [Build and run record](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md) · [Competitor package sizes](https://github.com/Microck/enquadre/blob/main/bench/size-record.md)
 
 ## The editor (Windows)
 
@@ -99,19 +99,38 @@ Earlier versions of this page stopped the clock at the first frame where a large
 - **Snow Shot**'s memory includes the text recognition helper it starts at launch.
 - **Snipaste** and **PixPin** ask whether to stop the capture when you press Esc. The script answers yes.
 
-## What is not measured
+## macOS editor
 
-Each platform was measured on one machine. A slower machine is slower for every tool, and the order between tools is what carries over. The [macOS editor run](/benchmarks/#mac-editor) measures from each listed editor action to WindowServer detection. The Linux comparison uses X11. The [Linux editor run](/benchmarks/#linux-editor) measures Cinnamon on X11. The [Wayland run](/benchmarks/#wayland) measures enquadre on headless Sway with native screencopy.
-
-## Unix performance candidate
-
-The 4 December candidate leads all nine comparative columns on macOS and Linux X11. These measurements and package sizes belong to the exact candidate hashes in the [scoreboard](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md), not the later signed release artifacts. Capture runs contain 21 trials and editor runs contain 11; all completed.
-
-| Platform | First editor | Warm editor | Editing RAM | RAM after close |
+| Tool | First open | Warm open | Editing RAM | After closing |
 | --- | ---: | ---: | ---: | ---: |
-| macOS | 42.4 ms | 39.95 ms | 79.1 MiB | 19.8 MiB |
-| Linux X11 | 14.4 ms | 29.35 ms | 18.3 MiB | 10.5 MiB |
+| enquadre 0.1.12 | 42.4 ms | 39.95 ms | 79.1 MiB | 19.8 MiB |
+| Shottr 1.10.0 | 173.7 ms | 42.2 ms | 100.4 MiB | 102.1 MiB |
+| CleanShot X 5.0.4 | 203.5 ms | 184.25 ms | 86.5 MiB | 84.0 MiB |
 
-The [full editor comparisons](/benchmarks/#mac-editor) include each tool's start action. Mac memory uses the corrected visible-window observer. Spectacle exits after closing, so its after-close memory is a dash in the resident comparison. Linux capture uses 2624×1644, matching the capture baseline; editor trials use 2632×1646, matching the editor baseline. The temporary capture mode was removed and the VM restored.
+All three tools completed 11 trials on the same MacBook Pro M5 with macOS 26.3. Timing starts at the Edit command for enquadre, selection release for Shottr, and Annotate from the preview for CleanShot. It stops when WindowServer detects the editor. Warm time is the median of the ten opens after the first. Memory is the median of eleven samples taken three seconds after opening or closing; the fixture is hidden before editing memory is sampled. [Raw editor trials](https://github.com/Microck/enquadre/tree/main/bench/unix-performance/mac)
 
-The final candidate also passed all 21 headless-Sway capture trials and the native Wayland editor workflow. First and warm frozen observations were 115.6 ms and 116.35 ms. This includes observation overhead and is not a competitor ranking.
+## Linux editor
+
+| Tool | First open | Warm open | Editing RAM | After closing |
+| --- | ---: | ---: | ---: | ---: |
+| enquadre 0.1.12 | 14.4 ms | 29.35 ms | 18.3 MiB | 10.5 MiB |
+| ksnip 1.10.1 | 47.8 ms | 30.65 ms | 138.1 MiB | 138.1 MiB |
+| Shutter 0.99.2 | 91.9 ms | 43.4 ms | 201.6 MiB | 201.6 MiB |
+| Flameshot 15.0.0 | - | - | 34.3 MiB | 25.9 MiB |
+| Spectacle 23.08.5 | - | - | 178.1 MiB | - |
+
+All five tools completed 11 trials in the same Cinnamon X11 VM at 2632 × 1646. Timing starts at the Edit command for enquadre, selection release for ksnip, and the annotation command from Shutter's preview. It stops when the editor window appears. Warm time is the median of ten opens after the first. Private memory is sampled three seconds after opening and closing. Flameshot and Spectacle edit in the capture overlay, so they have no separate editor-open time. Spectacle exits on close; its after-close memory is excluded from the resident comparison. [Editor trials and reuse rules](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md)
+
+## Wayland
+
+| Tool | First frozen observation | Warm median | Completed |
+| --- | ---: | ---: | ---: |
+| enquadre 0.1.12 | 115.6 ms | 116.35 ms | 21/21 |
+
+The Linux VM ran headless Sway 1.9 at 1920 × 1080 and 60 Hz. The first capture followed three minutes idle. All 21 overlays froze the test pattern and closed with Escape. The native editor also passed resize, Copy and close checks. Timing starts at the capture command and includes observation overhead; the warm probe took 17.6 ms median. No competitors were measured with this Wayland probe, so these results are not a competitor ranking. [Raw Wayland trials](https://github.com/Microck/enquadre/tree/main/bench/unix-performance/linux/wayland-configure-final-1)
+
+## Tested builds and scope
+
+The macOS and Linux rows labeled 0.1.12 were measured on 4 December using the development builds that led to that release. Their package sizes belong to those tested builds, not the later signed release artifacts. Exact executable hashes, package bytes and display modes are recorded in the [scoreboard](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md). Windows rows retain the separately measured 0.1.11 build.
+
+Linux capture uses 2624 × 1644, matching its capture baseline; editor trials use 2632 × 1646, matching their comparator baseline. Each platform was measured on one machine. The results describe those machines and configurations, not every desktop or device.

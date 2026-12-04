@@ -6,6 +6,7 @@ import {
   LINUX_BENCH,
   MAC_BENCH,
   WINDOWS_BENCH,
+  WAYLAND_BENCH,
   detectVisitorPlatform,
   type LinuxBenchRow,
   type MacBenchRow,
@@ -296,6 +297,70 @@ function SortButton({
   );
 }
 
+const EDITOR_COLUMNS = [
+  { key: 'firstEditorMs', label: 'First open', unit: 'ms' },
+  { key: 'editorOpenMs', label: 'Warm open', unit: 'ms' },
+  { key: 'editingMb', label: 'Editing RAM', unit: 'MiB' },
+  { key: 'afterCloseMb', label: 'After closing', unit: 'MiB' },
+] as const;
+
+type EditorColumn = 'tool' | (typeof EDITOR_COLUMNS)[number]['key'];
+
+function UnixEditorTable({ rows, column, direction, sortBy }: {
+  rows: (MacBenchRow | LinuxBenchRow)[];
+  column: EditorColumn;
+  direction: SortDir;
+  sortBy: (column: EditorColumn) => void;
+}) {
+  const sorted = [...rows].sort((a, b) => {
+    if (column === 'tool') {
+      const order = a.tool.localeCompare(b.tool);
+      return direction === 'asc' ? order : -order;
+    }
+    return compareNullable(a[column], b[column], direction);
+  });
+
+  return (
+    <>
+      <h3 style={{ marginTop: '1.75rem' }}>Editor speed and memory</h3>
+      <div className="table-scroll">
+        <table className="docs-reference-table">
+          <thead>
+            <tr>
+              <th scope="col">
+                <SortButton label="Tool" active={column === 'tool'} dir={direction} onClick={() => sortBy('tool')} />
+              </th>
+              {EDITOR_COLUMNS.map(({ key, label }) => (
+                <th scope="col" className="num" key={key}>
+                  <SortButton label={label} active={column === key} dir={direction} onClick={() => sortBy(key)} />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((row) => (
+              <tr key={row.tool} className={row.isEnquadre ? 'row-enquadre' : undefined}>
+                <td>
+                  <span className="tool-cell">
+                    <img src={row.logo} alt="" width={16} height={16} />
+                    <span>{row.tool}</span>
+                    <span className="tool-version">{row.version}</span>
+                  </span>
+                </td>
+                {EDITOR_COLUMNS.map(({ key, unit }) => (
+                  <td key={key} className={`num${row[key] === null ? ' cell-na' : row.isEnquadre ? ' cell-best' : ''}`}>
+                    {row[key] === null ? '-' : `${unit === 'MiB' ? row[key].toFixed(1) : row[key]} ${unit}`}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 export function BenchmarkTables() {
   const [platform, setPlatform] = useState<PlatformKey>('windows');
   const tablesHeight = useHeightTween<HTMLDivElement>(platform);
@@ -332,6 +397,10 @@ export function BenchmarkTables() {
     'tool' | 'captureMs' | 'firstPressMs' | 'idleMb' | 'downloadMb' | 'diskMb'
   >('captureMs');
   const [linDir, setLinDir] = useState<SortDir>('asc');
+  const [macEditorCol, setMacEditorCol] = useState<EditorColumn>('editorOpenMs');
+  const [macEditorDir, setMacEditorDir] = useState<SortDir>('asc');
+  const [linEditorCol, setLinEditorCol] = useState<EditorColumn>('editorOpenMs');
+  const [linEditorDir, setLinEditorDir] = useState<SortDir>('asc');
 
   const toggleSort = <T extends string>(
     col: T,
@@ -627,6 +696,7 @@ export function BenchmarkTables() {
 
       {platform === 'macos' ? (
         <div role="tabpanel" aria-label="macOS benchmark results">
+          <h3>Capture screen and idle footprint</h3>
           <div className="table-scroll">
             <table className="docs-reference-table">
               <thead>
@@ -729,12 +799,14 @@ export function BenchmarkTables() {
               </tbody>
             </table>
           </div>
-
+          <UnixEditorTable rows={MAC_BENCH} column={macEditorCol} direction={macEditorDir}
+            sortBy={(column) => toggleSort(column, macEditorCol, macEditorDir, setMacEditorCol, setMacEditorDir)} />
         </div>
       ) : null}
 
       {platform === 'linux' ? (
         <div role="tabpanel" aria-label="Linux benchmark results">
+          <h3>Capture screen and idle footprint</h3>
           <div className="table-scroll">
             <table className="docs-reference-table">
               <thead>
@@ -828,7 +900,9 @@ export function BenchmarkTables() {
               </tbody>
             </table>
           </div>
-
+          <UnixEditorTable rows={LINUX_BENCH} column={linEditorCol} direction={linEditorDir}
+            sortBy={(column) => toggleSort(column, linEditorCol, linEditorDir, setLinEditorCol, setLinEditorDir)} />
+          <p className="docs-caption">Wayland: {WAYLAND_BENCH.first} first capture, {WAYLAND_BENCH.warm} warm ({WAYLAND_BENCH.completed} completed). <a href="/docs/benchmarks/#wayland">Methodology</a></p>
         </div>
       ) : null}
       </div>

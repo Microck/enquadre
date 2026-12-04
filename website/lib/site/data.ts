@@ -99,9 +99,6 @@ export const PRIMARY_NAV: NavItem[] = [
     toc: [
       { id: 'race', label: 'Speed race' },
       { id: 'tables', label: 'Full measurements' },
-      { id: 'mac-editor', label: 'macOS editor' },
-      { id: 'linux-editor', label: 'Linux editor' },
-      { id: 'wayland', label: 'Wayland capture' },
       { id: 'methodology', label: 'Methodology' },
     ],
   },
@@ -484,7 +481,14 @@ export const WINDOWS_BENCH: WindowsBenchRow[] = [
   },
 ];
 
-export interface MacBenchRow {
+export interface UnixEditorMetrics {
+  firstEditorMs: number | null;
+  editorOpenMs: number | null;
+  editingMb: number;
+  afterCloseMb: number | null;
+}
+
+export interface MacBenchRow extends UnixEditorMetrics {
   tool: string;
   version: string;
   logo: string;
@@ -506,7 +510,11 @@ export interface MacBenchRow {
 export const MAC_BENCH: MacBenchRow[] = [
   {
     tool: 'enquadre',
-    version: 'perf candidate',
+    firstEditorMs: 42.4,
+    editorOpenMs: 39.95,
+    editingMb: 79.1,
+    afterCloseMb: 19.8,
+    version: '0.1.12',
     logo: '/enquadre-icon.png',
     isEnquadre: true,
     captureMs: 37.2,
@@ -518,12 +526,16 @@ export const MAC_BENCH: MacBenchRow[] = [
     downloadMb: 1.997152,
     downloadLabel: '2.0 MB',
     diskMb: 3.943968,
-    diskLabel: '3.9 MB',
+    diskLabel: '3.94 MB',
     priceUsd: 0,
     priceLabel: 'Free',
   },
   {
     tool: 'Shottr',
+    firstEditorMs: 173.7,
+    editorOpenMs: 42.2,
+    editingMb: 100.4,
+    afterCloseMb: 102.1,
     version: '1.10',
     logo: '/logos/shottr.png',
     captureMs: 53.3,
@@ -541,6 +553,10 @@ export const MAC_BENCH: MacBenchRow[] = [
   },
   {
     tool: 'CleanShot X',
+    firstEditorMs: 203.5,
+    editorOpenMs: 184.25,
+    editingMb: 86.5,
+    afterCloseMb: 84.0,
     version: '5.0',
     logo: '/logos/cleanshot.png',
     captureMs: 58.3,
@@ -558,79 +574,9 @@ export const MAC_BENCH: MacBenchRow[] = [
   },
 ];
 
-export const MAC_EDITOR_BENCH = [
-  {
-    tool: 'enquadre candidate',
-    start: 'Edit command',
-    first: '42.4 ms',
-    warm: '39.95 ms',
-    editing: '79.1 MiB',
-    after: '19.8 MiB',
-  },
-  {
-    tool: 'Shottr 1.10.0',
-    start: 'Selection release',
-    first: '173.7 ms',
-    warm: '42.2 ms',
-    editing: '100.4 MiB',
-    after: '102.1 MiB',
-  },
-  {
-    tool: 'CleanShot X 5.0.4',
-    start: 'Annotate from preview',
-    first: '203.5 ms',
-    warm: '184.25 ms',
-    editing: '86.5 MiB',
-    after: '84.0 MiB',
-  },
-];
-
-export const LINUX_EDITOR_BENCH = [
-  {
-    tool: 'enquadre candidate',
-    start: 'Edit command',
-    first: '14.4 ms',
-    warm: '29.35 ms',
-    editing: '18.3 MiB',
-    after: '10.5 MiB',
-  },
-  {
-    tool: 'ksnip 1.10.1',
-    start: 'Selection release',
-    first: '47.8 ms',
-    warm: '30.65 ms',
-    editing: '138.1 MiB',
-    after: '138.1 MiB',
-  },
-  {
-    tool: 'Shutter 0.99.2',
-    start: 'Annotate from preview',
-    first: '91.9 ms',
-    warm: '43.4 ms',
-    editing: '201.6 MiB',
-    after: '201.6 MiB',
-  },
-  {
-    tool: 'Flameshot 15.0.0',
-    start: 'In capture overlay',
-    first: null,
-    warm: null,
-    editing: '34.3 MiB',
-    after: '25.9 MiB',
-  },
-  {
-    tool: 'Spectacle 23.08.5',
-    start: 'In capture overlay',
-    first: null,
-    warm: null,
-    editing: '178.1 MiB',
-    after: '-',
-  },
-];
-
 export const WAYLAND_BENCH = { first: '115.6 ms', warm: '116.35 ms', completed: 21 };
 
-export interface LinuxBenchRow {
+export interface LinuxBenchRow extends UnixEditorMetrics {
   tool: string;
   version: string;
   logo: string;
@@ -650,7 +596,11 @@ export interface LinuxBenchRow {
 export const LINUX_BENCH: LinuxBenchRow[] = [
   {
     tool: 'enquadre',
-    version: 'perf candidate',
+    firstEditorMs: 14.4,
+    editorOpenMs: 29.35,
+    editingMb: 18.3,
+    afterCloseMb: 10.5,
+    version: '0.1.12',
     logo: '/enquadre-icon.png',
     isEnquadre: true,
     captureMs: 60.25,
@@ -666,6 +616,10 @@ export const LINUX_BENCH: LinuxBenchRow[] = [
   },
   {
     tool: 'ksnip',
+    firstEditorMs: 47.8,
+    editorOpenMs: 30.65,
+    editingMb: 138.1,
+    afterCloseMb: 138.1,
     version: '1.10',
     logo: '/logos/ksnip.svg',
     captureMs: 137.4,
@@ -681,6 +635,10 @@ export const LINUX_BENCH: LinuxBenchRow[] = [
   },
   {
     tool: 'Flameshot',
+    firstEditorMs: null,
+    editorOpenMs: null,
+    editingMb: 34.3,
+    afterCloseMb: 25.9,
     version: '15.0',
     logo: '/logos/flameshot.svg',
     captureMs: 202.5,
@@ -696,6 +654,10 @@ export const LINUX_BENCH: LinuxBenchRow[] = [
   },
   {
     tool: 'Spectacle',
+    firstEditorMs: null,
+    editorOpenMs: null,
+    editingMb: 178.1,
+    afterCloseMb: null,
     version: '23.08',
     logo: '/logos/spectacle.svg',
     captureMs: 639.7,
@@ -711,6 +673,10 @@ export const LINUX_BENCH: LinuxBenchRow[] = [
   },
   {
     tool: 'Shutter',
+    firstEditorMs: 91.9,
+    editorOpenMs: 43.4,
+    editingMb: 201.6,
+    afterCloseMb: 201.6,
     version: '0.99',
     logo: '/logos/shutter.png',
     captureMs: 745.4,
