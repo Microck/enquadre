@@ -229,12 +229,21 @@ fn init_report_writer() {
 // to `Selecting` and finishes it from another process.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 enum Capture {
-    Starting { lock: Option<File> },
-    Selecting { id: u32, _lock: Option<File> },
+    Starting { lock: Option<CaptureLock> },
+    Selecting { id: u32, _lock: Option<CaptureLock> },
+}
+
+struct CaptureLock(File);
+
+impl Drop for CaptureLock {
+    fn drop(&mut self) {
+        // A concurrently forked child can retain this open file description until exec.
+        let _ = self.0.unlock();
+    }
 }
 
 enum LockOutcome {
-    Acquired(File),
+    Acquired(CaptureLock),
     Busy,
     Unavailable,
 }
@@ -247,7 +256,7 @@ fn try_lock_capture(path: &Path) -> LockOutcome {
         return LockOutcome::Unavailable;
     };
     match file.try_lock() {
-        Ok(()) => LockOutcome::Acquired(file),
+        Ok(()) => LockOutcome::Acquired(CaptureLock(file)),
         Err(TryLockError::WouldBlock) => LockOutcome::Busy,
         Err(TryLockError::Error(_)) => LockOutcome::Unavailable,
     }
@@ -268,7 +277,7 @@ impl CaptureSlot {
             return false;
         }
         let lock = match lock_path.map(try_lock_capture) {
-            Some(LockOutcome::Acquired(file)) => Some(file),
+            Some(LockOutcome::Acquired(lock)) => Some(lock),
             Some(LockOutcome::Busy) => return false,
             Some(LockOutcome::Unavailable) | None => None,
         };
@@ -2895,6 +2904,23 @@ mod capture_tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("enquadre-{name}-{}-{nonce}.lock", std::process::id()))
+    }
+
+    #[test]
+    fn capture_lock_releases_while_a_duplicate_descriptor_remains_open() {
+        let path = temp_lock_path("duplicate");
+        let LockOutcome::Acquired(lock) = try_lock_capture(&path) else {
+            panic!("initial capture lock unavailable");
+        };
+        let duplicate = lock.0.try_clone().unwrap();
+        assert!(matches!(try_lock_capture(&path), LockOutcome::Busy));
+        drop(lock);
+        let LockOutcome::Acquired(next) = try_lock_capture(&path) else {
+            panic!("capture lock remained held after selection closed");
+        };
+        drop(next);
+        drop(duplicate);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
