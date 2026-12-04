@@ -76,8 +76,8 @@ percent-encoding = "2.3"
 pollster = "0.4"
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["xkbcommon"] }
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client"] }
-wl-clipboard-rs = "0.9"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 x11rb = { version = "0.13", features = ["image", "randr", "xfixes"] }
 xkeysym = "0.2"
 
