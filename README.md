@@ -19,8 +19,6 @@
 
 ---
 
-opens in 64.8 ms and idles at 1.2 MiB on windows, with native offline builds for macos and linux.
-
 ## how it works
 
 1. **freeze the screen** with `Ctrl+PrtSc` (windows), `Cmd+Shift+1` (macos), or `Ctrl+Shift+F9` (linux X11).
