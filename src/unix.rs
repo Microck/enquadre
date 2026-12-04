@@ -1927,21 +1927,341 @@ fn run_hold_clipboard() {
 }
 
 #[cfg(target_os = "linux")]
+fn encode_latin1(text: &[u8]) -> Option<Vec<u8>> {
+    // Per ICCCM 2.7.1, STRING is ISO Latin-1 printable characters plus TAB and NEWLINE.
+    std::str::from_utf8(text)
+        .ok()?
+        .chars()
+        .map(|ch| {
+            matches!(ch, '\t' | '\n' | ' '..='~' | '\u{00A0}'..='\u{00FF}').then_some(ch as u8)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
 fn hold_wayland_clipboard(text: &[u8]) -> bool {
     use std::io::Write;
-    use wl_clipboard_rs::copy::{MimeType, Options, Source};
+    use wayland_client::protocol::wl_registry::{self, WlRegistry};
+    use wayland_client::protocol::wl_seat::WlSeat;
+    use wayland_client::{Connection, Dispatch, QueueHandle, event_created_child};
+    use wayland_protocols::ext::data_control::v1::client::{
+        ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+        ext_data_control_manager_v1::ExtDataControlManagerV1,
+        ext_data_control_offer_v1::ExtDataControlOfferV1,
+        ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+    };
+    use wayland_protocols_wlr::data_control::v1::client::{
+        zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
+        zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
+        zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
+        zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
+    };
+
+    const UTF8_MIME_TYPES: &[&str] = &[
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "TEXT",
+    ];
+    const F_SETFL: c_int = 4;
+    const SYNC_WRITE_LIMIT: usize = 32 * 1024;
+
+    struct WaylandHold {
+        text: Arc<[u8]>,
+        latin1: Option<Arc<[u8]>>,
+        seats: Vec<WlSeat>,
+        ext_manager: Option<ExtDataControlManagerV1>,
+        wlr_manager: Option<ZwlrDataControlManagerV1>,
+        active: Vec<bool>,
+    }
+
+    fn send_to_fd(text: &Arc<[u8]>, fd: std::os::fd::OwnedFd) {
+        let write_pipe = |data: &[u8], fd: std::os::fd::OwnedFd| {
+            // Clear O_NONBLOCK so write_all completes on non-blocking compositor pipes.
+            unsafe { fcntl(fd.as_raw_fd(), F_SETFL, 0) };
+            let mut file = std::fs::File::from(fd);
+            let _ = file.write_all(data);
+        };
+        if text.len() <= SYNC_WRITE_LIMIT {
+            write_pipe(text, fd);
+        } else {
+            let data = Arc::clone(text);
+            std::thread::spawn(move || write_pipe(&data, fd));
+        }
+    }
+
+    impl Dispatch<WlRegistry, ()> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            registry: &WlRegistry,
+            event: wl_registry::Event,
+            _: &(),
+            _: &Connection,
+            qh: &QueueHandle<Self>,
+        ) {
+            if let wl_registry::Event::Global { name, interface, .. } = event {
+                match interface.as_str() {
+                    "wl_seat" => state.seats.push(registry.bind::<WlSeat, _, _>(name, 1, qh, ())),
+                    "ext_data_control_manager_v1" if state.ext_manager.is_none() => {
+                        state.ext_manager =
+                            Some(registry.bind::<ExtDataControlManagerV1, _, _>(name, 1, qh, ()));
+                    }
+                    "zwlr_data_control_manager_v1" if state.wlr_manager.is_none() => {
+                        state.wlr_manager =
+                            Some(registry.bind::<ZwlrDataControlManagerV1, _, _>(name, 1, qh, ()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    impl Dispatch<WlSeat, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &WlSeat,
+            _: <WlSeat as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtDataControlManagerV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ExtDataControlManagerV1,
+            _: <ExtDataControlManagerV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwlrDataControlManagerV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ZwlrDataControlManagerV1,
+            _: <ZwlrDataControlManagerV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtDataControlOfferV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ExtDataControlOfferV1,
+            _: <ExtDataControlOfferV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwlrDataControlOfferV1, ()> for WaylandHold {
+        fn event(
+            _: &mut Self,
+            _: &ZwlrDataControlOfferV1,
+            _: <ZwlrDataControlOfferV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtDataControlDeviceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ExtDataControlDeviceV1,
+            event: ext_data_control_device_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                ext_data_control_device_v1::Event::DataOffer { id } => id.destroy(),
+                ext_data_control_device_v1::Event::Finished => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+
+        event_created_child!(WaylandHold, ExtDataControlDeviceV1, [
+            ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+        ]);
+    }
+
+    impl Dispatch<ZwlrDataControlDeviceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ZwlrDataControlDeviceV1,
+            event: zwlr_data_control_device_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                zwlr_data_control_device_v1::Event::DataOffer { id } => id.destroy(),
+                zwlr_data_control_device_v1::Event::Finished => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+
+        event_created_child!(WaylandHold, ZwlrDataControlDeviceV1, [
+            zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ZwlrDataControlOfferV1, ()),
+        ]);
+    }
+
+    impl Dispatch<ExtDataControlSourceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ExtDataControlSourceV1,
+            event: ext_data_control_source_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                ext_data_control_source_v1::Event::Send { mime_type, fd } => {
+                    if mime_type == "STRING" {
+                        if let Some(latin1) = &state.latin1 {
+                            send_to_fd(latin1, fd);
+                        }
+                    } else if UTF8_MIME_TYPES.contains(&mime_type.as_str()) {
+                        send_to_fd(&state.text, fd);
+                    }
+                }
+                ext_data_control_source_v1::Event::Cancelled => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<ZwlrDataControlSourceV1, usize> for WaylandHold {
+        fn event(
+            state: &mut Self,
+            proxy: &ZwlrDataControlSourceV1,
+            event: zwlr_data_control_source_v1::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                zwlr_data_control_source_v1::Event::Send { mime_type, fd } => {
+                    if mime_type == "STRING" {
+                        if let Some(latin1) = &state.latin1 {
+                            send_to_fd(latin1, fd);
+                        }
+                    } else if UTF8_MIME_TYPES.contains(&mime_type.as_str()) {
+                        send_to_fd(&state.text, fd);
+                    }
+                }
+                zwlr_data_control_source_v1::Event::Cancelled => {
+                    if let Some(slot) = state.active.get_mut(*index) {
+                        *slot = false;
+                    }
+                    proxy.destroy();
+                }
+                _ => {}
+            }
+        }
+    }
 
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return false;
     }
-    let mut options = Options::new();
-    options.foreground(true);
-    let Ok(prepared) = options.prepare_copy(Source::Bytes(text.into()), MimeType::Text) else {
+    let Ok(conn) = Connection::connect_to_env() else {
         return false;
     };
+    let mut queue = conn.new_event_queue::<WaylandHold>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut state = WaylandHold {
+        text: Arc::from(text),
+        latin1: encode_latin1(text).map(Arc::from),
+        seats: Vec::new(),
+        ext_manager: None,
+        wlr_manager: None,
+        active: Vec::new(),
+    };
+    if queue.roundtrip(&mut state).is_err() || state.seats.is_empty() {
+        return false;
+    }
+
+    let _ext_handles;
+    let _wlr_handles;
+    if let Some(manager) = state.ext_manager.clone() {
+        let mut handles = Vec::with_capacity(state.seats.len());
+        for (index, seat) in state.seats.iter().enumerate() {
+            let device = manager.get_data_device(seat, &qh, index);
+            let source = manager.create_data_source(&qh, index);
+            for mime in UTF8_MIME_TYPES {
+                source.offer((*mime).to_owned());
+            }
+            if state.latin1.is_some() {
+                source.offer("STRING".to_owned());
+            }
+            device.set_selection(Some(&source));
+            state.active.push(true);
+            handles.push((device, source));
+        }
+        _ext_handles = Some(handles);
+        _wlr_handles = None;
+    } else if let Some(manager) = state.wlr_manager.clone() {
+        let mut handles = Vec::with_capacity(state.seats.len());
+        for (index, seat) in state.seats.iter().enumerate() {
+            let device = manager.get_data_device(seat, &qh, index);
+            let source = manager.create_data_source(&qh, index);
+            for mime in UTF8_MIME_TYPES {
+                source.offer((*mime).to_owned());
+            }
+            if state.latin1.is_some() {
+                source.offer("STRING".to_owned());
+            }
+            device.set_selection(Some(&source));
+            state.active.push(true);
+            handles.push((device, source));
+        }
+        _ext_handles = None;
+        _wlr_handles = Some(handles);
+    } else {
+        return false;
+    }
+
+    // Round-trip so the compositor processes set_selection before acknowledging readiness.
+    if queue.roundtrip(&mut state).is_err() {
+        return false;
+    }
+
     let _ = std::io::stdout().write_all(b"1");
     let _ = std::io::stdout().flush();
-    let _ = prepared.serve();
+
+    while state.active.iter().any(|&active| active) {
+        if queue.blocking_dispatch(&mut state).is_err() {
+            break;
+        }
+    }
     true
 }
 
@@ -2021,8 +2341,12 @@ fn hold_x11_clipboard(text: &[u8]) -> bool {
     let _ = std::io::stdout().write_all(b"1");
     let _ = std::io::stdout().flush();
 
-    let supported_text = [utf8_string, utf8_mime, utf8_mime_upper, text_plain, text_atom, string_atom];
-    let advertised = [targets_atom, utf8_string, utf8_mime, utf8_mime_upper, text_plain, text_atom, string_atom];
+    let latin1 = encode_latin1(text);
+    let utf8_targets = [utf8_string, utf8_mime, utf8_mime_upper, text_plain];
+    let mut advertised = vec![targets_atom, utf8_string, utf8_mime, utf8_mime_upper, text_plain, text_atom];
+    if latin1.is_some() {
+        advertised.push(string_atom);
+    }
 
     while let Ok(event) = conn.wait_for_event() {
         match event {
@@ -2040,7 +2364,7 @@ fn hold_x11_clipboard(text: &[u8]) -> bool {
                         &advertised,
                     )
                     .is_ok()
-                } else if supported_text.contains(&req.target) {
+                } else if utf8_targets.contains(&req.target) {
                     conn.change_property8(
                         PropMode::REPLACE,
                         req.requestor,
@@ -2049,6 +2373,27 @@ fn hold_x11_clipboard(text: &[u8]) -> bool {
                         text,
                     )
                     .is_ok()
+                } else if req.target == text_atom {
+                    // Per ICCCM, TEXT replies carry the concrete encoding atom as the property type.
+                    conn.change_property8(
+                        PropMode::REPLACE,
+                        req.requestor,
+                        dest,
+                        utf8_string,
+                        text,
+                    )
+                    .is_ok()
+                } else if req.target == string_atom {
+                    latin1.as_deref().is_some_and(|bytes| {
+                        conn.change_property8(
+                            PropMode::REPLACE,
+                            req.requestor,
+                            dest,
+                            string_atom,
+                            bytes,
+                        )
+                        .is_ok()
+                    })
                 } else {
                     false
                 };
@@ -2646,5 +2991,13 @@ mod capture_tests {
         assert_eq!(after.take_if_current(generation, &pending_link), None);
         assert_eq!(after.finish_all(), None);
         assert_eq!(*errors.lock().unwrap(), vec!["upload failed".to_owned()]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn encode_latin1_converts_latin1_and_rejects_non_latin1() {
+        assert_eq!(encode_latin1("https://example.com/café".as_bytes()), Some(b"https://example.com/caf\xE9".to_vec()));
+        assert_eq!(encode_latin1("https://example.com/日本語".as_bytes()), None);
+        assert_eq!(encode_latin1("https://example.com/€".as_bytes()), None);
     }
 }
