@@ -35,7 +35,10 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     rc::Rc,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 pub enum Launch {
@@ -1818,22 +1821,140 @@ mod platform {
 
 // ---- GPUI processes ---------------------------------------------------------------------------------
 
+/// Tracks standalone editor clipboard writes and off-UI-thread after-capture workers so a slow
+/// command cannot overwrite a newer copy or OCR result, and app quit waits for in-flight workers
+/// instead of killing an upload or leaking its temporary PNG.
+struct StandaloneAfter {
+    generation: AtomicU64,
+    workers: Mutex<Vec<StandaloneAfterWorker>>,
+}
+
+struct StandaloneAfterWorker {
+    generation: u64,
+    handle: std::thread::JoinHandle<()>,
+    /// Printed link awaiting delivery to GPUI's clipboard by either the live task or quit hook.
+    pending_link: Arc<Mutex<Option<String>>>,
+}
+
+impl StandaloneAfter {
+    const fn new() -> Self {
+        Self { generation: AtomicU64::new(0), workers: Mutex::new(Vec::new()) }
+    }
+
+    fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::Relaxed) == generation
+    }
+
+    /// Runs `run` with `command` on a worker thread. Any printed link is stored in the returned
+    /// slot and signaled on `done_rx`; failures go to `on_error` on the worker thread.
+    fn spawn(
+        &self,
+        command: String,
+        generation: Option<u64>,
+        run: impl FnOnce(&str) -> Result<Option<String>, String> + Send + 'static,
+        on_error: impl FnOnce(String) + Send + 'static,
+    ) -> (u64, Arc<Mutex<Option<String>>>, async_channel::Receiver<()>) {
+        let generation = generation.unwrap_or_else(|| self.next_generation());
+        let pending_link: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let worker_link = Arc::clone(&pending_link);
+        let (done_tx, done_rx) = async_channel::bounded::<()>(1);
+        let handle = std::thread::spawn(move || match run(&command) {
+            Ok(Some(link)) => {
+                *worker_link.lock().unwrap() = Some(link);
+                let _ = done_tx.try_send(());
+            }
+            Ok(None) => {}
+            Err(error) => on_error(error),
+        });
+        let mut workers = self.workers.lock().unwrap();
+        workers.retain(|worker| !worker.handle.is_finished());
+        workers.push(StandaloneAfterWorker {
+            generation,
+            handle,
+            pending_link: Arc::clone(&pending_link),
+        });
+        (generation, pending_link, done_rx)
+    }
+
+    /// Claims the link from `pending_link` only if `generation` is still the latest clipboard write.
+    fn take_if_current(&self, generation: u64, pending_link: &Mutex<Option<String>>) -> Option<String> {
+        let link = pending_link.lock().unwrap().take()?;
+        self.is_current(generation).then_some(link)
+    }
+
+    /// Joins all tracked workers and returns the newest undelivered link if still current.
+    fn finish_all(&self) -> Option<String> {
+        let workers = std::mem::take(&mut *self.workers.lock().unwrap());
+        let mut latest: Option<(u64, String)> = None;
+        for worker in workers {
+            let _ = worker.handle.join();
+            if let Some(link) = worker.pending_link.lock().unwrap().take()
+                && latest.as_ref().is_none_or(|(latest_gen, _)| worker.generation > *latest_gen)
+            {
+                latest = Some((worker.generation, link));
+            }
+        }
+        latest.and_then(|(generation, link)| self.is_current(generation).then_some(link))
+    }
+}
+
+static STANDALONE_AFTER: StandaloneAfter = StandaloneAfter::new();
+
+/// Runs the after-capture command off the UI thread for a standalone editor and writes any link
+/// it prints to GPUI's clipboard. Copy passes the generation it already claimed; Save passes
+/// `None` so it claims a generation only when a command is configured.
+fn standalone_after_capture(
+    cx: &mut gpui::App,
+    generation: Option<u64>,
+    run: impl FnOnce(&str) -> Result<Option<String>, String> + Send + 'static,
+) {
+    let Some(command) = crate::after::command() else {
+        return;
+    };
+    let (generation, pending_link, done_rx) = STANDALONE_AFTER.spawn(command, generation, run, |error| {
+        notify(&format!("After-capture command failed: {error}"));
+    });
+    cx.spawn(async move |cx| {
+        if done_rx.recv().await.is_err() {
+            return;
+        }
+        let _ = cx.update(|cx| {
+            if let Some(link) = STANDALONE_AFTER.take_if_current(generation, &pending_link) {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+            }
+        });
+    })
+    .detach();
+}
+
 /// Editor hooks for macOS and Linux. Copies go to the tray when it started this process (so
-/// they outlive it); otherwise to GPUI's clipboard. Saving asks with the platform dialog.
+/// they outlive it); otherwise to GPUI's clipboard with the after-capture command run here.
+/// Saving asks with the platform dialog.
 fn hooks() -> editor_ui::Hooks {
     editor_ui::Hooks {
-        output: Rc::new(|image, format, _, cx| {
-            match format {
-                None => copy_from_child(Clip::Image(image), cx),
-                Some(format) => save_with_dialog(image, format, cx, |_| {}),
+        output: Rc::new(|image, format, _, cx| match format {
+            None => copy_from_child(Clip::Image(image), cx),
+            Some(format) => {
+                save_with_dialog(image, format, cx, |saved, cx| {
+                    if let Some(path) = saved
+                        && !reports_to_tray()
+                    {
+                        let _ = cx.update(|cx| {
+                            standalone_after_capture(cx, None, move |command| {
+                                crate::after::run(command, &path)
+                            });
+                        });
+                    }
+                });
+                true
             }
-            true
         }),
         // Unix clipboard failures are announced by the tray (or by `deliver_copy`) themselves.
-        copy_text: Rc::new(|text, cx| {
-            copy_from_child(Clip::Text(text), cx);
-            true
-        }),
+        copy_text: Rc::new(|text, cx| copy_from_child(Clip::Text(text), cx)),
         paste: Rc::new(|cx| {
             let item = cx.read_from_clipboard()?;
             item.entries().iter().find_map(|entry| match entry {
@@ -1849,32 +1970,46 @@ fn hooks() -> editor_ui::Hooks {
 }
 
 /// A GPUI process's copy: to the tray when it started this process (so the copy outlives it),
-/// else to GPUI's clipboard.
-fn copy_from_child(clip: Clip, cx: &mut gpui::App) {
+/// else to GPUI's clipboard and, for images, running the after-capture command off the UI thread.
+fn copy_from_child(clip: Clip, cx: &mut gpui::App) -> bool {
     if reports_to_tray() {
-        return copy_and_hold(clip);
+        copy_and_hold(clip);
+        return true;
     }
-    let item = match clip {
-        Clip::Text(text) => gpui::ClipboardItem::new_string(text),
+    let (item, image) = match clip {
+        Clip::Text(text) => (gpui::ClipboardItem::new_string(text), None),
         Clip::Image(image) => {
             let mut png = Vec::new();
             if crate::render::write_png(&image, &mut png).is_err() {
-                return;
+                return false;
             }
-            gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
+            let item = gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, png));
+            (item, Some(image))
         }
     };
+    let generation = STANDALONE_AFTER.next_generation();
     cx.write_to_clipboard(item);
+    if let Some(image) = image {
+        standalone_after_capture(cx, Some(generation), move |command| {
+            crate::after::run_on_image(command, &image)
+        });
+    }
+    true
 }
 
 /// Asks where to save (a timestamped name in the last folder), saves, then calls `done` with
 /// whether it worked.
-fn save_with_dialog(image: RgbaImage, format: Format, cx: &mut gpui::App, done: impl FnOnce(Option<PathBuf>) + 'static) {
+fn save_with_dialog(
+    image: RgbaImage,
+    format: Format,
+    cx: &mut gpui::App,
+    done: impl FnOnce(Option<PathBuf>, &mut gpui::AsyncApp) + 'static,
+) {
     let folder = settings::load().save_folder();
     let now = chrono_name();
     let name = format!("Enquadre {now}.{}", format.extension());
     let answer = cx.prompt_for_new_path(&folder, Some(&name));
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let saved = match answer.await {
             Ok(Ok(Some(path))) => match render::save(&image, &path, format, settings::load().quality) {
                 Ok(()) => {
@@ -1891,7 +2026,7 @@ fn save_with_dialog(image: RgbaImage, format: Format, cx: &mut gpui::App, done: 
             },
             _ => None,
         };
-        done(saved);
+        done(saved, cx);
     })
     .detach();
 }
@@ -1935,6 +2070,15 @@ fn open_editor_window(image: RgbaImage, name: String, anchor: (i32, i32), cx: &m
 
 fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
     editor_ui::run_windowed(move |cx| {
+        if !reports_to_tray() {
+            cx.on_app_quit(|cx| {
+                if let Some(link) = STANDALONE_AFTER.finish_all() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                }
+                async {}
+            })
+            .detach();
+        }
         if ask {
             let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
@@ -1975,7 +2119,7 @@ fn run_save() {
     };
     // No window ever opens here, so nothing would quit the app: exit once the dialog is done.
     editor_ui::run_windowed(move |cx| {
-        save_with_dialog(handoff.image, Format::Png, cx, |saved| {
+        save_with_dialog(handoff.image, Format::Png, cx, |saved, _| {
             // Without a tray (a Wayland shortcut's `--capture`), this process runs the
             // after-capture command itself; nothing else is drawing, so blocking is fine.
             if let Some(path) = saved
@@ -2137,5 +2281,146 @@ mod capture_tests {
         assert!(second.is_some());
         drop(second);
         let _ = std::fs::remove_file(&lock);
+    }
+
+    #[test]
+    fn standalone_after_copy_runs_on_image_off_thread_and_delivers_link_once() {
+        let after = StandaloneAfter::new();
+        let caller = std::thread::current().id();
+        let worker_thread = Arc::new(Mutex::new(None));
+        let seen_thread = Arc::clone(&worker_thread);
+        let image = RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        let generation = after.next_generation();
+
+        let (claimed, pending_link, done_rx) = after.spawn(
+            "test -f {file} && echo https://example.com/copied.png".into(),
+            Some(generation),
+            move |command| {
+                *seen_thread.lock().unwrap() = Some(std::thread::current().id());
+                crate::after::run_on_image(command, &image)
+            },
+            |error| panic!("unexpected after-capture error: {error}"),
+        );
+
+        assert_eq!(claimed, generation);
+        done_rx.recv_blocking().expect("worker should signal printed link");
+        assert_ne!(*worker_thread.lock().unwrap(), Some(caller));
+        assert_eq!(
+            after.take_if_current(claimed, &pending_link).as_deref(),
+            Some("https://example.com/copied.png"),
+        );
+        // Once delivered on the UI thread, neither a second read nor app quit writes it again.
+        assert_eq!(after.take_if_current(claimed, &pending_link), None);
+        assert_eq!(after.finish_all(), None);
+    }
+
+    #[test]
+    fn standalone_after_save_runs_with_saved_path_and_delivers_link() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("enquadre-standalone-save-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let saved_path = dir.join("saved shot.png");
+        let marker = dir.join("seen-path.txt");
+        let image = RgbaImage::from_pixel(2, 2, image::Rgba([40, 50, 60, 255]));
+        crate::render::save_png(&image, &saved_path).unwrap();
+
+        let after = StandaloneAfter::new();
+        let path_for_worker = saved_path.clone();
+        let command = format!(
+            "printf '%s' {{file}} > '{}' && echo https://example.com/saved.png",
+            marker.to_string_lossy().replace('\'', "'\\''"),
+        );
+
+        let (generation, pending_link, done_rx) = after.spawn(
+            command,
+            None,
+            move |command| crate::after::run(command, &path_for_worker),
+            |error| panic!("unexpected after-capture error: {error}"),
+        );
+
+        done_rx.recv_blocking().expect("worker should signal printed link");
+        assert_eq!(
+            after.take_if_current(generation, &pending_link).as_deref(),
+            Some("https://example.com/saved.png"),
+        );
+        assert_eq!(after.finish_all(), None);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), saved_path.to_string_lossy());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn standalone_after_drops_stale_link_when_newer_clipboard_write_occurs() {
+        let after = StandaloneAfter::new();
+        let image = RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        let first_gen = after.next_generation();
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+
+        let (claimed, pending_link, done_rx) = after.spawn(
+            "echo https://example.com/stale.png".into(),
+            Some(first_gen),
+            move |command| {
+                let _ = release_rx.recv();
+                crate::after::run_on_image(command, &image)
+            },
+            |error| panic!("unexpected after-capture error: {error}"),
+        );
+
+        // Simulate a newer copy or OCR text copy before the first command finishes.
+        let newer_gen = after.next_generation();
+        assert!(newer_gen > first_gen);
+        release_tx.send(()).unwrap();
+
+        done_rx.recv_blocking().expect("stale worker still runs to completion");
+        assert_eq!(after.take_if_current(claimed, &pending_link), None);
+        assert_eq!(after.finish_all(), None);
+    }
+
+    #[test]
+    fn standalone_after_finish_all_waits_for_inflight_worker_and_returns_newest_link() {
+        let after = StandaloneAfter::new();
+        let first_image = RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        let second_image = RgbaImage::from_pixel(1, 1, image::Rgba([4, 5, 6, 255]));
+
+        let first_gen = after.next_generation();
+        let _ = after.spawn(
+            "sleep 0.05 && echo https://example.com/first.png".into(),
+            Some(first_gen),
+            move |command| crate::after::run_on_image(command, &first_image),
+            |error| panic!("unexpected error: {error}"),
+        );
+
+        let second_gen = after.next_generation();
+        let _ = after.spawn(
+            "sleep 0.1 && echo https://example.com/second.png".into(),
+            Some(second_gen),
+            move |command| crate::after::run_on_image(command, &second_image),
+            |error| panic!("unexpected error: {error}"),
+        );
+
+        // App quits before either UI task polls done_rx: finish_all joins both and picks the newest.
+        assert_eq!(after.finish_all().as_deref(), Some("https://example.com/second.png"));
+    }
+
+    #[test]
+    fn standalone_after_reports_command_error_without_delivering_link() {
+        let after = StandaloneAfter::new();
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let seen_errors = Arc::clone(&errors);
+
+        let (generation, pending_link, done_rx) = after.spawn(
+            "echo upload failed >&2; exit 3".into(),
+            None,
+            |command| crate::after::run(command, Path::new("/nonexistent")),
+            move |error| seen_errors.lock().unwrap().push(error),
+        );
+
+        assert!(done_rx.recv_blocking().is_err());
+        assert_eq!(after.take_if_current(generation, &pending_link), None);
+        assert_eq!(after.finish_all(), None);
+        assert_eq!(*errors.lock().unwrap(), vec!["upload failed".to_owned()]);
     }
 }
