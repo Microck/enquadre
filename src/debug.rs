@@ -31,6 +31,10 @@ pub const ENV_LOG: &str = "ENQUADRE_DEBUG_LOG";
 /// Default file name under the platform settings folder (`settings::dir()`).
 pub const DEFAULT_FILE_NAME: &str = "debug.jsonl";
 
+/// Companion lock file beside the default `debug.jsonl` so rotation only runs when no other
+/// Enquadre process is actively writing to it.
+const DEFAULT_LOCK_NAME: &str = "debug.lock";
+
 /// Frame-time threshold (8 ms, roughly one 120 Hz frame) for emitting an immediate `slow` event.
 pub const SLOW_FRAME_US: u64 = 8_000;
 
@@ -82,6 +86,7 @@ pub fn extract_flag(args: impl IntoIterator<Item = OsString>) -> (Option<CliDebu
             continue;
         }
         if arg == "--" {
+            rest.push(arg);
             after_sep = true;
             continue;
         }
@@ -140,11 +145,9 @@ pub fn init(cli: Option<CliDebug>, role: &'static str) -> Guard {
         },
     };
 
-    if is_default {
-        rotate_if_oversized(&path, ROTATE_BYTES);
-    }
-
-    let logger = match Logger::open(&path, role) {
+    let default_path = crate::settings::dir().join(DEFAULT_FILE_NAME);
+    let lock_path = (is_default || path == default_path).then(|| default_path.with_file_name(DEFAULT_LOCK_NAME));
+    let logger = match Logger::open_managed(&path, role, lock_path.as_deref(), is_default) {
         Ok(logger) => logger,
         Err(error) => {
             eprintln!("Enquadre debug: could not open {}: {error}", path.display());
@@ -395,13 +398,37 @@ fn absolutize(path: PathBuf) -> PathBuf {
     std::env::current_dir().map_or(path.clone(), |cwd| cwd.join(&path))
 }
 
-fn rotate_if_oversized(path: &Path, limit: u64) {
-    if std::fs::metadata(path).is_ok_and(|meta| meta.len() >= limit) {
-        let prev = path.with_file_name("debug.prev.jsonl");
-        // Windows refuses rename over an existing destination.
-        let _ = std::fs::remove_file(&prev);
-        let _ = std::fs::rename(path, &prev);
+/// Acquires a shared lock on `lock_path` for the lifetime of an active logger, and when
+/// `allow_rotate` is true, rotates `path` to `debug.prev.jsonl` first only if an exclusive lock
+/// proves no other Enquadre process is currently writing to it.
+fn acquire_log_lock(path: &Path, lock_path: &Path, allow_rotate: bool, limit: u64) -> Option<File> {
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
     }
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(lock_path)
+        .ok()?;
+    if allow_rotate && lock_file.try_lock().is_ok() {
+        if std::fs::metadata(path).is_ok_and(|meta| meta.len() >= limit) {
+            let prev = path.with_file_name("debug.prev.jsonl");
+            // Windows refuses rename over an existing destination.
+            let _ = std::fs::remove_file(&prev);
+            let _ = std::fs::rename(path, &prev);
+        }
+        // Release exclusive lock before acquiring shared lock so other processes (like spawned
+        // children) can join; Windows does not allow downgrading an exclusive lock in place.
+        let _ = lock_file.unlock();
+    }
+    // Blocking shared lock waits only microseconds if another process is mid-rotation, ensuring
+    // every active logger holds the shared lock before opening `path`.
+    let _ = lock_file.lock_shared();
+    Some(lock_file)
 }
 
 #[cold]
@@ -453,14 +480,39 @@ struct Logger {
     queue: Arc<SharedQueue>,
     handle: Option<JoinHandle<()>>,
     origin: Instant,
+    /// Shared lock on `debug.lock` held until the writer thread finishes flushing and exits.
+    _lock: Option<File>,
 }
 
 impl Logger {
+    #[cfg(test)]
     fn open(path: &Path, role: &'static str) -> std::io::Result<Self> {
-        Self::open_with_cap(path, role, CHANNEL_CAP)
+        Self::open_with_options(path, role, CHANNEL_CAP, None, false, ROTATE_BYTES)
     }
 
+    fn open_managed(
+        path: &Path,
+        role: &'static str,
+        lock_path: Option<&Path>,
+        allow_rotate: bool,
+    ) -> std::io::Result<Self> {
+        Self::open_with_options(path, role, CHANNEL_CAP, lock_path, allow_rotate, ROTATE_BYTES)
+    }
+
+    #[cfg(test)]
     fn open_with_cap(path: &Path, role: &'static str, capacity: usize) -> std::io::Result<Self> {
+        Self::open_with_options(path, role, capacity, None, false, ROTATE_BYTES)
+    }
+
+    fn open_with_options(
+        path: &Path,
+        role: &'static str,
+        capacity: usize,
+        lock_path: Option<&Path>,
+        allow_rotate: bool,
+        rotate_bytes: u64,
+    ) -> std::io::Result<Self> {
+        let lock = lock_path.and_then(|lp| acquire_log_lock(path, lp, allow_rotate, rotate_bytes));
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -488,6 +540,7 @@ impl Logger {
             queue,
             handle: Some(handle),
             origin,
+            _lock: lock,
         };
         logger.record(
             "session",
@@ -556,45 +609,48 @@ fn writer_loop(queue: Arc<SharedQueue>, mut file: File, meta: WriterMeta) {
     let mut buf = Vec::with_capacity(FLUSH_CHUNK_BYTES);
     let mut line = String::with_capacity(256);
     let mut batch = VecDeque::new();
+    let mut flush_deadline: Option<Instant> = None;
 
     loop {
-        let (dropped, closed, timed_out) = {
+        let (dropped, closed) = {
             let Ok(mut state) = queue.state.lock() else {
                 break;
             };
-            let mut timed_out = false;
             while state.events.is_empty() && state.dropped == 0 && !state.closed {
-                if buf.is_empty() {
+                if let Some(deadline) = flush_deadline {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    let Ok((next, wait)) = queue.wake.wait_timeout(state, remaining) else {
+                        return;
+                    };
+                    state = next;
+                    if wait.timed_out() {
+                        break;
+                    }
+                } else {
                     // Nothing buffered: sleep with zero timer wakeups while the tray is idle.
                     let Ok(next) = queue.wake.wait(state) else {
                         return;
                     };
                     state = next;
-                } else {
-                    let Ok((next, wait)) = queue.wake.wait_timeout(state, FLUSH_INTERVAL) else {
-                        return;
-                    };
-                    state = next;
-                    if wait.timed_out() {
-                        timed_out = true;
-                        break;
-                    }
                 }
             }
             std::mem::swap(&mut batch, &mut state.events);
             let dropped = std::mem::take(&mut state.dropped);
-            (dropped, state.closed, timed_out)
+            (dropped, state.closed)
         };
 
         if dropped > 0 {
-            emit_dropped(dropped, &meta, &mut line, &mut buf, &mut file);
+            emit_dropped(dropped, &meta, &mut line, &mut buf, &mut flush_deadline, &mut file);
         }
         while let Some(event) = batch.pop_front() {
             format_event(&event, &meta, &mut line);
-            push_line(&mut buf, &mut file, line.as_bytes());
+            push_line(&mut buf, &mut flush_deadline, &mut file, line.as_bytes());
         }
-        if timed_out {
-            flush_buf(&mut buf, &mut file);
+        if flush_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            flush_buf(&mut buf, &mut flush_deadline, &mut file);
         }
         if closed {
             let uptime = elapsed_us(meta.origin);
@@ -609,8 +665,8 @@ fn writer_loop(queue: Arc<SharedQueue>, mut file: File, meta: WriterMeta) {
                 detail: None,
             };
             format_event(&end, &meta, &mut line);
-            push_line(&mut buf, &mut file, line.as_bytes());
-            flush_buf(&mut buf, &mut file);
+            push_line(&mut buf, &mut flush_deadline, &mut file, line.as_bytes());
+            flush_buf(&mut buf, &mut flush_deadline, &mut file);
             let _ = file.flush();
             break;
         }
@@ -622,6 +678,7 @@ fn emit_dropped(
     meta: &WriterMeta,
     line: &mut String,
     buf: &mut Vec<u8>,
+    flush_deadline: &mut Option<Instant>,
     file: &mut File,
 ) {
     let event = Event {
@@ -635,24 +692,33 @@ fn emit_dropped(
         detail: None,
     };
     format_event(&event, meta, line);
-    push_line(buf, file, line.as_bytes());
+    push_line(buf, flush_deadline, file, line.as_bytes());
 }
 
-fn push_line(buf: &mut Vec<u8>, file: &mut File, line: &[u8]) {
+fn push_line(
+    buf: &mut Vec<u8>,
+    flush_deadline: &mut Option<Instant>,
+    file: &mut File,
+    line: &[u8],
+) {
     if !buf.is_empty() && buf.len() + line.len() > FLUSH_CHUNK_BYTES {
-        flush_buf(buf, file);
+        flush_buf(buf, flush_deadline, file);
+    }
+    if buf.is_empty() {
+        *flush_deadline = Some(Instant::now() + FLUSH_INTERVAL);
     }
     buf.extend_from_slice(line);
     if buf.len() >= FLUSH_CHUNK_BYTES {
-        flush_buf(buf, file);
+        flush_buf(buf, flush_deadline, file);
     }
 }
 
-fn flush_buf(buf: &mut Vec<u8>, file: &mut File) {
+fn flush_buf(buf: &mut Vec<u8>, flush_deadline: &mut Option<Instant>, file: &mut File) {
     if !buf.is_empty() {
         let _ = file.write_all(buf);
         buf.clear();
     }
+    *flush_deadline = None;
 }
 
 fn format_event(event: &Event, meta: &WriterMeta, out: &mut String) {
@@ -740,7 +806,11 @@ mod tests {
         );
         assert_eq!(
             extract_flag(os(&["--", "--debug"])),
-            (None, os(&["--debug"]))
+            (None, os(&["--", "--debug"]))
+        );
+        assert_eq!(
+            extract_flag(os(&["--debug", "--", "--settings"])),
+            (Some(CliDebug::Default), os(&["--", "--settings"]))
         );
     }
 
@@ -841,14 +911,45 @@ mod tests {
     }
 
     #[test]
-    fn default_log_rotates_when_oversized() {
+    fn steady_stream_flushes_within_flush_interval_without_closing() {
+        let dir = temp_dir("steady-flush");
+        let path = dir.join("steady.jsonl");
+        let logger = Logger::open(&path, "tray").unwrap();
+        // Send one small event every 60 ms across > 350 ms; without a fixed flush deadline,
+        // each wake would reset wait_timeout(250 ms) and keep the small buffer in memory.
+        for _ in 0..7 {
+            logger.record("mark", "tick", None, None, None);
+            thread::sleep(Duration::from_millis(60));
+        }
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            on_disk.contains(r#""name":"tick""#),
+            "expected buffered ticks to flush within FLUSH_INTERVAL, got: {on_disk:?}"
+        );
+        logger.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_log_rotates_only_when_no_active_logger_holds_lock() {
         let dir = temp_dir("rotate");
         let log = dir.join(DEFAULT_FILE_NAME);
+        let lock = dir.join(DEFAULT_LOCK_NAME);
         let prev = dir.join("debug.prev.jsonl");
         std::fs::write(&log, vec![b'x'; 128]).unwrap();
-        rotate_if_oversized(&log, 64);
-        assert!(!log.exists());
-        assert_eq!(std::fs::read(&prev).unwrap().len(), 128);
+
+        // Active logger holds the shared lock: a second root launch must not rotate underneath it.
+        let active = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), false, 64).unwrap();
+        let second = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), true, 64).unwrap();
+        assert!(!prev.exists(), "rotation must skip while another logger holds debug.lock");
+        second.close();
+        active.close();
+
+        // Once all loggers close and release debug.lock, a fresh root launch rotates cleanly.
+        let fresh = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), true, 64).unwrap();
+        assert!(prev.exists(), "expected oversized debug.jsonl to rotate when unlocked");
+        assert!(std::fs::read(&prev).unwrap().len() >= 128);
+        fresh.close();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

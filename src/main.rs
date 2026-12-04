@@ -111,6 +111,10 @@ fn main() {
     let mut args = args.into_iter();
     let (role, launch) = match args.next() {
         None => ("tray", Some(win::Launch::Tray)),
+        Some(arg) if arg == "--" => match args.next() {
+            Some(path) => ("file", Some(win::Launch::File(path.into()))),
+            None => ("tray", Some(win::Launch::Tray)),
+        },
         Some(arg) if arg == "--editor" => ("editor", Some(win::Launch::Stdin)),
         Some(arg) if arg == "--settings" => ("settings", None),
         Some(arg) if arg == "--welcome" => ("welcome", None),
@@ -141,6 +145,10 @@ fn main() {
     let (role, action) = match args.next() {
         None => ("tray", Action::Unix(unix::Launch::Tray)),
         Some(arg) => match arg.to_str() {
+            Some("--") => match args.next() {
+                Some(path) => ("file", Action::Unix(unix::Launch::File(path.into()))),
+                None => ("tray", Action::Unix(unix::Launch::Tray)),
+            },
             Some("--version") => return println!("Enquadre {}", env!("CARGO_PKG_VERSION")),
             Some("--capture") => (
                 "capture",
