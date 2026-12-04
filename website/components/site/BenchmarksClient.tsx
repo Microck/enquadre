@@ -6,7 +6,6 @@ import {
   LINUX_BENCH,
   MAC_BENCH,
   WINDOWS_BENCH,
-  WAYLAND_BENCH,
   detectVisitorPlatform,
   type LinuxBenchRow,
   type MacBenchRow,
@@ -256,7 +255,7 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
 
       <p className="docs-caption">
         {platform === 'windows'
-          ? 'Windows 10 Pro · Ryzen 5 5600X · 239.964 Hz'
+          ? 'Windows 10 Pro · Ryzen 5 5600X'
           : platform === 'macos'
             ? 'MacBook Pro M5 · macOS 26.3'
             : 'Ubuntu 24.04 VM · X11'}
@@ -902,7 +901,6 @@ export function BenchmarkTables() {
           </div>
           <UnixEditorTable rows={LINUX_BENCH} column={linEditorCol} direction={linEditorDir}
             sortBy={(column) => toggleSort(column, linEditorCol, linEditorDir, setLinEditorCol, setLinEditorDir)} />
-          <p className="docs-caption">Wayland: {WAYLAND_BENCH.first} first capture, {WAYLAND_BENCH.warm} warm ({WAYLAND_BENCH.completed} completed). <a href="/docs/benchmarks/#wayland">Methodology</a></p>
         </div>
       ) : null}
       </div>

@@ -574,8 +574,6 @@ export const MAC_BENCH: MacBenchRow[] = [
   },
 ];
 
-export const WAYLAND_BENCH = { first: '115.6 ms', warm: '116.35 ms', completed: 21 };
-
 export interface LinuxBenchRow extends UnixEditorMetrics {
   tool: string;
   version: string;

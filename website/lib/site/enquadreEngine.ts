@@ -378,7 +378,7 @@ export function paintMockDesktop(canvas: HTMLCanvasElement, scale = 2) {
   ctx.fillText('Windows capture latency', 48, 116);
   ctx.fillStyle = '#71717a';
   ctx.font = '400 11.5px Inter, system-ui, sans-serif';
-  ctx.fillText('Ryzen 5 5600X · 239.964 Hz · Median of presses 2 to 21', 48, 132);
+  ctx.fillText('Ryzen 5 5600X · Median of presses 2 to 21', 48, 132);
 
   // Inner snap-target table pane (x=48, y=140, w=468, h=196)
   roundRectPath(ctx, 48, 140, 468, 196, 7);

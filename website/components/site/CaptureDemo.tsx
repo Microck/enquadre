@@ -208,7 +208,7 @@ function DesktopSkeletonSample() {
         </div>
         <div className="enq-skel-body">
           <div className="enq-skel-h1">Windows capture latency</div>
-          <div className="enq-skel-sub">Ryzen 5 5600X · 239.964 Hz · Median of presses 2 to 21</div>
+          <div className="enq-skel-sub">Ryzen 5 5600X · Median of presses 2 to 21</div>
           <div className="enq-skel-table">
             <div className="enq-skel-row is-head">
               <span>Tool</span>

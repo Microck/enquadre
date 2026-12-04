@@ -36,7 +36,6 @@ export default function BenchmarksPage() {
           <li>Let the tool sit idle for 3 minutes, then sample private RAM every 5 seconds for 1 minute.</li>
           <li>Trigger the capture shortcut 21 times and stop the clock when the frame freezes.</li>
         </ol>
-        <p className="docs-note">Editor timing, Wayland results, and tested-build details are in the <a href="/docs/benchmarks/">benchmark documentation</a>.</p>
         <p className="docs-note">
           Harnesses and raw runs live in{' '}
           <a href={`${REPO_URL}/tree/main/bench`} target="_blank" rel="noopener noreferrer">
