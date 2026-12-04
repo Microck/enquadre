@@ -8,83 +8,81 @@
     <a href="https://github.com/Microck/enquadre/actions/workflows/release.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/Microck/enquadre.svg?workflow=release.yml&amp;branch=main&amp;variant=secondary&amp;size=xs&amp;logo=false&amp;mode=dark"><img src="https://shieldcn.dev/github/ci/Microck/enquadre.svg?workflow=release.yml&amp;branch=main&amp;variant=secondary&amp;size=xs&amp;logo=false&amp;mode=light" alt="ci status"></picture></a>
     <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/license/Microck/enquadre.svg?variant=secondary&amp;size=xs&amp;logo=false&amp;mode=dark"><img src="https://shieldcn.dev/github/license/Microck/enquadre.svg?variant=secondary&amp;size=xs&amp;logo=false&amp;mode=light" alt="license"></picture></a>
   </p>
+  <p>
+    <a href="https://enquadre.micr.dev/">website</a> ·
+    <a href="https://enquadre.micr.dev/docs/">docs</a> ·
+    <a href="https://enquadre.micr.dev/benchmarks/">benchmarks</a> ·
+    <a href="https://github.com/Microck/enquadre/releases/latest">releases</a> ·
+    <a href="CHANGELOG.md">changelog</a>
+  </p>
 </div>
 
 ---
 
-most screenshot tools eventually grow into 500 mb suites with accounts, cloud drives and background processes sitting in ram all day. enquadre stays a screenshot tool: press a shortcut, drag a region or click a window, then copy it, save it or open it in the editor. it works offline, needs no account and sends no telemetry. direct installs check github releases once a day for a newer version without downloading anything (turn it off in settings; package-manager installs skip checks), and nothing else touches the network unless you set up an after-capture command.
+opens in 64.8 ms and idles at 1.2 MiB on windows, with native offline builds for macos and linux.
 
-[documentation](https://enquadre.micr.dev/docs) | [benchmarks](https://enquadre.micr.dev/benchmarks/) | [releases](https://github.com/Microck/enquadre/releases) | [changelog](CHANGELOG.md)
+## how it works
 
-## why
+1. **freeze the screen** with `Ctrl+PrtSc` (windows), `Cmd+Shift+1` (macos), or `Ctrl+Shift+F9` (linux X11).
+2. **snap or drag** a window, inner pane, or custom region, then nudge by 1 px with arrow keys.
+3. **copy, save, or annotate** with arrows, text, redaction, numbered steps, spotlight, and mesh frames.
+4. **copy text offline** with `Ctrl+Shift+C` using system ocr or optional PaddleOCR.
 
-on one windows pc running 13 screenshot tools with default settings, enquadre 0.1.9 showed the frozen capture in 64.8 ms, faster than ksnip (120.6 ms), snipaste (135.6 ms), flameshot (136.1 ms), sharex (194.1 ms) and picpick (842 ms). on a macbook it took 45.3 ms against shottr's 53.3 ms and cleanshot x's 58.3 ms, and in an ubuntu vm 67.6 ms against ksnip's 137.4 ms and flameshot's 202.5 ms. sitting idle in the windows tray it used 1.2 MiB of ram against 5.4 to 162 MiB for the rest, and shipped as a 1.9 mb x64 installer compared to sharex's 168 mb. the tray is plain native code with no ui framework loaded, and the editor spawns in its own process and exits when closed. every measurement and raw run is on the [benchmarks page](https://enquadre.micr.dev/benchmarks/).
+turn on **quick copy** or **quick save** in settings to finish on mouse release with no floating bar, or try the interactive preview on [enquadre.micr.dev](https://enquadre.micr.dev/).
 
-- press a shortcut to drag a region or click a window, with snapping to windows and panes and a magnifier for pixel-exact edges
-- pick copy, save or edit from a small bar under the selection, or skip the bar with quick copy and quick save
-- mark up captures in the editor with arrows, text, rectangles, highlights, redaction, crop, numbered steps, spotlight, pasted images and a background frame
-- copy text from a capture with system ocr or the optional offline PaddleOCR download
-- run your own shell command after every capture, for example an upload that puts the returned link on your clipboard
+## benchmarks
 
-## scope
+measured on one machine per platform (enquadre 0.1.9, default settings). see [benchmarks](https://enquadre.micr.dev/benchmarks/) for all 13 windows tools, methodology, and raw runs.
 
-a screenshot tool should be obvious the first time you press the shortcut and stay simple for good. updates fix bugs, cut latency or footprint, and add small quality-of-life refinements. enquadre will not add cloud accounts, built-in upload hosting, screen recording suites or ai gimmicks.
+| platform | capture | first press | idle ram | download | next fastest / lightest |
+| --- | --- | --- | --- | --- | --- |
+| windows | **64.8 ms** | **93.4 ms** | **1.2 MiB** | **1.9 MB** | ksnip (`120.6 ms`) / snow shot (`5.4 MiB`) |
+| macos | **45.3 ms** | **81.8 ms** | **12.2 MiB** | **2.0 MB** | shottr (`53.3 ms`) / cleanshot x (`54.0 MiB`) |
+| linux | **67.6 ms** | **98.2 ms** | **6.9 MiB** | **4.0 MB** | ksnip (`137.4 ms`) / flameshot (`25.9 MiB`) |
+
+## why it stays light
+
+- **plain native tray.** runs with no ui framework loaded, so windows idle memory stays at 1.2 MiB.
+- **separate gpui editor.** starts only when you annotate and exits on close so nothing stays in ram.
+- **offline by default.** no account, no cloud drive, and no telemetry. direct installs check `enquadre.micr.dev/latest.json` daily (disable in settings; package managers skip it).
+- **finished scope.** updates fix bugs, cut latency or footprint, and add small quality-of-life refinements instead of growing into a 500 MB recorder or cloud suite.
 
 ## install
 
-download the build for windows, macos or linux from [releases](https://github.com/Microck/enquadre/releases/latest).
+download from [releases](https://github.com/Microck/enquadre/releases/latest) (verified by `SHA256SUMS.txt`, with scoop and homebrew manifests attached).
 
-| platform | package | default shortcut |
+| platform | packages | default shortcut |
 | --- | --- | --- |
-| windows 10 and 11, x64 and arm64 | installer (`-Setup.exe`) or portable zip | **Ctrl+PrtSc** |
-| macos 12+, apple silicon | `.dmg` (arm64) | **Cmd+Shift+1** |
-| macos 12+, intel | `.dmg` (x64) | **Cmd+Shift+1** |
-| linux, amd64 and arm64 | AppImage, Flatpak or `.tar.xz` | **Ctrl+Shift+F9** (X11) |
+| windows 10/11 (x64, arm64) | installer (`-Setup.exe`, no admin) or portable `.zip` | `Ctrl+PrtSc` |
+| macos 12+ (arm64, x64) | `.dmg` (signed and notarized) | `Cmd+Shift+1` |
+| linux (amd64, arm64) | AppImage, Flatpak, or `.tar.xz` | `Ctrl+Shift+F9` (X11) |
 
-release files follow `enquadre-<version>-<platform>-<arch>`, and each release includes `SHA256SUMS.txt`. the x64 windows installer is 1.9 mb and needs no admin rights. the portable zip holds the same executable, and both read settings from the same folder. macos builds are signed and notarized.
-
-the first launch opens a welcome window where you set the shortcut and turn on start at login. on macos it also asks for screen recording permission.
-
-on linux, the tray requires a statusnotifieritem host such as kde, xfce, cinnamon or gnome with the appindicator extension. wayland does not provide global shortcuts to apps, so bind a key to `Enquadre --capture` in your desktop keyboard settings. the welcome window shows the exact command for your install. update checks on direct linux installs (AppImage and `.tar.xz`) require `curl`; Flatpak and distro packages defer to their package manager.
-
-## capture
-
-| key | action |
-| --- | --- |
-| drag | select a region |
-| click | select the window under the pointer |
-| Ctrl+C (Cmd+C on macos) | copy the selection |
-| enter | activate the focused action (copy by default) |
-| tab, space | move between copy, save and edit, and press the focused one |
-| arrows | move the selection by a pixel (Ctrl: 10 px) |
-| Shift+arrows | resize the selection by a pixel (Ctrl: 10 px) |
-| space while dragging | move the selection instead of resizing it |
-| r | bring back the last region |
-| w | turn window snapping on or off |
-| m | turn the magnifier on or off |
-| esc | cancel and return to the previous window |
-
-**quick copy** and **quick save** skip the bar under the selection and run as soon as you release the mouse button, on either the main shortcut or their own. **delay before capture** counts down 1 to 10 seconds first so you can open a menu or hover over a button. click the "saved" notification or pick **show last saved file** from the tray menu to find a saved file.
-
-## edit
-
-the editor runs in its own process so the tray stays small while idle. every drawing stays editable until you copy or save, so you can select it to move, resize, restyle, reorder, duplicate or delete it. press **Ctrl+Shift+C** to copy text from the capture using system ocr or the optional PaddleOCR download. see the [docs](https://enquadre.micr.dev/docs/editor) for the full shortcut list.
+- **macos.** grant screen recording permission in the first-launch welcome window.
+- **linux.** needs a statusnotifieritem tray host. on wayland, bind `Enquadre --capture` in desktop keyboard settings ([linux docs](https://enquadre.micr.dev/docs/linux/)).
 
 ## after capture
 
-enquadre sends no telemetry and never uploads captures on its own, but it can run your command after every copy or save. set the command in **settings...** or `settings.txt`:
+run any shell command after a copy or save in **settings...** or `settings.txt`:
 
 ```text
 after curl -s -F file=@{file} https://example.com/upload
 ```
 
-enquadre replaces `{file}` with the quoted path to the image. when the command prints a link, enquadre puts that link on the clipboard in place of the image.
+`{file}` expands to the quoted image path. if the command prints a url, enquadre copies that link instead of the image.
 
-## settings
+## shortcuts and settings
 
-open **settings...** in the tray menu to change any option. enquadre stores settings as plain text in `settings.txt` inside `%LOCALAPPDATA%\Enquadre` on windows, `~/Library/Application Support/Enquadre` on macos or `~/.config/Enquadre` on linux.
+| mode | key | action |
+| --- | --- | --- |
+| capture | `Ctrl+C` / `enter` | copy selection (`Cmd+C` on macos) |
+| capture | `arrows` / `Shift+arrows` | move or resize by 1 px (`Ctrl`: 10 px) |
+| capture | `r` / `w` / `m` | last region, window snap, magnifier |
+| editor | `1-9` / `s` / `n` | switch annotation tools |
+| editor | `Ctrl+Shift+C` | copy text (ocr) |
 
-## building from source
+full shortcut lists live in the [capture](https://enquadre.micr.dev/docs/capture/) and [editor](https://enquadre.micr.dev/docs/editor/) docs. plain-text `settings.txt` lives in `%LOCALAPPDATA%\Enquadre` (windows), `~/Library/Application Support/Enquadre` (macos), or `~/.config/Enquadre` (linux).
+
+## build from source
 
 ```bash
 git clone https://github.com/Microck/enquadre.git
@@ -92,14 +90,10 @@ cd enquadre
 cargo build --release --locked
 ```
 
-windows builds need the msvc toolchain and the windows sdk. linux builds need the gpui system libraries and a one-line `xattr` patch. the [build guide](https://enquadre.micr.dev/docs/building) has the steps.
+use `--profile dist` for release sizing. windows needs the msvc toolchain and windows sdk; linux needs gpui system libraries and a one-line `xattr` patch ([build guide](https://enquadre.micr.dev/docs/building/)).
 
-## credits
+## credits and license
 
-the editor layout follows [edit.here](https://github.com/opencoredev/edit.here), licensed under mit. icons come from [hugeicons](https://hugeicons.com) free icons under mit, and the inter and [ioskeley mono](https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0) fonts use the sil open font license. the app bundles a subset of ioskeley mono medium based on the previous bundled font’s character map.
+editor layout inspired by [edit.here](https://github.com/opencoredev/edit.here) (mit). icons from [hugeicons](https://hugeicons.com) free icons (mit); inter and [ioskeley mono](https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0) fonts under the sil open font license.
 
-## license
-
-copyright (c) 2026 Microck.
-
-enquadre is licensed under the [GNU Affero General Public License, version 3 only](LICENSE). third-party components keep their own licenses.
+copyright (c) 2026 Microck. licensed under the [GNU Affero General Public License, version 3 only](LICENSE). third-party components keep their own licenses.
