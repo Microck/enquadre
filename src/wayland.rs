@@ -77,9 +77,18 @@ struct OutputLayout {
     native: (u32, u32),
 }
 
-fn orient_frame(mut image: RgbaImage, transform: wl_output::Transform) -> RgbaImage {
+fn orient_frame(mut image: RgbaImage, transform: wl_output::Transform, logical: (i32, i32)) -> RgbaImage {
     use image::imageops;
     use wl_output::Transform::*;
+
+    // Some compositors (Hyprland) hand screencopy frames over already in the output's
+    // logical orientation. A quarter-turn transform whose frame already has the logical
+    // aspect must not be rotated again, or the overlay shows it sideways and stretched.
+    let quarter = matches!(transform, _90 | _270 | Flipped90 | Flipped270);
+    let (lw, lh) = logical;
+    if quarter && lw != lh && (image.width() > image.height()) == (lw > lh) {
+        return image;
+    }
 
     // Map the raw framebuffer into the logical output, as wlroots does for output geometry.
     match transform {
@@ -127,7 +136,7 @@ fn capture(layout: &[OutputLayout]) -> Result<Vec<Shot>, String> {
                         region.size.width as i32,
                         region.size.height as i32,
                     ),
-                    image: orient_frame(image, output.transform),
+                    image: orient_frame(image, output.transform, (region.size.width as i32, region.size.height as i32)),
                 })
             })
             .collect();
@@ -878,9 +887,23 @@ mod tests {
             (Flipped180, (3, 2), [3, 4, 5, 0, 1, 2]),
             (Flipped270, (2, 3), [5, 2, 4, 1, 3, 0]),
         ] {
-            let oriented = orient_frame(raw.clone(), transform);
+            let logical = (dimensions.0 as i32, dimensions.1 as i32);
+            let oriented = orient_frame(raw.clone(), transform, logical);
             assert_eq!(oriented.dimensions(), dimensions, "{transform:?}");
             assert_eq!(oriented.pixels().map(|p| p[0]).collect::<Vec<_>>(), pixels, "{transform:?}");
+        }
+    }
+
+    #[test]
+    fn frames_already_in_logical_orientation_are_not_rotated_again() {
+        use wl_output::Transform::*;
+
+        // Hyprland delivers a portrait (transform 270) output's frame already portrait.
+        let portrait = RgbaImage::from_fn(2, 3, |x, y| Rgba([(y * 2 + x) as u8, 0, 0, 255]));
+        for transform in [_90, _270, Flipped90, Flipped270] {
+            let oriented = orient_frame(portrait.clone(), transform, (1080, 1920));
+            assert_eq!(oriented.dimensions(), (2, 3), "{transform:?}");
+            assert_eq!(oriented.pixels().map(|p| p[0]).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5], "{transform:?}");
         }
     }
 
