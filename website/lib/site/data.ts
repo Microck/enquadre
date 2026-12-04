@@ -1,4 +1,4 @@
-export const VERSION = '0.1.11';
+export const VERSION = '0.1.12';
 
 export type PlatformKey = 'windows' | 'macos' | 'linux';
 
@@ -168,7 +168,7 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
     packages: [
       { label: 'amd64 AppImage', file: `enquadre-${VERSION}-linux-amd64.AppImage` },
       { label: 'amd64 Flatpak', file: `enquadre-${VERSION}-linux-amd64.flatpak` },
-      { label: 'amd64 tarball (.tar.xz)', file: `enquadre-${VERSION}-linux-amd64.tar.xz`, note: '4.0 MB' },
+      { label: 'amd64 tarball (.tar.xz)', file: `enquadre-${VERSION}-linux-amd64.tar.xz`, note: '3.7 MB' },
       { label: 'arm64 AppImage', file: `enquadre-${VERSION}-linux-arm64.AppImage` },
       { label: 'arm64 Flatpak', file: `enquadre-${VERSION}-linux-arm64.flatpak` },
       { label: 'arm64 tarball (.tar.xz)', file: `enquadre-${VERSION}-linux-arm64.tar.xz` },
@@ -735,9 +735,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '0.1.12',
+    date: 'December 5, 2026',
+    label: 'Latest release',
+    changes: [
+      'Editors open faster on macOS and Linux by preparing their windows while you select a region.',
+      'Linux editing uses less memory with a native software renderer; closing the editor keeps the tray and shortcut available.',
+      'macOS editing uses less graphics memory and prepares its editor controls before showing the window.',
+      'Right-click cancels a capture on Windows, macOS, X11 and Wayland.',
+      'Copy and Save from a standalone macOS or Linux editor now run the configured after-capture command.',
+    ],
+  },
+  {
     version: '0.1.11',
     date: 'December 4, 2026',
-    label: 'Latest release',
     changes: [
       'Fixed sideways or stretched capture overlays on rotated Hyprland displays.',
       'Wayland now redraws the capture overlay at most once per display frame, making the magnifier follow the pointer smoothly.',
