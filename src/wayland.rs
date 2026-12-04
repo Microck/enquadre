@@ -45,7 +45,7 @@ use smithay_client_toolkit::{
             window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
         },
     },
-    shm::{Shm, ShmHandler, slot::SlotPool},
+    shm::{Shm, ShmHandler, slot::{Buffer, SlotPool}},
 };
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
@@ -252,6 +252,34 @@ struct Screen {
     /// Logical size from the compositor's configure; drawing starts once it arrives.
     size: Option<(u32, u32)>,
     pool: SlotPool,
+    /// A frame callback is outstanding: further draws wait for it instead of piling up.
+    waiting: bool,
+    /// Something changed while waiting; draw once the frame callback arrives.
+    dirty: bool,
+    /// Two buffers reused for every frame. A fresh wl_buffer per frame makes the compositor
+    /// import (upload) the whole output each time; a reused one only needs its damage.
+    buffers: Vec<Buffer>,
+    /// Overlay bounds in the last two committed frames. Each reused buffer last held the
+    /// frame before the previous one, so the damage covers both.
+    shown: [Option<Bounds>; 2],
+    /// The next commit must damage everything (first frame, or a new surface size).
+    full: bool,
+}
+
+/// A buffer-pixel rectangle: x0, y0, x1, y1.
+type Bounds = (i32, i32, i32, i32);
+
+fn union(a: Option<Bounds>, b: Option<Bounds>) -> Option<Bounds> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+fn sprite_bounds(x: i32, y: i32, sprite: &Sprite) -> Bounds {
+    let (x, y) = (x - sprite.inset, y - sprite.inset);
+    (x, y, x + sprite.width as i32, y + sprite.height as i32)
 }
 
 impl Screen {
@@ -372,7 +400,7 @@ impl App {
         }
     }
 
-    fn draw(&mut self, index: usize, _qh: &QueueHandle<Self>) {
+    fn draw(&mut self, index: usize, qh: &QueueHandle<Self>) {
         let sel = &self.sel;
         let live = if index == self.active { sel.live() } else { None };
         let bar = (index == self.active && sel.selected).then(|| self.bar());
@@ -382,9 +410,35 @@ impl App {
         if screen.size.is_none() {
             return;
         }
+        // Pointer events arrive far faster than the output refreshes (1000 Hz mice); drawing
+        // and committing a full-screen buffer for each one floods the compositor. Draw at
+        // most once per frame and fold everything that happened in between into that draw.
+        if screen.waiting {
+            screen.dirty = true;
+            return;
+        }
+        screen.dirty = false;
+        let mut drawn: Option<Bounds> = None;
         let (w, h) = (screen.image.width() as i32, screen.image.height() as i32);
         let k = screen.k();
-        let Ok((buffer, canvas)) = screen.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else {
+        // Draw into whichever of the two buffers the compositor has released.
+        let mut fresh = false;
+        let slot = match screen.buffers.iter().position(|b| b.canvas(&mut screen.pool).is_some()) {
+            Some(slot) => slot,
+            None if screen.buffers.len() < 2 => {
+                let Ok((buffer, _)) = screen.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else {
+                    return;
+                };
+                screen.buffers.push(buffer);
+                fresh = true;
+                screen.buffers.len() - 1
+            }
+            None => {
+                screen.dirty = true;
+                return;
+            }
+        };
+        let Some(canvas) = screen.buffers[slot].canvas(&mut screen.pool) else {
             return;
         };
         canvas.copy_from_slice(&screen.dimmed);
@@ -396,6 +450,7 @@ impl App {
             }
             let line = (k.round() as i32).max(1);
             let accent = [0x95, 0x7a, 0xe0, 0xff];
+            drawn = union(drawn, Some((r[0] - line, r[1] - line, r[2] + line, r[3] + line)));
             for (x0, y0, x1, y1) in [
                 (r[0] - line, r[1] - line, r[2] + line, r[1]),
                 (r[0] - line, r[3], r[2] + line, r[3] + line),
@@ -407,16 +462,31 @@ impl App {
             let badge = chrome::badge(k, &format!("{} × {}", r[2] - r[0], r[3] - r[1]));
             let above = r[1] - line - (6. * k) as i32 - badge.height as i32;
             let by = if above >= 0 { above } else { r[1] + (6. * k) as i32 };
-            blend(canvas, w, h, r[0].min(w - badge.width as i32).max(0), by, &badge);
+            let bx = r[0].min(w - badge.width as i32).max(0);
+            drawn = union(drawn, Some(sprite_bounds(bx, by, &badge)));
+            blend(canvas, w, h, bx, by, &badge);
         }
         if let Some(((x, y), _, k)) = bar {
-            blend(canvas, w, h, x, y, &chrome::bar(k, buttons, hot, focus, pressed));
+            let sprite = chrome::bar(k, buttons, hot, focus, pressed);
+            drawn = union(drawn, Some(sprite_bounds(x, y, &sprite)));
+            blend(canvas, w, h, x, y, &sprite);
         }
         if let Some(at) = loupe {
-            draw_loupe(canvas, w, h, &screen.image, at, k);
+            drawn = union(drawn, Some(draw_loupe(canvas, w, h, &screen.image, at, k)));
         }
-        screen.surface.damage_buffer(0, 0, w, h);
-        if buffer.attach_to(&screen.surface).is_ok() {
+        // Damage what is drawn now plus what the previous buffer showed (now dimmed again),
+        // so the compositor re-uploads a few hundred pixels instead of the whole output.
+        if screen.full || fresh {
+            screen.surface.damage_buffer(0, 0, w, h);
+        } else if let Some((x0, y0, x1, y1)) = union(union(screen.shown[0], screen.shown[1]), drawn) {
+            let pad = 2;
+            screen.surface.damage_buffer(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+        }
+        screen.full = false;
+        screen.shown = [drawn, screen.shown[0]];
+        if screen.buffers[slot].attach_to(&screen.surface).is_ok() {
+            screen.surface.frame(qh, screen.surface.clone());
+            screen.waiting = true;
             screen.surface.commit();
         }
     }
@@ -458,7 +528,7 @@ fn blend(canvas: &mut [u8], w: i32, h: i32, x: i32, y: i32, sprite: &Sprite) {
 
 /// The magnifier: 15 x 15 capture pixels around `at` as sharp cells, the center outlined, and
 /// the coordinates under it. Below-right of the pointer, flipped near the edges.
-fn draw_loupe(canvas: &mut [u8], w: i32, h: i32, image: &RgbaImage, at: (i32, i32), k: f32) {
+fn draw_loupe(canvas: &mut [u8], w: i32, h: i32, image: &RgbaImage, at: (i32, i32), k: f32) -> Bounds {
     const SPAN: i32 = 15;
     let cell = ((8. * k).round() as i32).max(2);
     let side = SPAN * cell;
@@ -498,7 +568,9 @@ fn draw_loupe(canvas: &mut [u8], w: i32, h: i32, image: &RgbaImage, at: (i32, i3
     let [mr, mg, mb] = chrome::marker_on([r, g, b]);
     outline(canvas, (c.0, c.1, c.0 + cell, c.1 + cell), [mb, mg, mr, 0xff]);
     let badge = chrome::badge(k, &format!("{}, {}", at.0, at.1));
-    blend(canvas, w, h, x, y + side + (4. * k) as i32, &badge);
+    let by = y + side + (4. * k) as i32;
+    blend(canvas, w, h, x, by, &badge);
+    union(Some((x, y, x + side, y + side)), Some(sprite_bounds(x, by, &badge))).unwrap()
 }
 
 /// Premultiplied BGRA for wl_shm's ARGB8888 (little-endian), optionally dimmed to 65%.
@@ -605,6 +677,11 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
             surface,
             viewport,
             size: None,
+            waiting: false,
+            dirty: false,
+            buffers: Vec::new(),
+            shown: [None, None],
+            full: true,
             pool: SlotPool::new(bytes * 2, &app.shm).map_err(|e| e.to_string())?,
         });
     }
@@ -682,7 +759,16 @@ impl App {
 impl CompositorHandler for App {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
+        let Some(index) = self.screen_of(surface) else {
+            return;
+        };
+        let screen = &mut self.screens[index];
+        screen.waiting = false;
+        if screen.dirty {
+            self.draw(index, qh);
+        }
+    }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
 }
@@ -709,6 +795,7 @@ impl App {
             size
         };
         screen.size = Some(size);
+        screen.full = true;
         match &screen.viewport {
             // The buffer is the capture's native size; the viewport maps it onto the output.
             Some(viewport) => viewport.set_destination(size.0 as i32, size.1 as i32),
