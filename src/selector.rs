@@ -51,7 +51,7 @@ pub enum Response {
     Done(Action),
     /// A selection was made under quick copy or quick save: run those on `rect()` and close.
     Quick,
-    /// Escape: close without a capture.
+    /// Escape or right-click: close without a capture.
     Cancel,
 }
 
@@ -89,6 +89,8 @@ pub struct Selector {
     pub focus: Option<usize>,
     /// The button a press started on; it runs only if the release is on it too.
     pub pressed: Option<usize>,
+    /// Right button held down while open; releasing it cancels the capture.
+    pub right_pressed: bool,
 }
 
 impl Selector {
@@ -121,6 +123,7 @@ impl Selector {
             hot: None,
             focus: None,
             pressed: None,
+            right_pressed: false,
         }
     }
 
@@ -133,9 +136,9 @@ impl Selector {
     /// pointer. Its output target stays clickable without window snapping.
     #[cfg(target_os = "linux")]
     pub fn retarget(&mut self, size: (i32, i32), targets: Vec<Rect>, last: Option<Rect>, slop: i32) {
-        let (cursor, instant) = (self.cursor, self.instant);
+        let (cursor, instant, right_pressed) = (self.cursor, self.instant, self.right_pressed);
         *self = Self::with(size, targets, last, slop, self.snap, self.loupe);
-        (self.cursor, self.instant) = (cursor, instant);
+        (self.cursor, self.instant, self.right_pressed) = (cursor, instant, right_pressed);
         self.click_output = true;
     }
 
@@ -176,6 +179,9 @@ impl Selector {
 
     /// Left button down at `p`; `button` is the action button under it, if the bar shows.
     pub fn pointer_down(&mut self, p: (i32, i32), button: Option<usize>) -> Response {
+        if self.right_pressed {
+            return Response::Ignored;
+        }
         if self.selected {
             if button.is_some() {
                 self.pressed = button;
@@ -195,6 +201,9 @@ impl Selector {
 
     /// The pointer moved to `p`; `button` as for `pointer_down`.
     pub fn pointer_move(&mut self, p: (i32, i32), button: Option<usize>) -> Response {
+        if self.right_pressed {
+            return Response::Ignored;
+        }
         if self.selected {
             if self.pressed.is_none() && self.hot != button {
                 self.hot = button;
@@ -256,12 +265,40 @@ impl Selector {
         self.selected_response()
     }
 
+    /// Right button down: arms cancel on release and aborts any drag or button press in progress
+    /// so releasing the left button first cannot finish a selection or run an action.
+    pub fn right_down(&mut self) -> Response {
+        self.right_pressed = true;
+        if self.dragging || self.pressed.is_some() {
+            self.dragging = false;
+            self.space = None;
+            self.pressed = None;
+            self.hover = None;
+            return Response::Redraw;
+        }
+        Response::Ignored
+    }
+
+    /// Right button up: cancels the capture if the press started on the capture screen.
+    /// Closing on release rather than press keeps the button-up from reaching the window behind
+    /// the overlay and opening a stray context menu.
+    pub fn right_up(&mut self) -> Response {
+        if std::mem::take(&mut self.right_pressed) {
+            Response::Cancel
+        } else {
+            Response::Ignored
+        }
+    }
+
     /// What finishing a selection does: the quick actions when they are on, else show the bar.
     fn selected_response(&self) -> Response {
         if self.instant && self.selected { Response::Quick } else { Response::Redraw }
     }
 
     pub fn key(&mut self, key: Key, mods: Mods) -> Response {
+        if self.right_pressed && key != Key::Escape {
+            return Response::Ignored;
+        }
         let step = if mods.ctrl { 10 } else { 1 };
         match key {
             Key::Escape => return Response::Cancel,
@@ -333,6 +370,7 @@ impl Selector {
         self.dragging = false;
         self.space = None;
         self.pressed = None;
+        self.right_pressed = false;
     }
 
     /// Space released: dragging goes back to moving the corner.
@@ -489,5 +527,82 @@ mod tests {
             assert_eq!(s.key(Key::Right, Mods::default()), Response::Ignored);
             assert_eq!(s.live(), None);
         }
+    }
+
+    #[test]
+    fn right_click_cancels_on_release_when_idle_or_selected() {
+        // A stray release without a matching press on the capture screen does not cancel.
+        let mut s = selector();
+        assert_eq!(s.right_up(), Response::Ignored);
+
+        // Idle hover: press arms cancel without redrawing, release cancels.
+        s.pointer_move((20, 20), None);
+        assert_eq!(s.right_down(), Response::Ignored);
+        assert_eq!(s.pointer_move((30, 30), None), Response::Ignored);
+        assert_eq!(s.pointer_down((30, 30), None), Response::Ignored);
+        assert_eq!(s.right_up(), Response::Cancel);
+        assert!(!s.right_pressed);
+
+        // Active selection: press arms cancel, non-Escape keys are ignored, release cancels.
+        let mut s = selector();
+        s.pointer_down((10, 10), None);
+        s.pointer_up((30, 20), None);
+        assert!(s.selected);
+        assert_eq!(s.right_down(), Response::Ignored);
+        assert_eq!(s.key(Key::Enter, Mods::default()), Response::Ignored);
+        assert_eq!(s.key(Key::Copy, Mods::default()), Response::Ignored);
+        assert_eq!(s.right_up(), Response::Cancel);
+
+        // Escape still cancels immediately while right button is held.
+        let mut s = selector();
+        assert_eq!(s.right_down(), Response::Ignored);
+        assert_eq!(s.key(Key::Escape, Mods::default()), Response::Cancel);
+    }
+
+    #[test]
+    fn right_click_aborts_in_progress_drag_and_action_press() {
+        // Mid-drag with quick actions on: right-down drops the drag so left-up cannot quick-capture.
+        let mut s = selector();
+        s.instant = true;
+        s.pointer_move((20, 20), None);
+        s.pointer_down((20, 20), None);
+        s.pointer_move((60, 50), None);
+        assert!(s.dragging);
+        assert_eq!(s.right_down(), Response::Redraw);
+        assert!(!s.dragging);
+        assert_eq!(s.live(), None);
+        assert_eq!(s.pointer_up((60, 50), None), Response::Ignored);
+        assert!(!s.selected);
+        assert_eq!(s.right_up(), Response::Cancel);
+
+        // Pressing an action bar button: right-down clears the button press so left-up cannot act.
+        let mut s = selector();
+        s.key(Key::Repeat, Mods::default());
+        assert_eq!(s.pointer_down((0, 0), Some(0)), Response::Redraw);
+        assert_eq!(s.pressed, Some(0));
+        assert_eq!(s.right_down(), Response::Redraw);
+        assert_eq!(s.pressed, None);
+        assert_eq!(s.pointer_up((0, 0), Some(0)), Response::Ignored);
+        assert_eq!(s.right_up(), Response::Cancel);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn retarget_preserves_right_press_across_outputs() {
+        let mut s = selector();
+        assert_eq!(s.right_down(), Response::Ignored);
+        s.retarget((120, 90), vec![[0, 0, 120, 90]], None, 3);
+        assert!(s.right_pressed);
+        assert_eq!(s.right_up(), Response::Cancel);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lost_capture_clears_right_press() {
+        let mut s = selector();
+        assert_eq!(s.right_down(), Response::Ignored);
+        s.lost_capture();
+        assert!(!s.right_pressed);
+        assert_eq!(s.right_up(), Response::Ignored);
     }
 }

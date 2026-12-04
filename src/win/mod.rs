@@ -563,7 +563,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     paint(hwnd, kind);
                     return 0;
                 }
-                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => {
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEMOVE => {
                     pointer(hwnd, msg, mouse(lp));
                     return 0;
                 }

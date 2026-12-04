@@ -534,6 +534,8 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay) -> Result<Outcome, Error> {
                     overlay.sel.pointer_up(p, hit)
                 }
             }
+            Event::ButtonPress(e) if e.detail == 3 => overlay.sel.right_down(),
+            Event::ButtonRelease(e) if e.detail == 3 => overlay.sel.right_up(),
             Event::KeyPress(e) | Event::KeyRelease(e) => {
                 let sym = keys.keysyms[usize::from(e.detail - min) * usize::from(keys.keysyms_per_keycode)];
                 overlay.key(xkeysym::Keysym::new(sym), e)
@@ -567,6 +569,55 @@ mod tests {
         assert_eq!(crop.as_raw(), &row.repeat(2));
         let sample = read_pixels(&c, pixmap, [3, 2, 4, 3])?;
         assert_eq!(sample.as_raw(), &[0xa0, 0xb0, 0xc0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an X server, run under xvfb-run"]
+    fn right_click_cancels_the_x11_overlay_on_release() -> Result<(), Error> {
+        let (c, screen) = x11rb::connect(None)?;
+        let root = c.setup().roots[screen].root;
+        let buffers = freeze(&c, screen, (0, 0), (160, 120), false)?;
+        let send_button = |response_type: u8, detail: u8, x: i16, y: i16| -> Result<(), Error> {
+            let mask = if response_type == BUTTON_PRESS_EVENT {
+                EventMask::BUTTON_PRESS
+            } else {
+                EventMask::BUTTON_RELEASE
+            };
+            c.send_event(
+                false,
+                buffers.window,
+                mask,
+                ButtonPressEvent {
+                    response_type,
+                    detail,
+                    sequence: 0,
+                    time: CURRENT_TIME,
+                    root,
+                    event: buffers.window,
+                    child: NONE,
+                    root_x: x,
+                    root_y: y,
+                    event_x: x,
+                    event_y: y,
+                    state: KeyButMask::default(),
+                    same_screen: true,
+                },
+            )?;
+            Ok(())
+        };
+        // A stray release is ignored; a left drag aborted by right-press + left-release + right-release cancels.
+        send_button(BUTTON_RELEASE_EVENT, 3, 20, 20)?;
+        send_button(BUTTON_PRESS_EVENT, 1, 20, 20)?;
+        send_button(BUTTON_PRESS_EVENT, 3, 60, 60)?;
+        send_button(BUTTON_RELEASE_EVENT, 1, 60, 60)?;
+        send_button(BUTTON_RELEASE_EVENT, 3, 60, 60)?;
+        c.flush()?;
+
+        let mut sel = Selector::new((160, 120), vec![[0, 0, 160, 120]], None, 3);
+        sel.instant = true;
+        let overlay = Overlay { scale: 1., quick: QuickActions { copy: true, save: false }, sel, buttons: Buttons::Labeled };
+        assert!(matches!(select(&buffers, overlay)?, Outcome::Cancel));
         Ok(())
     }
 }

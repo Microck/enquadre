@@ -182,6 +182,23 @@ define_class!(
             pointer(event, Phase::Up);
         }
 
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, _event: &NSEvent) {
+            if let Some(response) = with_open(|open| open.sel.right_down()) {
+                respond(response);
+            }
+        }
+
+        #[unsafe(method(rightMouseDragged:))]
+        fn right_mouse_dragged(&self, _event: &NSEvent) {}
+
+        #[unsafe(method(rightMouseUp:))]
+        fn right_mouse_up(&self, _event: &NSEvent) {
+            if let Some(response) = with_open(|open| open.sel.right_up()) {
+                respond(response);
+            }
+        }
+
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
             use NSEventModifierFlags as Flags;

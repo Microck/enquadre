@@ -12,7 +12,7 @@
 //!   raster and the output use different scales.
 //! A selection lives on the output where its drag started. Keys match the other platforms:
 //! Enter copies, Tab/Space work the buttons, R repeats the last region, Space while dragging
-//! moves it, arrows move it (Shift resizes, Ctrl steps 10 px), Escape cancels.
+//! moves it, arrows move it (Shift resizes, Ctrl steps 10 px), Escape or right-click cancels.
 
 use crate::{
     chrome::{self, Sprite},
@@ -885,10 +885,24 @@ impl KeyboardHandler for App {
 
 impl PointerHandler for App {
     fn pointer_frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+        const BTN_LEFT: u32 = 0x110;
+        const BTN_RIGHT: u32 = 0x111;
         for event in events {
             let Some(index) = self.screen_of(&event.surface) else {
                 continue;
             };
+            // Right-click cancels from any output without switching the active surface.
+            if let Some(response) = match event.kind {
+                PointerEventKind::Press { button: BTN_RIGHT, .. } => Some(self.sel.right_down()),
+                PointerEventKind::Release { button: BTN_RIGHT, .. } => Some(self.sel.right_up()),
+                _ => None,
+            } {
+                self.respond(response, false, qh);
+                if self.outcome.is_some() {
+                    return;
+                }
+                continue;
+            }
             let screen = &self.screens[index];
             let Some((w, h)) = screen.size else {
                 continue;
@@ -901,8 +915,10 @@ impl PointerHandler for App {
             // in progress stays on its own output).
             let switch = index != self.active
                 && match event.kind {
-                    PointerEventKind::Press { .. } => true,
-                    PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => !self.sel.dragging && !self.sel.selected,
+                    PointerEventKind::Press { button: BTN_LEFT, .. } => !self.sel.right_pressed,
+                    PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                        !self.sel.dragging && !self.sel.selected && !self.sel.right_pressed
+                    }
                     _ => false,
                 };
             if switch {
@@ -913,8 +929,8 @@ impl PointerHandler for App {
             let button = self.button_at(p);
             let response = match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => self.sel.pointer_move(p, button),
-                PointerEventKind::Press { button: 0x110, .. } => self.sel.pointer_down(p, button),
-                PointerEventKind::Release { button: 0x110, .. } => self.sel.pointer_up(p, button),
+                PointerEventKind::Press { button: BTN_LEFT, .. } => self.sel.pointer_down(p, button),
+                PointerEventKind::Release { button: BTN_LEFT, .. } => self.sel.pointer_up(p, button),
                 _ => Response::Ignored,
             };
             self.respond(response, switch, qh);

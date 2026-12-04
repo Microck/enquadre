@@ -590,19 +590,22 @@ pub(super) fn pointer(hwnd: HWND, phase: u32, p: Point) {
         let response = match phase {
             WM_LBUTTONDOWN => overlay.sel.pointer_down((p.0, p.1), button),
             WM_LBUTTONUP => overlay.sel.pointer_up((p.0, p.1), button),
+            WM_RBUTTONDOWN => overlay.sel.right_down(),
+            WM_RBUTTONUP => overlay.sel.right_up(),
             _ => overlay.sel.pointer_move((p.0, p.1), button),
         };
-        Some((response, Point(before.0, before.1)))
+        let captured = overlay.sel.dragging || overlay.sel.pressed.is_some() || overlay.sel.right_pressed;
+        Some((response, Point(before.0, before.1), captured))
     });
-    unsafe {
-        if phase == WM_LBUTTONDOWN {
-            SetCapture(hwnd);
+    if let Some((response, before, captured)) = event {
+        unsafe {
+            if matches!(phase, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && captured {
+                SetCapture(hwnd);
+            }
+            if matches!(phase, WM_LBUTTONUP | WM_RBUTTONUP) && !captured && GetCapture() == hwnd {
+                ReleaseCapture();
+            }
         }
-        if phase == WM_LBUTTONUP && GetCapture() == hwnd {
-            ReleaseCapture();
-        }
-    }
-    if let Some((response, before)) = event {
         respond(hwnd, response, before);
     }
 }
