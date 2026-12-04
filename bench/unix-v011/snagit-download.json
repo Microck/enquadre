@@ -1,0 +1,12 @@
+{
+  "tool": "Snagit",
+  "version": "13.1.2.7933",
+  "observed_date": "2026-12-04",
+  "url": "https://download.techsmith.com/snagit/enu/1312/snagit.exe",
+  "http_status": 200,
+  "bytes": 106232264,
+  "sha256": "551a2bff946d63e04092635d59d3992aff13fc1256ae3ca916588bc320b7566d",
+  "authenticode_status": "Valid",
+  "publisher": "TechSmith Corporation",
+  "timestamp_signer": "DigiCert SHA2 Timestamp Responder"
+}

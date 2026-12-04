@@ -243,6 +243,7 @@ pub fn capture(
     include_cursor: bool,
     quick: QuickActions,
     last_for: impl FnOnce(&str) -> Option<Rect>,
+    on_ready: impl FnOnce(),
 ) -> Result<(Outcome, (i32, i32), String), Error> {
     use x11rb::protocol::randr::ConnectionExt as _;
     let (c, index) = x11rb::connect(None)?;
@@ -278,7 +279,7 @@ pub fn capture(
     );
     sel.instant = quick.any();
     let overlay = Overlay { scale, quick, sel, buttons: Buttons::saved() };
-    let outcome = select(&buffers, overlay)?;
+    let outcome = select(&buffers, overlay, on_ready)?;
     let anchor = ((origin.0 as f32 / scale) as i32, (origin.1 as f32 / scale) as i32);
     Ok((outcome, anchor, name))
 }
@@ -471,7 +472,7 @@ fn freeze(
     Ok(buffers)
 }
 
-fn select(buffers: &Frame<'_>, mut overlay: Overlay) -> Result<Outcome, Error> {
+fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) -> Result<Outcome, Error> {
     let c = buffers.c;
     let min = c.setup().min_keycode;
     let keys = c.get_keyboard_mapping(min, c.setup().max_keycode - min + 1)?.reply()?;
@@ -480,14 +481,22 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay) -> Result<Outcome, Error> {
     crate::trace("x11-selector-ready");
     buffers.draw(&overlay)?;
     c.change_window_attributes(buffers.window, &ChangeWindowAttributesAux::new().background_pixmap(buffers.frame))?;
+    c.flush()?;
+    on_ready();
     let mut response = Response::Ignored;
     let mut pending = None;
+    let mut crop: Option<(Rect, image::RgbaImage)> = None;
     loop {
         match response {
             Response::Cancel => return Ok(Outcome::Cancel),
             Response::Quick | Response::Done(_) => {
+                crate::trace("selection-finished");
                 let r = overlay.sel.rect();
-                let image = read_pixels(c, buffers.argb, r)?;
+                let image = match crop.take() {
+                    Some((rect, image)) if rect == r => image,
+                    _ => read_pixels(c, buffers.argb, r)?,
+                };
+                crate::trace("crop-finished");
                 return Ok(match response {
                     Response::Done(Action::Copy) => Outcome::Copy(image, r),
                     Response::Done(Action::Save) => Outcome::Save(image, r),
@@ -497,6 +506,16 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay) -> Result<Outcome, Error> {
             }
             Response::Cursor | Response::Redraw => {
                 buffers.draw(&overlay)?;
+                // The frozen pixmap is immutable. Read settled selections while the
+                // action bar is visible, keeping Edit/Copy/Save free of X11 readback.
+                if overlay.sel.selected {
+                    let rect = overlay.sel.rect();
+                    if crop.as_ref().map(|(r, _)| *r) != Some(rect) {
+                        crop = Some((rect, read_pixels(c, buffers.argb, rect)?));
+                    }
+                } else {
+                    crop = None;
+                }
             }
             Response::Ignored => {}
         }

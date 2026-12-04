@@ -1,12 +1,10 @@
 use std::{
     cell::{Ref, RefCell, RefMut},
-    ffi::c_void,
     ptr::NonNull,
     rc::Rc,
     sync::Arc,
 };
 
-use blade_graphics as gpu;
 use collections::HashMap;
 use futures::channel::oneshot::Receiver;
 
@@ -34,7 +32,7 @@ use crate::{
     Capslock,
     platform::{
         PlatformAtlas, PlatformInputHandler, PlatformWindow,
-        blade::{BladeContext, BladeRenderer, BladeSurfaceConfig},
+        linux::software::{SoftwareRenderer, Surface},
         linux::wayland::{display::WaylandDisplay, serial::SerialKind},
     },
 };
@@ -51,26 +49,6 @@ pub(crate) struct Callbacks {
     should_close: Option<Box<dyn FnMut() -> bool>>,
     close: Option<Box<dyn FnOnce()>>,
     appearance_changed: Option<Box<dyn FnMut()>>,
-}
-
-struct RawWindow {
-    window: *mut c_void,
-    display: *mut c_void,
-}
-
-impl rwh::HasWindowHandle for RawWindow {
-    fn window_handle(&self) -> Result<rwh::WindowHandle<'_>, rwh::HandleError> {
-        let window = NonNull::new(self.window).unwrap();
-        let handle = rwh::WaylandWindowHandle::new(window);
-        Ok(unsafe { rwh::WindowHandle::borrow_raw(handle.into()) })
-    }
-}
-impl rwh::HasDisplayHandle for RawWindow {
-    fn display_handle(&self) -> Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
-        let display = NonNull::new(self.display).unwrap();
-        let handle = rwh::WaylandDisplayHandle::new(display);
-        Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
-    }
 }
 
 #[derive(Debug)]
@@ -95,7 +73,7 @@ pub struct WaylandWindowState {
     outputs: HashMap<ObjectId, Output>,
     display: Option<(ObjectId, Output)>,
     globals: Globals,
-    renderer: BladeRenderer,
+    renderer: SoftwareRenderer,
     bounds: Bounds<Pixels>,
     scale: f32,
     input_handler: Option<PlatformInputHandler>,
@@ -133,29 +111,14 @@ impl WaylandWindowState {
         viewport: Option<wp_viewport::WpViewport>,
         client: WaylandClientStatePtr,
         globals: Globals,
-        gpu_context: &BladeContext,
         options: WindowParams,
     ) -> anyhow::Result<Self> {
-        let renderer = {
-            let raw_window = RawWindow {
-                window: surface.id().as_ptr().cast::<c_void>(),
-                display: surface
-                    .backend()
-                    .upgrade()
-                    .unwrap()
-                    .display_ptr()
-                    .cast::<c_void>(),
-            };
-            let config = BladeSurfaceConfig {
-                size: gpu::Extent {
-                    width: options.bounds.size.width.0 as u32,
-                    height: options.bounds.size.height.0 as u32,
-                    depth: 1,
-                },
-                transparent: true,
-            };
-            BladeRenderer::new(gpu_context, &raw_window, config)?
-        };
+        let renderer = SoftwareRenderer::new(
+            Surface::wayland(globals.clone(), surface.clone()),
+            size(crate::DevicePixels(options.bounds.size.width.0 as i32),
+                 crate::DevicePixels(options.bounds.size.height.0 as i32)),
+            true,
+        );
 
         Ok(Self {
             xdg_surface,
@@ -236,7 +199,6 @@ impl Drop for WaylandWindow {
         let surface_id = state.surface.id();
         let client = state.client.clone();
 
-        state.renderer.destroy();
         if let Some(decoration) = &state.decoration {
             decoration.destroy();
         }
@@ -275,7 +237,6 @@ impl WaylandWindow {
     pub fn new(
         handle: AnyWindowHandle,
         globals: Globals,
-        gpu_context: &BladeContext,
         client: WaylandClientStatePtr,
         params: WindowParams,
         appearance: WindowAppearance,
@@ -323,7 +284,6 @@ impl WaylandWindow {
                 viewport,
                 client,
                 globals,
-                gpu_context,
                 params,
             )?)),
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
@@ -1101,8 +1061,8 @@ impl PlatformWindow for WaylandWindow {
 
 fn update_window(mut state: RefMut<WaylandWindowState>) {
     let opaque = !state.is_transparent();
-
     state.renderer.update_transparency(!opaque);
+
     let mut opaque_area = state.window_bounds.map(|v| v.0 as i32);
     opaque_area.inset(state.inset().0 as i32);
 

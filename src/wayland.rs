@@ -695,6 +695,8 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
     app.sel.instant = quick.any();
     app.quick = quick;
     app.activate(0);
+    let mut editor = None;
+    let mut prepared = quick.any();
     while app.outcome.is_none() {
         queue.blocking_dispatch(&mut app).map_err(|e| e.to_string())?;
         if app.outcome.is_some() {
@@ -708,6 +710,11 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
                 app.draw(index, &qh);
             }
         }
+        if !prepared && app.screens.iter().any(|screen| screen.waiting) {
+            conn.flush().map_err(|e| e.to_string())?;
+            editor = super::unix::PreparedChild::start("--editor");
+            prepared = true;
+        }
     }
     // Unmap the capture screen before acting, so a dialog or editor isn't hidden behind it.
     for screen in app.screens.drain(..) {
@@ -719,11 +726,18 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
     // Free the capture slot now, so an editor or save dialog left open doesn't block
     // the next shortcut press.
     super::unix::selection_finished();
+    if !matches!(app.outcome, Some(Some(Outcome::Edit(..)))) {
+        drop(editor.take());
+    }
     match app.outcome.take().flatten() {
         None => {}
         Some(Outcome::Copy(image)) => super::unix::copy_and_hold(super::unix::Clip::Image(image)),
         Some(Outcome::Save(image)) => super::unix::hand_to("--save", image, (0, 0)),
-        Some(Outcome::Edit(image, anchor)) => super::unix::hand_to("--editor", image, anchor),
+        Some(Outcome::Edit(image, anchor)) => {
+            if let Some(editor) = editor {
+                editor.send(image, anchor);
+            }
+        }
         Some(Outcome::Quick(image, quick)) => super::unix::quick_finish(image, quick),
     }
     Ok(())

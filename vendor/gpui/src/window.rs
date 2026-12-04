@@ -1202,7 +1202,9 @@ impl Window {
             platform_window.set_app_id(&app_id);
         }
 
-        platform_window.map_window().unwrap();
+        if show {
+            platform_window.map_window()?;
+        }
 
         Ok(Window {
             handle,
@@ -1692,6 +1694,11 @@ impl Window {
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);
+    }
+
+    /// Positions and reveals an existing hidden window on platforms that support placement.
+    pub fn show_at(&mut self, bounds: Bounds<Pixels>) -> Result<()> {
+        self.platform_window.show_at(bounds)
     }
 
     /// Returns whether or not the window is currently fullscreen

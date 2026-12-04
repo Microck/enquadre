@@ -30,13 +30,13 @@ turn on **quick copy** or **quick save** in settings to finish on mouse release 
 
 ## benchmarks
 
-measured with default settings on one machine per platform. windows uses the 0.1.11 candidate. macos and linux use 0.1.9. see [benchmarks](https://enquadre.micr.dev/benchmarks/) for all 13 windows tools, methodology, and raw runs.
+measured with default settings on one machine per platform. windows uses the 0.1.11 candidate. macos and linux use the verified 4 december performance candidate. see [benchmarks](https://enquadre.micr.dev/benchmarks/) for all 13 windows tools, methodology, and raw runs.
 
 | platform | capture | first press | idle ram | download | next fastest / lightest |
 | --- | --- | --- | --- | --- | --- |
 | windows | **59.3 ms** | **89.2 ms** | **1.2 MiB** | **1.87 MB** | ksnip (`120.6 ms`) / snow shot (`5.4 MiB`) |
-| macos | **45.3 ms** | **81.8 ms** | **12.2 MiB** | **2.0 MB** | shottr (`53.3 ms`) / cleanshot x (`54.0 MiB`) |
-| linux | **67.6 ms** | **98.2 ms** | **6.9 MiB** | **4.0 MB** | ksnip (`137.4 ms`) / flameshot (`25.9 MiB`) |
+| macos | **37.2 ms** | **65.4 ms** | **13.3 MiB** | **2.0 MB** | shottr (`53.3 ms`) / cleanshot x (`54.0 MiB`) |
+| linux | **60.25 ms** | **87.0 ms** | **6.5 MiB** | **3.68 MB** | ksnip (`137.4 ms`) / flameshot (`25.9 MiB`) |
 
 ## why it stays light
 
