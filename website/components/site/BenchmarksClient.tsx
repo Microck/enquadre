@@ -74,7 +74,6 @@ function getRaceEntries(platform: PlatformKey, compact: boolean): RaceEntry[] {
 function useHeightTween<T extends HTMLElement>(key: unknown) {
   const ref = useRef<T>(null);
   const fromHeight = useRef<number | null>(null);
-  const tween = useRef<Animation | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -82,24 +81,28 @@ function useHeightTween<T extends HTMLElement>(key: unknown) {
     fromHeight.current = null;
     if (!el || from === null) return;
 
-    // Cancel a tween still running from a quick earlier click; `from` already holds the
-    // height it had reached, so the new tween picks up from there.
-    tween.current?.cancel();
     const to = el.offsetHeight;
     if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    // Clip while the box is shorter than its content, so rows don't spill over the caption.
-    el.style.overflow = 'clip';
+    // Clip only vertically while the box is shorter than its content so rows don't spill over
+    // the caption or next section; `.table-scroll` intentionally bleeds 0.5rem past this box
+    // horizontally for the highlighted row's rounded padding.
+    el.style.overflowY = 'clip';
     const animation = el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
       duration: 250,
       easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
     });
-    tween.current = animation;
-    animation.onfinish = animation.oncancel = () => {
-      if (tween.current === animation) {
-        el.style.overflow = '';
-        tween.current = null;
-      }
+    let active = true;
+    const clear = () => {
+      if (!active) return;
+      active = false;
+      el.style.overflowY = '';
+    };
+    animation.onfinish = clear;
+    animation.oncancel = clear;
+    return () => {
+      clear();
+      animation.cancel();
     };
   }, [key]);
 
