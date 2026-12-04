@@ -22,6 +22,16 @@ pub fn command() -> Option<String> {
     crate::settings::load().after.filter(|c| !c.trim().is_empty())
 }
 
+/// Formats an after-capture failure with a concrete next step for desktop notifications.
+pub fn failure_message(error: &str) -> String {
+    let detail = error.trim().trim_end_matches('.');
+    if detail.is_empty() {
+        "After-capture command failed. Check the After capture command in Settings.".to_owned()
+    } else {
+        format!("After-capture command failed: {detail}. Check the After capture command in Settings.")
+    }
+}
+
 /// Runs `command` on a copied image, keeping its own temporary PNG until the command exits.
 pub fn run_on_image(command: &str, image: &RgbaImage) -> Result<Option<String>, String> {
     static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(0);
@@ -147,5 +157,21 @@ mod tests {
         let outcome = run_on_image(check, &image);
         assert_eq!(outcome, Ok(Some("https://example.com/x.png".to_owned())));
         assert!(run("exit 3", Path::new("/nonexistent")).is_err());
+    }
+
+    #[test]
+    fn failure_message_states_what_failed_and_what_to_check() {
+        assert_eq!(
+            failure_message("upload failed"),
+            "After-capture command failed: upload failed. Check the After capture command in Settings."
+        );
+        assert_eq!(
+            failure_message("curl timed out."),
+            "After-capture command failed: curl timed out. Check the After capture command in Settings."
+        );
+        assert_eq!(
+            failure_message("   "),
+            "After-capture command failed. Check the After capture command in Settings."
+        );
     }
 }

@@ -50,6 +50,8 @@ pub enum Launch {
     Editor,
     Open,
     File(PathBuf),
+    #[cfg(target_os = "linux")]
+    HoldClipboard,
 }
 
 /// Cinnamon reserves Super shortcuts. Ctrl+Shift+F9 avoids its desklets binding.
@@ -138,6 +140,8 @@ pub fn run(launch: Launch) {
             }
             Err(error) => eprintln!("Could not open {}: {error}", path.display()),
         },
+        #[cfg(target_os = "linux")]
+        Launch::HoldClipboard => run_hold_clipboard(),
     }
 }
 
@@ -721,7 +725,7 @@ fn after_capture(
     match run(&command) {
         Ok(Some(link)) => deliver(&link),
         Ok(None) => {}
-        Err(error) => notify(&format!("After-capture command failed: {error}")),
+        Err(error) => notify(&crate::after::failure_message(&error)),
     }
 }
 
@@ -1832,7 +1836,7 @@ struct StandaloneAfter {
 struct StandaloneAfterWorker {
     generation: u64,
     handle: std::thread::JoinHandle<()>,
-    /// Printed link awaiting delivery to GPUI's clipboard by either the live task or quit hook.
+    /// Printed link awaiting clipboard delivery by either the live task or quit hook.
     pending_link: Arc<Mutex<Option<String>>>,
 }
 
@@ -1904,8 +1908,89 @@ impl StandaloneAfter {
 
 static STANDALONE_AFTER: StandaloneAfter = StandaloneAfter::new();
 
-/// Runs the after-capture command off the UI thread for a standalone editor and writes any link
-/// it prints to GPUI's clipboard. Copy passes the generation it already claimed; Save passes
+/// `--hold-clipboard` (Linux): reads UTF-8 text from stdin, publishes it through `arboard`
+/// (Wayland data-control / X11, independent of window focus), signals readiness on stdout, and
+/// serves clipboard requests until another app replaces the selection.
+#[cfg(target_os = "linux")]
+fn run_hold_clipboard() {
+    use arboard::SetExtLinux;
+    use std::io::{Read, Write};
+
+    let mut text = String::new();
+    if std::io::stdin().read_to_string(&mut text).is_err() || text.is_empty() {
+        return;
+    }
+    let Ok(mut clipboard) = arboard::Clipboard::new() else {
+        return;
+    };
+    if clipboard.set().text(&text).is_err() {
+        return;
+    }
+    let _ = std::io::stdout().write_all(b"1");
+    let _ = std::io::stdout().flush();
+    let _ = clipboard.set().wait().text(text);
+}
+
+/// Spawns a detached `--hold-clipboard` helper on Linux so an after-capture link is published
+/// even after the standalone editor loses focus or closes, without keeping the GPUI process alive.
+#[cfg(target_os = "linux")]
+fn hold_clipboard_text(text: &str) -> bool {
+    use std::io::{Read, Write};
+
+    static HOLDERS: Mutex<Vec<Child>> = Mutex::new(Vec::new());
+
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Ok(mut child) = Command::new(exe)
+        .arg("--hold-clipboard")
+        .env_remove(REPORT_FD_ENV)
+        .env_remove("ENQUADRE_CAPTURE_DELAY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let wrote = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+    if !wrote {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    }
+    let ready = child
+        .stdout
+        .take()
+        .is_some_and(|mut stdout| stdout.read_exact(&mut [0u8; 1]).is_ok());
+    if !ready {
+        let _ = child.wait();
+        return false;
+    }
+    let mut holders = HOLDERS.lock().unwrap();
+    holders.retain_mut(|holder| matches!(holder.try_wait(), Ok(None)));
+    holders.push(child);
+    true
+}
+
+/// Publishes an after-capture link from a standalone editor. On Linux, GPUI's Wayland clipboard
+/// ignores writes once the editor loses focus or closes and any in-process selection dies on exit,
+/// so a detached `arboard` helper owns the selection until another app replaces it (falling back
+/// to GPUI's clipboard if `arboard` is unavailable). On macOS, GPUI writes to `NSPasteboard`,
+/// which requires no focus and persists after exit.
+fn deliver_standalone_link(link: String, cx: &mut gpui::App) {
+    #[cfg(target_os = "linux")]
+    if hold_clipboard_text(&link) {
+        return;
+    }
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+}
+
+/// Runs the after-capture command off the UI thread for a standalone editor and publishes any
+/// link it prints to the clipboard. Copy passes the generation it already claimed; Save passes
 /// `None` so it claims a generation only when a command is configured.
 fn standalone_after_capture(
     cx: &mut gpui::App,
@@ -1916,7 +2001,7 @@ fn standalone_after_capture(
         return;
     };
     let (generation, pending_link, done_rx) = STANDALONE_AFTER.spawn(command, generation, run, |error| {
-        notify(&format!("After-capture command failed: {error}"));
+        notify(&crate::after::failure_message(&error));
     });
     cx.spawn(async move |cx| {
         if done_rx.recv().await.is_err() {
@@ -1924,7 +2009,7 @@ fn standalone_after_capture(
         }
         let _ = cx.update(|cx| {
             if let Some(link) = STANDALONE_AFTER.take_if_current(generation, &pending_link) {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                deliver_standalone_link(link, cx);
             }
         });
     })
@@ -2073,7 +2158,7 @@ fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
         if !reports_to_tray() {
             cx.on_app_quit(|cx| {
                 if let Some(link) = STANDALONE_AFTER.finish_all() {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                    deliver_standalone_link(link, cx);
                 }
                 async {}
             })

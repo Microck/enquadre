@@ -137,6 +137,8 @@ fn main() {
             Some("--save") => unix::Launch::Save,
             Some("--editor") => unix::Launch::Editor,
             Some("--open") => unix::Launch::Open,
+            #[cfg(target_os = "linux")]
+            Some("--hold-clipboard") => unix::Launch::HoldClipboard,
             Some("--settings") => return settings_ui::run(),
             Some("--welcome") => return welcome::run(),
             Some("--preview") => {
