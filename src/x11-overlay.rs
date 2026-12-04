@@ -636,7 +636,7 @@ mod tests {
         let mut sel = Selector::new((160, 120), vec![[0, 0, 160, 120]], None, 3);
         sel.instant = true;
         let overlay = Overlay { scale: 1., quick: QuickActions { copy: true, save: false }, sel, buttons: Buttons::Labeled };
-        assert!(matches!(select(&buffers, overlay)?, Outcome::Cancel));
+        assert!(matches!(select(&buffers, overlay, || {})?, Outcome::Cancel));
         Ok(())
     }
 }
