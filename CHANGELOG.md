@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 0.1.13
+
+- Fixed rebinding the capture shortcut to shifted digit combinations (such as Cmd+Shift+1 or Ctrl+Shift+1) in Settings across keyboard layouts on Windows, macOS and Linux.
+- Added an opt-in `--debug` (or `--debug=<path>`) launch flag that writes a JSONL timing trace of captures, slow frames, editor opens, exports and OCR for diagnosing lag. Without the flag, debug logging stays off with no background thread or files.
+
 ### 0.1.12
 
 - Editors open faster on macOS and Linux by preparing their windows while you select a region.
