@@ -746,20 +746,23 @@ impl Render for SettingsView {
                 ))
             })
             .when_some(crate::paddle::package(), |view, package| {
-                let selected = s.ocr_engine.unwrap_or(OcrEngine::System);
                 let installed = package.installed();
                 let mut ocr = div().flex().flex_col().gap(px(4.)).child(
                     Self::row("Text recognition").child(self.segments(
-                        selected,
+                        s.ocr_engine,
                         [
-                            ("ocr-system", system_ocr_label(), OcrEngine::System),
-                            ("ocr-paddle", "PaddleOCR", OcrEngine::Paddle),
+                            ("ocr-system", system_ocr_label(), Some(OcrEngine::System)),
+                            ("ocr-paddle", "PaddleOCR", Some(OcrEngine::Paddle)),
                         ],
-                        |this, engine, _, cx| this.select_ocr(engine, cx),
+                        |this, engine, _, cx| {
+                            if let Some(engine) = engine {
+                                this.select_ocr(engine, cx);
+                            }
+                        },
                         cx,
                     )),
                 );
-                if selected == OcrEngine::Paddle {
+                if s.ocr_engine == Some(OcrEngine::Paddle) {
                     let status: Option<(SharedString, u32, Option<&'static str>)> = match &self.paddle_status {
                         PaddleStatus::Downloading => Some(("Downloading PaddleOCR...".into(), SUBTLE, None)),
                         PaddleStatus::Installed => Some(("PaddleOCR is ready.".into(), SUBTLE, None)),
