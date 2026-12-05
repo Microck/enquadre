@@ -429,10 +429,10 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.saved;
         let quality = s.quality;
-        // The save dialog opens here; each save also moves it to the folder used. Without one,
-        // Linux and macOS start in Pictures and Windows lets its dialog pick.
+        // Without a chosen folder, direct saves go to Pictures on every platform; Windows lets
+        // its dialog pick its own starting folder when Ask where to save is on.
         let folder: SharedString = s.folder.as_ref().map_or_else(
-            || if cfg!(windows) { "Windows default".into() } else { "Pictures".into() },
+            || if cfg!(windows) && s.ask_save { "Windows default".into() } else { "Pictures".into() },
             |f| f.display().to_string().into(),
         );
         let typing = self.command_focus.is_focused(window);
@@ -481,6 +481,24 @@ impl Render for SettingsView {
             .child(self.toggle("icon-only", "Icon-only buttons", s.icon_only, |s| s.icon_only = !s.icon_only, cx));
 
         let saving = Self::section("Saving")
+            .child(self.toggle("ask-save", "Ask where to save", s.ask_save, |s| s.ask_save = !s.ask_save, cx))
+            .child(
+                Self::row("Save folder").gap(px(12.)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .min_w_0()
+                        .child(div().min_w_0().truncate().text_color(rgb(SUBTLE)).text_size(px(13.)).child(folder))
+                        .child(
+                            Self::small_button("folder")
+                                .flex_none()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("Change")
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                        ),
+                ),
+            )
             .child(
                 Self::row("JPEG quality").child(
                     div()
@@ -500,23 +518,6 @@ impl Render for SettingsView {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.change(|s| s.quality = (s.quality + 5).min(100), cx)
                                 })),
-                        ),
-                ),
-            )
-            .child(
-                Self::row("Save dialog opens in").gap(px(12.)).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .min_w_0()
-                        .child(div().min_w_0().truncate().text_color(rgb(SUBTLE)).text_size(px(13.)).child(folder))
-                        .child(
-                            Self::small_button("folder")
-                                .flex_none()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child("Change")
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
                         ),
                 ),
             );

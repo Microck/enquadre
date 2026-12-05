@@ -626,7 +626,13 @@ fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor
         Outcome::Cancel => {}
         Outcome::Copy(image, _) => on_copy(Clip::Image(image), false),
         Outcome::Quick(image, _, quick) => quick_finish(image, quick),
-        Outcome::Save(image, _) => hand_to("--save", image, anchor),
+        Outcome::Save(image, _) => {
+            if settings::load().ask_save {
+                hand_to("--save", image, anchor);
+            } else {
+                direct_save(image);
+            }
+        }
         Outcome::Edit(image, _) => {
             if let Some(editor) = editor {
                 editor.send(image, anchor);
@@ -801,30 +807,49 @@ fn reveal(path: &Path) {
     }
 }
 
-/// Saves `image` as a timestamped PNG in the save folder, without a dialog (quick save).
-fn quick_save(image: &RgbaImage) -> Result<PathBuf, String> {
-    let folder = settings::load().save_folder();
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let path = save_new_png(image, &folder, &format!("Enquadre {}", chrono_name()))?;
+/// Saves `image` as a timestamped file in the configured save folder, without a dialog.
+fn save_to_folder(image: &RgbaImage, format: Format) -> Result<PathBuf, String> {
+    let saved = settings::load();
+    let folder = saved.save_folder();
+    let path = render::save_new(
+        image,
+        &folder,
+        &format!("Enquadre {}", chrono_name()),
+        format,
+        saved.quality,
+    )
+    .map_err(|e| format!("{}: {e}", folder.display()))?;
     settings::saved(&path);
     Ok(path)
 }
 
-fn save_new_png(image: &RgbaImage, folder: &Path, stem: &str) -> Result<PathBuf, String> {
-    loop {
-        let path = crate::protocol::free_path(folder, stem);
-        let mut file = match std::fs::File::create_new(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.to_string()),
-        };
-        if let Err(error) = crate::render::write_png(image, &mut file) {
-            drop(file);
-            let _ = std::fs::remove_file(&path);
-            return Err(error.to_string());
+/// Saves `image` as a timestamped PNG in the save folder, without a dialog (quick save).
+fn quick_save(image: &RgbaImage) -> Result<PathBuf, String> {
+    save_to_folder(image, Format::Png)
+}
+
+/// Saves a capture directly to the configured save folder without opening a dialog, notifying
+/// and running any after-capture command.
+pub(crate) fn direct_save(image: RgbaImage) {
+    match save_to_folder(&image, Format::Png) {
+        Ok(path) => {
+            notify(&format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
+            if reports_to_tray() {
+                report(Report::Saved(path.to_string_lossy().into_owned()));
+            } else {
+                after_capture(
+                    |command| crate::after::run(command, &path),
+                    |link| copy_and_hold(Clip::Text(link.to_owned())),
+                );
+            }
         }
-        return Ok(path);
+        Err(error) => notify(&format!("Could not save the capture. {error}")),
     }
+}
+
+#[cfg(test)]
+fn save_new_png(image: &RgbaImage, folder: &Path, stem: &str) -> Result<PathBuf, String> {
+    render::save_new(image, folder, stem, Format::Png, 92).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -2741,9 +2766,9 @@ fn standalone_after_capture(
 /// Saving asks with the platform dialog.
 fn hooks() -> editor_ui::Hooks {
     editor_ui::Hooks {
-        output: Rc::new(|image, format, _, cx| match format {
-            None => copy_from_child(Clip::Image(image), cx),
-            Some(format) => {
+        output: Rc::new(|image, output, _, cx| match output {
+            editor_ui::Output::Copy => copy_from_child(Clip::Image(image), cx),
+            editor_ui::Output::Save { format, ask: true } => {
                 save_with_dialog(image, format, cx, |saved, cx| {
                     if let Some(path) = saved
                         && !reports_to_tray()
@@ -2757,6 +2782,22 @@ fn hooks() -> editor_ui::Hooks {
                 });
                 true
             }
+            editor_ui::Output::Save { format, ask: false } => match save_to_folder(&image, format) {
+                Ok(path) => {
+                    if reports_to_tray() {
+                        report(Report::Saved(path.to_string_lossy().into_owned()));
+                    } else {
+                        standalone_after_capture(cx, None, move |command| {
+                            crate::after::run(command, &path)
+                        });
+                    }
+                    true
+                }
+                Err(error) => {
+                    notify(&format!("Could not save the image. {error}"));
+                    false
+                }
+            },
         }),
         // Unix clipboard failures are announced by the tray (or by `deliver_copy`) themselves.
         copy_text: Rc::new(|text, cx| copy_from_child(Clip::Text(text), cx)),

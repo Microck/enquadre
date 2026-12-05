@@ -75,12 +75,17 @@ pub fn file_name(path: &std::path::Path) -> String {
     path.file_name().map_or_else(|| CAPTURE.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-/// The first "stem.png", "stem (2).png", ... in `folder` that is free. A dangling symlink
+/// The first "stem.png", "stem (2).png", ... in `folder` that is free.
+pub fn free_path(folder: &std::path::Path, stem: &str) -> std::path::PathBuf {
+    free_path_with_ext(folder, stem, "png")
+}
+
+/// The first "stem.<ext>", "stem (2).<ext>", ... in `folder` that is free. A dangling symlink
 /// counts as taken. Callers still create the file with `create_new`, because another save can
 /// take the name between this check and the write; on that error they ask again.
-pub fn free_path(folder: &std::path::Path, stem: &str) -> std::path::PathBuf {
+pub fn free_path_with_ext(folder: &std::path::Path, stem: &str, ext: &str) -> std::path::PathBuf {
     (1..)
-        .map(|n| folder.join(if n == 1 { format!("{stem}.png") } else { format!("{stem} ({n}).png") }))
+        .map(|n| folder.join(if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") }))
         .find(|path| std::fs::symlink_metadata(path).is_err())
         .expect("an unbounded range always finds a free name")
 }
@@ -224,6 +229,9 @@ mod tests {
         std::fs::write(folder.join("shot.png"), b"").unwrap();
         std::fs::write(folder.join("shot (2).png"), b"").unwrap();
         assert_eq!(free_path(&folder, "shot"), folder.join("shot (3).png"));
+        assert_eq!(free_path_with_ext(&folder, "shot", "jpg"), folder.join("shot.jpg"));
+        std::fs::write(folder.join("shot.jpg"), b"").unwrap();
+        assert_eq!(free_path_with_ext(&folder, "shot", "jpg"), folder.join("shot (2).jpg"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

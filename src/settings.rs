@@ -23,8 +23,10 @@ pub struct Settings {
     pub icon_only: bool,
     /// JPEG quality, 1 to 100. WebP is always lossless and PNG has no quality.
     pub quality: u8,
-    /// Folder of the last save, where the next save dialog opens.
+    /// Default save folder, or the folder of the last dialog save when `ask_save` is on.
     pub folder: Option<PathBuf>,
+    /// Ask where to save with a dialog; when false, Save writes directly to `save_folder()`.
+    pub ask_save: bool,
     /// The editor's last tool, colors and sizes (`editor_ui::Prefs`), stored opaquely.
     pub editor: Option<String>,
     /// Which shortcut copies as soon as a selection is made, skipping the action bar.
@@ -112,22 +114,51 @@ impl Settings {
         }
     }
 
-    /// Where saves without a dialog go: the folder of the last save, else Pictures.
+    /// Configured save folder with a leading `~` expanded, if one is set.
+    pub fn configured_folder(&self) -> Option<PathBuf> {
+        self.folder.as_deref().map(|folder| expand_tilde(folder, &home_dir()))
+    }
+
+    /// Where saves without a dialog go: the configured folder (with `~` expanded), else Pictures.
     pub fn save_folder(&self) -> PathBuf {
-        self.folder.clone().unwrap_or_else(|| {
-            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
-            PathBuf::from(home).join("Pictures")
-        })
+        self.configured_folder().unwrap_or_else(|| home_dir().join("Pictures"))
     }
 }
 
-/// Records a finished save: its folder for the next save dialog, and the file for Show last
-/// saved file. A failure here isn't worth bothering the user about.
-pub fn saved(path: &std::path::Path) {
-    let _ = update(|saved| {
+fn home_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default())
+}
+
+fn expand_tilde(path: &std::path::Path, home: &std::path::Path) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if raw == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return home.join(rest);
+    }
+    #[cfg(windows)]
+    if let Some(rest) = raw.strip_prefix("~\\") {
+        return home.join(rest);
+    }
+    path.to_path_buf()
+}
+
+fn record_saved(saved: &mut Settings, path: &std::path::Path) {
+    // Only dialog saves remember the last folder used; when ask_save is off, folder is the
+    // fixed default save location and a one-off Save As dialog should not overwrite it.
+    if saved.ask_save {
         saved.folder = path.parent().map(|folder| folder.to_owned());
-        saved.last_save = Some(path.to_owned());
-    });
+    }
+    saved.last_save = Some(path.to_owned());
+}
+
+/// Records a finished save: its folder for the next save dialog (when `ask_save` is on), and
+/// the file for Show last saved file. A failure here isn't worth bothering the user about.
+pub fn saved(path: &std::path::Path) {
+    let _ = update(|saved| record_saved(saved, path));
 }
 
 impl Default for Settings {
@@ -141,6 +172,7 @@ impl Default for Settings {
             icon_only: false,
             quality: 92,
             folder: None,
+            ask_save: true,
             editor: None,
             region: None,
             after: None,
@@ -228,6 +260,7 @@ fn parse(text: &str) -> Settings {
                 }
             }
             "folder" if !value.is_empty() => settings.folder = Some(value.into()),
+            "ask-save" => settings.ask_save = value == "on",
             "editor" if !value.is_empty() => settings.editor = Some(value.to_owned()),
             "quick-copy" => settings.quick_copy = parse_quick(value),
             "quick-save" => settings.quick_save = parse_quick(value),
@@ -313,6 +346,7 @@ fn format(settings: &Settings) -> String {
     if let Some(folder) = &settings.folder {
         text += &format!("folder {}\n", folder.display());
     }
+    text += &format!("ask-save {}\n", if settings.ask_save { "on" } else { "off" });
     if let Some(after) = &settings.after {
         text += &format!("after {after}\n");
     }
@@ -350,6 +384,7 @@ mod tests {
             icon_only: true,
             quality: 80,
             folder: Some(r"C:\Users\me\Pictures\Shots and more".into()),
+            ask_save: false,
             editor: Some("tool=4 color=ff3b30".into()),
             region: Some(("DP-1".into(), [1, 2, 300, 400])),
             after: Some("curl -F file=@{file} https://example.com".into()),
@@ -411,6 +446,60 @@ mod tests {
         let formatted = format(&enabled);
         assert!(formatted.contains("dock-icon on\n"));
         assert!(parse(&formatted).dock_icon);
+    }
+
+    #[test]
+    fn ask_save_defaults_to_on_when_missing() {
+        assert!(Settings::default().ask_save);
+        assert!(parse("").ask_save);
+        assert!(parse("snap on\nquick-copy off\n").ask_save);
+        assert!(format(&Settings::default()).contains("ask-save on\n"));
+    }
+
+    #[test]
+    fn ask_save_parses_on_and_off() {
+        assert!(parse("ask-save on").ask_save);
+        assert!(!parse("ask-save off").ask_save);
+        assert!(parse("ask-save off\nask-save on").ask_save);
+        assert!(!parse("ask-save yes").ask_save);
+
+        let disabled = Settings { ask_save: false, ..Settings::default() };
+        let formatted = format(&disabled);
+        assert!(formatted.contains("ask-save off\n"));
+        assert!(!parse(&formatted).ask_save);
+    }
+
+    #[test]
+    fn expand_tilde_resolves_home_prefix() {
+        let home = std::path::Path::new("/home/vlad");
+        assert_eq!(expand_tilde(std::path::Path::new("~"), home), PathBuf::from("/home/vlad"));
+        assert_eq!(
+            expand_tilde(std::path::Path::new("~/Pictures/Enquadre"), home),
+            PathBuf::from("/home/vlad/Pictures/Enquadre")
+        );
+        assert_eq!(
+            expand_tilde(std::path::Path::new("/tmp/shots"), home),
+            PathBuf::from("/tmp/shots")
+        );
+    }
+
+    #[test]
+    fn record_saved_keeps_fixed_default_folder_when_ask_save_is_off() {
+        let mut settings = Settings {
+            folder: Some(PathBuf::from("/home/vlad/Pictures/Enquadre")),
+            ask_save: false,
+            ..Settings::default()
+        };
+        let other = PathBuf::from("/tmp/one-off.png");
+        record_saved(&mut settings, &other);
+        assert_eq!(settings.folder, Some(PathBuf::from("/home/vlad/Pictures/Enquadre")));
+        assert_eq!(settings.last_save, Some(other));
+
+        settings.ask_save = true;
+        let dialog_pick = PathBuf::from("/tmp/picked/shot.png");
+        record_saved(&mut settings, &dialog_pick);
+        assert_eq!(settings.folder, Some(PathBuf::from("/tmp/picked")));
+        assert_eq!(settings.last_save, Some(dialog_pick));
     }
 }
 
