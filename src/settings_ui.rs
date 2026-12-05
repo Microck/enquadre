@@ -57,14 +57,18 @@ pub struct SettingsView {
 impl SettingsView {
     /// Changes the saved settings and keeps the view's copy in step.
     fn change(&mut self, edit: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
-        let before_dock = self.saved.dock_icon;
-        let _ = settings::update(edit);
+        let changed = settings::update(|saved| {
+            let before_dock = saved.dock_icon;
+            edit(saved);
+            saved.dock_icon != before_dock
+        });
         self.saved = settings::load();
         #[cfg(target_os = "macos")]
-        if self.saved.dock_icon != before_dock {
+        if matches!(changed, Ok(true)) {
             crate::unix::notify_dock_icon_changed();
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = changed;
         cx.notify();
     }
 
