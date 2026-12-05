@@ -487,7 +487,7 @@ struct Logger {
 impl Logger {
     #[cfg(test)]
     fn open(path: &Path, role: &'static str) -> std::io::Result<Self> {
-        Self::open_with_options(path, role, CHANNEL_CAP, None, false, ROTATE_BYTES)
+        Self::open_with_options(path, role, CHANNEL_CAP, None, false, ROTATE_BYTES, false)
     }
 
     fn open_managed(
@@ -496,12 +496,12 @@ impl Logger {
         lock_path: Option<&Path>,
         allow_rotate: bool,
     ) -> std::io::Result<Self> {
-        Self::open_with_options(path, role, CHANNEL_CAP, lock_path, allow_rotate, ROTATE_BYTES)
+        Self::open_with_options(path, role, CHANNEL_CAP, lock_path, allow_rotate, ROTATE_BYTES, true)
     }
 
     #[cfg(test)]
     fn open_with_cap(path: &Path, role: &'static str, capacity: usize) -> std::io::Result<Self> {
-        Self::open_with_options(path, role, capacity, None, false, ROTATE_BYTES)
+        Self::open_with_options(path, role, capacity, None, false, ROTATE_BYTES, false)
     }
 
     fn open_with_options(
@@ -511,6 +511,7 @@ impl Logger {
         lock_path: Option<&Path>,
         allow_rotate: bool,
         rotate_bytes: u64,
+        disable_global_on_error: bool,
     ) -> std::io::Result<Self> {
         let lock = lock_path.and_then(|lp| acquire_log_lock(path, lp, allow_rotate, rotate_bytes));
         if let Some(parent) = path.parent()
@@ -519,6 +520,17 @@ impl Logger {
             std::fs::create_dir_all(parent)?;
         }
         let file = OpenOptions::new().create(true).append(true).open(path)?;
+        Self::from_file(file, path, role, capacity, lock, disable_global_on_error)
+    }
+
+    fn from_file(
+        file: File,
+        path: &Path,
+        role: &'static str,
+        capacity: usize,
+        lock: Option<File>,
+        disable_global_on_error: bool,
+    ) -> std::io::Result<Self> {
         let origin = Instant::now();
         let pid = std::process::id();
         let queue = Arc::new(SharedQueue {
@@ -534,7 +546,7 @@ impl Logger {
         let worker_queue = Arc::clone(&queue);
         let handle = thread::Builder::new()
             .name("enquadre-debug".into())
-            .spawn(move || writer_loop(worker_queue, file, meta))?;
+            .spawn(move || writer_loop(worker_queue, file, meta, disable_global_on_error))?;
 
         let logger = Self {
             queue,
@@ -602,74 +614,96 @@ impl Logger {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+        if let Some(lock) = self._lock.take() {
+            let _ = lock.unlock();
+        }
     }
 }
 
-fn writer_loop(queue: Arc<SharedQueue>, mut file: File, meta: WriterMeta) {
+fn writer_loop(
+    queue: Arc<SharedQueue>,
+    mut file: File,
+    meta: WriterMeta,
+    disable_global_on_error: bool,
+) {
     let mut buf = Vec::with_capacity(FLUSH_CHUNK_BYTES);
     let mut line = String::with_capacity(256);
     let mut batch = VecDeque::new();
     let mut flush_deadline: Option<Instant> = None;
 
-    loop {
-        let (dropped, closed) = {
-            let Ok(mut state) = queue.state.lock() else {
-                break;
-            };
-            while state.events.is_empty() && state.dropped == 0 && !state.closed {
-                if let Some(deadline) = flush_deadline {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        break;
+    let run = (|| -> std::io::Result<()> {
+        loop {
+            let (dropped, closed) = {
+                let Ok(mut state) = queue.state.lock() else {
+                    break;
+                };
+                while state.events.is_empty() && state.dropped == 0 && !state.closed {
+                    if let Some(deadline) = flush_deadline {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        let Ok((next, wait)) = queue.wake.wait_timeout(state, remaining) else {
+                            return Ok(());
+                        };
+                        state = next;
+                        if wait.timed_out() {
+                            break;
+                        }
+                    } else {
+                        // Nothing buffered: sleep with zero timer wakeups while the tray is idle.
+                        let Ok(next) = queue.wake.wait(state) else {
+                            return Ok(());
+                        };
+                        state = next;
                     }
-                    let Ok((next, wait)) = queue.wake.wait_timeout(state, remaining) else {
-                        return;
-                    };
-                    state = next;
-                    if wait.timed_out() {
-                        break;
-                    }
-                } else {
-                    // Nothing buffered: sleep with zero timer wakeups while the tray is idle.
-                    let Ok(next) = queue.wake.wait(state) else {
-                        return;
-                    };
-                    state = next;
                 }
-            }
-            std::mem::swap(&mut batch, &mut state.events);
-            let dropped = std::mem::take(&mut state.dropped);
-            (dropped, state.closed)
-        };
-
-        if dropped > 0 {
-            emit_dropped(dropped, &meta, &mut line, &mut buf, &mut flush_deadline, &mut file);
-        }
-        while let Some(event) = batch.pop_front() {
-            format_event(&event, &meta, &mut line);
-            push_line(&mut buf, &mut flush_deadline, &mut file, line.as_bytes());
-        }
-        if flush_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            flush_buf(&mut buf, &mut flush_deadline, &mut file);
-        }
-        if closed {
-            let uptime = elapsed_us(meta.origin);
-            let end = Event {
-                ts_us: wall_us(),
-                mono_us: uptime,
-                kind: "session",
-                name: "end",
-                dur_us: Some(uptime),
-                summary: None,
-                count: None,
-                detail: None,
+                std::mem::swap(&mut batch, &mut state.events);
+                let dropped = std::mem::take(&mut state.dropped);
+                (dropped, state.closed)
             };
-            format_event(&end, &meta, &mut line);
-            push_line(&mut buf, &mut flush_deadline, &mut file, line.as_bytes());
-            flush_buf(&mut buf, &mut flush_deadline, &mut file);
-            let _ = file.flush();
-            break;
+
+            if dropped > 0 {
+                emit_dropped(dropped, &meta, &mut line, &mut buf, &mut flush_deadline, &mut file)?;
+            }
+            while let Some(event) = batch.pop_front() {
+                format_event(&event, &meta, &mut line);
+                push_line(&mut buf, &mut flush_deadline, &mut file, line.as_bytes())?;
+            }
+            if flush_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                flush_buf(&mut buf, &mut flush_deadline, &mut file)?;
+            }
+            if closed {
+                let uptime = elapsed_us(meta.origin);
+                let end = Event {
+                    ts_us: wall_us(),
+                    mono_us: uptime,
+                    kind: "session",
+                    name: "end",
+                    dur_us: Some(uptime),
+                    summary: None,
+                    count: None,
+                    detail: None,
+                };
+                format_event(&end, &meta, &mut line);
+                push_line(&mut buf, &mut flush_deadline, &mut file, line.as_bytes())?;
+                flush_buf(&mut buf, &mut flush_deadline, &mut file)?;
+                file.flush()?;
+                break;
+            }
         }
+        Ok(())
+    })();
+
+    if let Err(error) = run {
+        if disable_global_on_error {
+            ENABLED.store(false, Ordering::Relaxed);
+        }
+        if let Ok(mut state) = queue.state.lock() {
+            state.closed = true;
+            state.events.clear();
+        }
+        eprintln!("Enquadre debug: stopping after write error: {error}");
     }
 }
 
@@ -680,7 +714,7 @@ fn emit_dropped(
     buf: &mut Vec<u8>,
     flush_deadline: &mut Option<Instant>,
     file: &mut File,
-) {
+) -> std::io::Result<()> {
     let event = Event {
         ts_us: wall_us(),
         mono_us: elapsed_us(meta.origin),
@@ -692,7 +726,7 @@ fn emit_dropped(
         detail: None,
     };
     format_event(&event, meta, line);
-    push_line(buf, flush_deadline, file, line.as_bytes());
+    push_line(buf, flush_deadline, file, line.as_bytes())
 }
 
 fn push_line(
@@ -700,25 +734,31 @@ fn push_line(
     flush_deadline: &mut Option<Instant>,
     file: &mut File,
     line: &[u8],
-) {
+) -> std::io::Result<()> {
     if !buf.is_empty() && buf.len() + line.len() > FLUSH_CHUNK_BYTES {
-        flush_buf(buf, flush_deadline, file);
+        flush_buf(buf, flush_deadline, file)?;
     }
     if buf.is_empty() {
         *flush_deadline = Some(Instant::now() + FLUSH_INTERVAL);
     }
     buf.extend_from_slice(line);
     if buf.len() >= FLUSH_CHUNK_BYTES {
-        flush_buf(buf, flush_deadline, file);
+        flush_buf(buf, flush_deadline, file)?;
     }
+    Ok(())
 }
 
-fn flush_buf(buf: &mut Vec<u8>, flush_deadline: &mut Option<Instant>, file: &mut File) {
+fn flush_buf(
+    buf: &mut Vec<u8>,
+    flush_deadline: &mut Option<Instant>,
+    file: &mut File,
+) -> std::io::Result<()> {
     if !buf.is_empty() {
-        let _ = file.write_all(buf);
+        file.write_all(buf)?;
         buf.clear();
     }
     *flush_deadline = None;
+    Ok(())
 }
 
 fn format_event(event: &Event, meta: &WriterMeta, out: &mut String) {
@@ -939,17 +979,42 @@ mod tests {
         std::fs::write(&log, vec![b'x'; 128]).unwrap();
 
         // Active logger holds the shared lock: a second root launch must not rotate underneath it.
-        let active = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), false, 64).unwrap();
-        let second = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), true, 64).unwrap();
+        let active = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), false, 64, false).unwrap();
+        let second = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), true, 64, false).unwrap();
         assert!(!prev.exists(), "rotation must skip while another logger holds debug.lock");
         second.close();
         active.close();
 
         // Once all loggers close and release debug.lock, a fresh root launch rotates cleanly.
-        let fresh = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), true, 64).unwrap();
+        let fresh = Logger::open_with_options(&log, "tray", CHANNEL_CAP, Some(&lock), true, 64, false).unwrap();
         assert!(prev.exists(), "expected oversized debug.jsonl to rotate when unlocked");
         assert!(std::fs::read(&prev).unwrap().len() >= 128);
         fresh.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_error_closes_queue_and_stops_writer_thread() {
+        let dir = temp_dir("write-err");
+        let path = dir.join("readonly.jsonl");
+        std::fs::write(&path, b"").unwrap();
+        // Open read-only so write_all fails deterministically on every platform.
+        let ro_file = File::open(&path).unwrap();
+        let logger = Logger::from_file(ro_file, &path, "tray", CHANNEL_CAP, None, false).unwrap();
+        // Push > 4 KiB to force an immediate flush attempt without waiting for FLUSH_INTERVAL.
+        let payload = "x".repeat(512);
+        for _ in 0..16 {
+            logger.record("mark", "fail", None, None, Some(payload.clone()));
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !logger.queue.state.lock().unwrap().closed && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            logger.queue.state.lock().unwrap().closed,
+            "writer should mark queue closed and exit on write failure"
+        );
+        logger.close();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
