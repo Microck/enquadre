@@ -136,12 +136,23 @@ fn expand_tilde(path: &std::path::Path, home: &std::path::Path) -> PathBuf {
     if raw == "~" {
         return home.to_path_buf();
     }
-    if let Some(rest) = raw.strip_prefix("~/") {
-        return home.join(rest);
-    }
-    #[cfg(windows)]
-    if let Some(rest) = raw.strip_prefix("~\\") {
-        return home.join(rest);
+    let rest = raw.strip_prefix("~/").or_else(|| {
+        #[cfg(windows)]
+        {
+            raw.strip_prefix("~\\")
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    });
+    if let Some(rest) = rest {
+        let rest = rest.trim_start_matches(std::path::is_separator);
+        return if rest.is_empty() {
+            home.to_path_buf()
+        } else {
+            home.join(rest)
+        };
     }
     path.to_path_buf()
 }
@@ -473,8 +484,14 @@ mod tests {
     fn expand_tilde_resolves_home_prefix() {
         let home = std::path::Path::new("/home/vlad");
         assert_eq!(expand_tilde(std::path::Path::new("~"), home), PathBuf::from("/home/vlad"));
+        assert_eq!(expand_tilde(std::path::Path::new("~/"), home), PathBuf::from("/home/vlad"));
+        assert_eq!(expand_tilde(std::path::Path::new("~///"), home), PathBuf::from("/home/vlad"));
         assert_eq!(
             expand_tilde(std::path::Path::new("~/Pictures/Enquadre"), home),
+            PathBuf::from("/home/vlad/Pictures/Enquadre")
+        );
+        assert_eq!(
+            expand_tilde(std::path::Path::new("~//Pictures/Enquadre"), home),
             PathBuf::from("/home/vlad/Pictures/Enquadre")
         );
         assert_eq!(
