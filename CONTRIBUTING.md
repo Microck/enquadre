@@ -31,7 +31,7 @@ For headless Linux editor screenshots, use [scripts/linux-preview.sh](scripts/li
 
 ### Website
 
-From `website/` (Node.js 22+):
+From `website/` (Node.js 22+ and Python 3 available as `python3`):
 
 ```sh
 npm ci
