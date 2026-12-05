@@ -9,7 +9,7 @@
 use crate::editor_ui::{
     BG, EDGE, FOCUS, HOVER, MONO_FONT, PRESSED, QUIET, RAISED, SUBTLE, TEXT, UI_FONT, icon_svg,
 };
-use crate::settings::{self, Quick, Settings, Trigger};
+use crate::settings::{self, OcrEngine, Quick, Settings, Trigger};
 use gpui::prelude::*;
 use gpui::{
     AnimationExt, App, Bounds, ClipboardEntry, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
@@ -23,8 +23,9 @@ const COLUMN: f32 = 420.;
 const GUTTER: f32 = 24.;
 const PAD: f32 = 14.;
 const WIDTH: f32 = 2. * COLUMN + GUTTER + 2. * PAD;
-// Fits the left column with both quick shortcuts set to their own keys (a key field each).
-const HEIGHT: f32 = 556.;
+// Fits both columns, including two Own quick-shortcut fields on the left and the PaddleOCR
+// download/status row under Text recognition on the right.
+const HEIGHT: f32 = 592.;
 
 enum UpdateStatus {
     Idle,
@@ -32,6 +33,21 @@ enum UpdateStatus {
     UpToDate,
     Available(crate::update::Release),
     Error(String),
+}
+
+enum PaddleStatus {
+    Idle,
+    Downloading,
+    Installed,
+    Error(String),
+}
+
+fn system_ocr_label() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "Windows native",
+        "macos" => "macOS native",
+        _ => "Tesseract",
+    }
 }
 
 pub struct SettingsView {
@@ -52,6 +68,7 @@ pub struct SettingsView {
     flips: usize,
     install: crate::update::InstallMethod,
     update_status: UpdateStatus,
+    paddle_status: PaddleStatus,
 }
 
 impl SettingsView {
@@ -381,6 +398,40 @@ impl SettingsView {
             .child(div().px(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(QUIET)).child(title))
     }
 
+    fn select_ocr(&mut self, engine: OcrEngine, cx: &mut Context<Self>) {
+        if !matches!(self.paddle_status, PaddleStatus::Downloading) {
+            self.paddle_status = PaddleStatus::Idle;
+        }
+        self.change(|s| s.ocr_engine = Some(engine), cx);
+    }
+
+    fn download_paddle(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.paddle_status, PaddleStatus::Downloading) {
+            return;
+        }
+        let Some(package) = crate::paddle::package() else {
+            return;
+        };
+        self.paddle_status = PaddleStatus::Downloading;
+        cx.notify();
+        let (sender, receiver) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = sender.send_blocking(package.install());
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(result) = receiver.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.paddle_status = match result {
+                        Ok(()) => PaddleStatus::Installed,
+                        Err(error) => PaddleStatus::Error(error),
+                    };
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
         let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
@@ -694,17 +745,56 @@ impl Render for SettingsView {
                     cx,
                 ))
             })
-            .when(crate::paddle::package().is_some(), |view| {
-                let engine = match s.ocr_engine {
-                    Some(crate::settings::OcrEngine::System) => "System",
-                    Some(crate::settings::OcrEngine::Paddle) => "PaddleOCR",
-                    None => "Ask on next copy",
-                };
-                view.child(Self::row("Text recognition").child(
-                    Self::small_button("choose-ocr")
-                        .child(if s.ocr_engine.is_some() { format!("{engine} · Change") } else { engine.to_owned() })
-                        .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.ocr_engine = None, cx))),
-                ))
+            .when_some(crate::paddle::package(), |view, package| {
+                let selected = s.ocr_engine.unwrap_or(OcrEngine::System);
+                let installed = package.installed();
+                let mut ocr = div().flex().flex_col().gap(px(4.)).child(
+                    Self::row("Text recognition").child(self.segments(
+                        selected,
+                        [
+                            ("ocr-system", system_ocr_label(), OcrEngine::System),
+                            ("ocr-paddle", "PaddleOCR", OcrEngine::Paddle),
+                        ],
+                        |this, engine, _, cx| this.select_ocr(engine, cx),
+                        cx,
+                    )),
+                );
+                if selected == OcrEngine::Paddle {
+                    let status: Option<(SharedString, u32, Option<&'static str>)> = match &self.paddle_status {
+                        PaddleStatus::Downloading => Some(("Downloading PaddleOCR...".into(), SUBTLE, None)),
+                        PaddleStatus::Installed => Some(("PaddleOCR is ready.".into(), SUBTLE, None)),
+                        PaddleStatus::Error(error) if !installed => {
+                            Some((error.clone().into(), 0xff8a8a, Some("Retry")))
+                        }
+                        _ if !installed => Some((
+                            format!("Downloads {:.1} MB on first use.", package.download_size_mb()).into(),
+                            QUIET,
+                            Some("Download"),
+                        )),
+                        _ => None,
+                    };
+                    if let Some((text, color, action)) = status {
+                        ocr = ocr.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.))
+                                .px(px(10.))
+                                .child(div().min_w_0().flex_1().text_size(px(12.)).text_color(rgb(color)).child(text))
+                                .when_some(action, |row, label| {
+                                    row.child(
+                                        Self::small_button("download-paddle")
+                                            .flex_none()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(label)
+                                            .on_click(cx.listener(|this, _, _, cx| this.download_paddle(cx))),
+                                    )
+                                }),
+                        );
+                    }
+                }
+                view.child(ocr)
             })
             .child(updates);
 
@@ -781,6 +871,7 @@ pub fn run() {
                     flips: 0,
                     install: crate::update::install_method(),
                     update_status: UpdateStatus::Idle,
+                    paddle_status: PaddleStatus::Idle,
                 }
             })
         });

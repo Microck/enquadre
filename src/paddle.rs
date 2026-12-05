@@ -137,14 +137,19 @@ impl Package {
         crate::settings::file().with_file_name(self.stem())
     }
 
+    pub fn download_size_mb(&self) -> f64 {
+        (self.archive_bytes + DET + REC + DICT) as f64 / 1e6
+    }
+
     pub fn label(&self, installed: bool) -> String {
         if installed {
             return "Use PaddleOCR".into();
         }
-        format!(
-            "Download PaddleOCR ({:.1} MB)",
-            (self.archive_bytes + DET + REC + DICT) as f64 / 1e6
-        )
+        format!("Download PaddleOCR ({:.1} MB)", self.download_size_mb())
+    }
+
+    pub fn install(&self) -> Result<(), String> {
+        self.executable(true).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn executable(&self, allow_download: bool) -> io::Result<PathBuf> {

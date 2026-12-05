@@ -66,7 +66,7 @@ pub struct Settings {
     pub ocr_engine: Option<OcrEngine>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OcrEngine {
     System,
     Paddle,

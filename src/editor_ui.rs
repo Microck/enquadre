@@ -56,6 +56,8 @@ pub(crate) const FOCUS: u32 = 0xfafafa99;
 const DOT: u32 = 0x55555d8c; // stage dot grid
 
 const HEADER: f32 = 52.;
+const OCR_PANEL_WIDTH: f32 = 330.;
+const OCR_PANEL_MARGIN: f32 = 8.;
 /// Space between the header and the image, reserved for the dock and the tool tray so the image
 /// does not move when the tray changes.
 const STAGE_TOP: f32 = 116.;
@@ -404,6 +406,9 @@ pub struct EditorView {
     zoom: Option<f32>,
     pan: Point<Pixels>,
     probes: Rc<[Cell<Bounds<Pixels>>; PROBES]>,
+    /// Distance from the window's right edge to the OCR button's left edge, so the OCR popup
+    /// stays aligned under the button even during a live window resize.
+    ocr_button_inset: Rc<Cell<Option<f32>>>,
     picker: Option<(f32, f32, f32)>,
     format_menu: bool,
     shortcuts: bool,
@@ -463,6 +468,7 @@ impl EditorView {
             zoom: None,
             pan: Point::default(),
             probes: Rc::new(std::array::from_fn(|_| Cell::default())),
+            ocr_button_inset: Rc::new(Cell::new(None)),
             picker: None,
             format_menu: false,
             shortcuts: false,
@@ -1179,10 +1185,9 @@ impl EditorView {
                     return self.apply(Action::ReadText(OcrEngine::System), window, cx);
                 };
                 if let Some(engine) = crate::settings::load().ocr_engine {
-                    if engine == OcrEngine::System || package.installed() {
-                        return self.apply(Action::ReadText(engine), window, cx);
-                    }
+                    return self.apply(Action::ReadText(engine), window, cx);
                 }
+                self.format_menu = false;
                 self.ocr_prompt = Some(OcrPrompt { choice: OcrEngine::System, installed: package.installed(), error: None });
                 self.focus.focus(window);
             }
@@ -1192,7 +1197,8 @@ impl EditorView {
                 if prompt.is_some() {
                     let _ = crate::settings::update(|s| s.ocr_engine = Some(engine));
                 }
-                let download = engine == OcrEngine::Paddle && prompt.is_some_and(|p| !p.installed);
+                let download = engine == OcrEngine::Paddle
+                    && crate::paddle::package().is_some_and(|package| !package.installed());
                 self.ocr_status = Some(if download { "Downloading PaddleOCR…" } else { "Reading text…" });
                 self.copy_request += 1;
                 let request = self.copy_request;
@@ -1213,7 +1219,11 @@ impl EditorView {
                             Ok(text) => text,
                             Err(error) => {
                                 if let Some(package) = crate::paddle::package() {
-                                    this.ocr_prompt = Some(OcrPrompt { choice: OcrEngine::System, installed: package.installed(), error: Some(error) });
+                                    let fallback = match engine {
+                                        OcrEngine::System => OcrEngine::Paddle,
+                                        OcrEngine::Paddle => OcrEngine::System,
+                                    };
+                                    this.ocr_prompt = Some(OcrPrompt { choice: fallback, installed: package.installed(), error: Some(error) });
                                     this.focus.focus(window);
                                 } else {
                                     this.confirm("No text recognition", cx);
@@ -1765,7 +1775,21 @@ impl EditorView {
             .child(div().flex_1())
             .child(self.icon_button(REPOSITORY, "github.svg", Action::Repository, ("enquadre on GitHub", None), true, cx))
             .child(self.icon_button(KEYS, "keyboard.svg", Action::Shortcuts, ("Keyboard shortcuts", Some("?")), true, cx))
-            .child(self.icon_button(COPY_TEXT, "scan-text.svg", Action::CopyText, ("Copy text (OCR)", Some("Ctrl+Shift+C")), true, cx))
+            .child({
+                let ocr_inset = self.ocr_button_inset.clone();
+                self.icon_button(COPY_TEXT, "scan-text.svg", Action::CopyText, ("Copy text (OCR)", Some("Ctrl+Shift+C")), true, cx)
+                    .relative()
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                ocr_inset.set(Some(f32::from(window.viewport_size().width - bounds.origin.x)));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+            })
             .child(self.icon_button(UNDO, "undo.svg", Action::Undo, ("Undo", Some("Ctrl+Z")),
                 self.model.can_undo() || self.typing.is_some() && self.selected_shape().is_some_and(Shape::is_visible), cx))
             .child(self.icon_button(REDO, "redo.svg", Action::Redo, ("Redo", Some("Ctrl+Y")), self.model.can_redo(), cx))
@@ -2444,14 +2468,16 @@ impl EditorView {
         out
     }
 
-    fn ocr_panel(&self, prompt: &OcrPrompt, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn ocr_panel(&self, prompt: &OcrPrompt, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let system = match std::env::consts::OS {
             "windows" => "Use Windows text recognition",
             "macos" => "Use macOS text recognition",
             _ => "Use Tesseract",
         };
         let mut menu = panel()
-            .flex_col().items_start().w(px(330.)).gap(px(6.)).p(px(12.))
+            .id("ocr-menu")
+            .flex_col().items_start().w(px(OCR_PANEL_WIDTH)).gap(px(6.)).p(px(12.))
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Copy text from this capture"));
         if let Some(error) = &prompt.error {
             menu = menu.child(div().text_size(px(12.)).child(error.clone()));
@@ -2474,12 +2500,17 @@ impl EditorView {
             );
         }
         let menu = menu.child(div().text_size(px(12.)).text_color(rgb(SUBTLE)).child("Change this later in Settings."));
+        let left = ocr_panel_left(
+            f32::from(window.viewport_size().width),
+            self.ocr_button_inset.get(),
+            OCR_PANEL_WIDTH,
+        );
         div().id("ocr-backdrop").absolute().size_full().occlude()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.ocr_prompt = None;
                 cx.notify();
             }))
-            .child(div().absolute().top(px(HEADER - 6.)).right(px(8.)).child(menu))
+            .child(div().absolute().top(px(HEADER - 6.)).left(px(left)).child(menu))
     }
 
     fn shortcuts_panel(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -2537,6 +2568,15 @@ impl EditorView {
                     .child(columns),
             )
     }
+}
+
+/// Horizontal position of the OCR popup, aligned with the OCR button's left edge and clamped
+/// inside the viewport so it never clips on narrow windows.
+fn ocr_panel_left(viewport_width: f32, right_inset: Option<f32>, panel_width: f32) -> f32 {
+    let fallback_inset = if cfg!(windows) { 502. } else { 380. };
+    let anchor = viewport_width - right_inset.unwrap_or(fallback_inset);
+    let max_left = (viewport_width - panel_width - OCR_PANEL_MARGIN).max(OCR_PANEL_MARGIN);
+    anchor.clamp(OCR_PANEL_MARGIN, max_left)
 }
 
 fn boxed(b: Bounds<Pixels>) -> gpui::Div {
@@ -2826,7 +2866,7 @@ impl Render for EditorView {
             })
             .child(div().absolute().right(px(12.)).bottom(px(12.)).child(self.zoom_pill(zoom, scale, cx)))
             .when(self.star.showing, |s| s.child(div().absolute().left(px(12.)).bottom(px(12.)).child(self.star_card(cx))))
-            .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, cx)))
+            .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, window, cx)))
             .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)));
         let shapes = self.model.doc().shapes.len();
         self.render_stats.record_with(render_timer, || {
@@ -2894,5 +2934,17 @@ mod tests {
         assert_eq!(star_wait(12, false, start, later(90)), Some(Duration::ZERO));
         // Answered once: never again.
         assert_eq!(star_wait(50, true, start, later(60)), None);
+    }
+
+    #[test]
+    fn ocr_panel_aligns_under_button_and_clamps_to_viewport() {
+        // Aligned directly under the OCR button when there is room to the right.
+        assert_eq!(ocr_panel_left(1600., Some(502.), 330.), 1098.);
+        // Tracks the button horizontally as the window resizes because right_inset is fixed.
+        assert_eq!(ocr_panel_left(1000., Some(502.), 330.), 498.);
+        // Clamps inside the right margin when the button is too close to the right edge.
+        assert_eq!(ocr_panel_left(600., Some(200.), 330.), 262.);
+        // Clamps inside the left margin on very narrow viewports.
+        assert_eq!(ocr_panel_left(360., Some(358.), 330.), 8.);
     }
 }
