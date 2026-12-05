@@ -441,9 +441,7 @@ fn wait_delay(seconds: u8) {
     }
     match spawn_plain(&["--countdown", &seconds.to_string()]) {
         Some(mut child) => {
-            tray::window_child(true);
             let _ = child.wait();
-            tray::window_child(false);
         }
         None => std::thread::sleep(std::time::Duration::from_secs(seconds.into())),
     }
@@ -1217,6 +1215,8 @@ enum Item {
     Snap,
     Magnifier,
     IconOnly,
+    #[cfg(target_os = "macos")]
+    DockIcon,
     Login,
     Settings,
     Update,
@@ -1253,6 +1253,10 @@ fn activate(item: Item) {
         }
         Item::IconOnly => {
             let _ = settings::update(|saved| saved.icon_only = !saved.icon_only);
+        }
+        #[cfg(target_os = "macos")]
+        Item::DockIcon => {
+            let _ = settings::update(|saved| saved.dock_icon = !saved.dock_icon);
         }
         Item::Login => toggle_login(),
         // The tray refreshes its checkmarks when the window closes (see `listen`).
@@ -1553,18 +1557,36 @@ mod tray {
     }
 }
 
+/// Applies the macOS Dock visibility policy on the main thread: Regular shows the Dock icon,
+/// Accessory hides it while still allowing windows to activate and receive keyboard input.
+#[cfg(target_os = "macos")]
+pub(crate) fn apply_mac_activation_policy(show_dock: bool) {
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        let policy = if show_dock {
+            NSApplicationActivationPolicy::Regular
+        } else {
+            NSApplicationActivationPolicy::Accessory
+        };
+        if app.activationPolicy() != policy {
+            app.setActivationPolicy(policy);
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod tray {
-    //! macOS tray: a menu bar item through `tray-icon` and a Dock icon that works like the
-    //! Windows tray icon: clicking it captures, and its menu (right-click) has the tray's items.
+    //! macOS tray: a menu bar item through `tray-icon`, plus an opt-in Dock icon (hidden by
+    //! default) whose click captures and whose right-click menu mirrors the tray menu.
     //! Menu and hotkey handlers run on the main thread, so the menu items (which AppKit only
     //! allows there) live in a thread-local.
     use super::*;
     use objc2::rc::Retained;
     use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
-    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu};
-    use std::cell::RefCell;
+    use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSMenu};
+    use std::cell::{Cell, RefCell};
     use tray_icon::{
         TrayIconBuilder,
         menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
@@ -1576,12 +1598,13 @@ mod tray {
         magnifier: CheckMenuItem,
         icon_only: CheckMenuItem,
         cursor: CheckMenuItem,
+        dock_icon: CheckMenuItem,
         login: CheckMenuItem,
         update: Option<MenuItem>,
         ids: Vec<(tray_icon::menu::MenuId, Item)>,
     }
 
-    /// Set once this process is the tray, which owns the Dock icon.
+    /// Set once this process is the tray, which owns the opt-in Dock icon.
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     thread_local! {
@@ -1589,6 +1612,13 @@ mod tray {
         static ICON: RefCell<Option<tray_icon::TrayIcon>> = const { RefCell::new(None) };
         /// The Dock icon's menu: the tray menu's items without Quit, which the Dock adds itself.
         static DOCK_MENU: RefCell<Option<Menu>> = const { RefCell::new(None) };
+        /// Number of open child processes that own an interactive window (editor, settings, welcome, save).
+        static OPEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn sync_dock_policy() {
+        let show = settings::load().dock_icon && OPEN.with(Cell::get) == 0;
+        apply_mac_activation_policy(show);
     }
 
     define_class!(
@@ -1620,31 +1650,20 @@ mod tray {
         }
     );
 
-    /// Child processes with a window (editor, settings, welcome, countdown) are gpui apps, which
-    /// macOS gives their own Dock icon. While any is open the tray hides its own, so the Dock
-    /// shows one Enquadre icon at a time. (The child can't be the one to hide: an app that leaves
-    /// the Dock also stops being the active app, and its window would lose the keyboard.)
+    /// When the opt-in Dock icon is enabled, child processes with a window (editor, settings,
+    /// welcome, save) show their own Dock icon. While any is open the tray hides its own, so the
+    /// Dock shows one Enquadre icon at a time. When `dock_icon` is off (the default), both the
+    /// tray and its window children stay Accessory with no Dock icon.
     pub fn window_child(open: bool) {
-        // A standalone capture process waits on a countdown too; only the tray has the icon.
         if !RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         // Counted and applied together on the main queue, so changes from different listener
         // threads take effect in the order they are counted.
         dispatch2::DispatchQueue::main().exec_async(move || {
-            thread_local! {
-                static OPEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-            }
-            let before = OPEN.get();
-            OPEN.set(if open { before + 1 } else { before.saturating_sub(1) });
-            let policy = match (open, before) {
-                (true, 0) => NSApplicationActivationPolicy::Accessory,
-                (false, 1) => NSApplicationActivationPolicy::Regular,
-                _ => return,
-            };
-            if let Some(mtm) = MainThreadMarker::new() {
-                NSApplication::sharedApplication(mtm).setActivationPolicy(policy);
-            }
+            let before = OPEN.with(Cell::get);
+            OPEN.with(|count| count.set(if open { before + 1 } else { before.saturating_sub(1) }));
+            sync_dock_policy();
         });
     }
 
@@ -1655,19 +1674,22 @@ mod tray {
             dispatch2::DispatchQueue::main().exec_async(refresh);
             return;
         }
+        let saved = settings::load();
         ITEMS.with_borrow(|items| {
             if let Some(items) = items {
                 items.capture.set_text(capture_label());
-                items.snap.set_checked(settings::load().snap);
-                items.magnifier.set_checked(settings::load().magnifier);
-                items.icon_only.set_checked(settings::load().icon_only);
-                items.cursor.set_checked(settings::load().cursor);
+                items.snap.set_checked(saved.snap);
+                items.magnifier.set_checked(saved.magnifier);
+                items.icon_only.set_checked(saved.icon_only);
+                items.cursor.set_checked(saved.cursor);
+                items.dock_icon.set_checked(saved.dock_icon);
                 items.login.set_checked(starts_at_login());
                 if let Some(update) = &items.update {
                     update.set_text(update_label(true));
                 }
             }
         });
+        sync_dock_policy();
     }
 
     pub fn run() {
@@ -1678,9 +1700,9 @@ mod tray {
         };
         let mtm = MainThreadMarker::new().expect("the tray runs on the main thread");
         let app = NSApplication::sharedApplication(mtm);
-        // A window child opened by `start_tray` has already queued the switch to Accessory,
-        // which runs once the run loop starts, after this.
-        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        // Any window child opened by `start_tray` has already queued its `OPEN` increment on the
+        // main queue, which runs once the run loop starts, right after this.
+        sync_dock_policy();
         // NSApplication holds its delegate weakly; this one lives as long as the process.
         let delegate: Retained<AppDelegate> = unsafe { msg_send![AppDelegate::alloc(mtm), init] };
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -1701,10 +1723,12 @@ mod tray {
             &delays.iter().map(|i| i as &dyn tray_icon::menu::IsMenuItem).collect::<Vec<_>>(),
         )
         .expect("submenu");
-        let cursor = CheckMenuItem::new("Include Cursor", true, settings::load().cursor, None);
-        let snap = CheckMenuItem::new("Snap to windows", true, settings::load().snap, None);
-        let magnifier = CheckMenuItem::new("Magnifier", true, settings::load().magnifier, None);
-        let icon_only = CheckMenuItem::new("Icon-Only Buttons", true, settings::load().icon_only, None);
+        let saved = settings::load();
+        let cursor = CheckMenuItem::new("Include Cursor", true, saved.cursor, None);
+        let snap = CheckMenuItem::new("Snap to windows", true, saved.snap, None);
+        let magnifier = CheckMenuItem::new("Magnifier", true, saved.magnifier, None);
+        let icon_only = CheckMenuItem::new("Icon-Only Buttons", true, saved.icon_only, None);
+        let dock_icon = CheckMenuItem::new("Show Dock Icon", true, saved.dock_icon, None);
         let login = CheckMenuItem::new("Start at Login", true, starts_at_login(), None);
         let settings_file = MenuItem::new("Settings…", true, None);
         let update = (!crate::update::install_method().is_managed())
@@ -1721,6 +1745,7 @@ mod tray {
             &magnifier,
             &icon_only,
             &cursor,
+            &dock_icon,
             &login,
             &settings_file,
         ]);
@@ -1742,6 +1767,7 @@ mod tray {
             &magnifier,
             &icon_only,
             &cursor,
+            &dock_icon,
             &login,
             &settings_file,
         ]);
@@ -1761,6 +1787,7 @@ mod tray {
             (delays[2].id().clone(), Item::Delay(10)),
             (magnifier.id().clone(), Item::Magnifier),
             (icon_only.id().clone(), Item::IconOnly),
+            (dock_icon.id().clone(), Item::DockIcon),
             (login.id().clone(), Item::Login),
             (settings_file.id().clone(), Item::Settings),
             (quit.id().clone(), Item::Quit),
@@ -1768,7 +1795,7 @@ mod tray {
         if let Some(ref update_item) = update {
             ids.push((update_item.id().clone(), Item::Update));
         }
-        ITEMS.set(Some(Items { capture, snap, magnifier, icon_only, cursor, login, update, ids }));
+        ITEMS.set(Some(Items { capture, snap, magnifier, icon_only, cursor, dock_icon, login, update, ids }));
 
         // A template image: macOS tints it to match the menu bar.
         let sprite = icon_pixels(44, false);
@@ -2783,6 +2810,7 @@ fn open_editor_window(
                 window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
             })?;
             crate::trace("editor-root-ready");
+            apply_mac_activation_policy(settings::load().dock_icon);
             native.makeKeyAndOrderFront(None);
             crate::trace("editor-ordered");
             objc2_quartz_core::CATransaction::flush();
@@ -2831,11 +2859,7 @@ fn open_editor_window(
 fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
     editor_ui::run_windowed(move |cx| {
         #[cfg(target_os = "macos")]
-        {
-            use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-            let mtm = objc2::MainThreadMarker::new().expect("editor runs on the main thread");
-            NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-        }
+        apply_mac_activation_policy(false);
         crate::trace("editor-platform-ready");
         #[cfg(target_os = "macos")]
         let prepare_window = true;
@@ -2877,6 +2901,8 @@ fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
             .detach();
         }
         if ask {
+            #[cfg(target_os = "macos")]
+            apply_mac_activation_policy(settings::load().dock_icon);
             cx.activate(true);
             let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
@@ -2917,6 +2943,8 @@ fn run_save() {
     };
     // No window ever opens here, so nothing would quit the app: exit once the dialog is done.
     editor_ui::run_windowed(move |cx| {
+        #[cfg(target_os = "macos")]
+        apply_mac_activation_policy(settings::load().dock_icon);
         cx.activate(true);
         save_with_dialog(handoff.image, Format::Png, cx, |saved, _| {
             // Without a tray (a Wayland shortcut's `--capture`), this process runs the

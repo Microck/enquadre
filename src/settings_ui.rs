@@ -674,6 +674,15 @@ impl Render for SettingsView {
         let right = column()
             .child(saving)
             .child(after)
+            .when(cfg!(target_os = "macos"), |view| {
+                view.child(self.toggle(
+                    "dock-icon",
+                    "Show Dock icon",
+                    s.dock_icon,
+                    |s| s.dock_icon = !s.dock_icon,
+                    cx,
+                ))
+            })
             .when(crate::paddle::package().is_some(), |view| {
                 let engine = match s.ocr_engine {
                     Some(crate::settings::OcrEngine::System) => "System",
@@ -719,6 +728,8 @@ impl Render for SettingsView {
 /// Runs the settings window until it is closed.
 pub fn run() {
     crate::editor_ui::run_windowed(|cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        crate::unix::apply_mac_activation_policy(settings::load().dock_icon);
         let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),

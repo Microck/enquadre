@@ -16,7 +16,10 @@ use anyhow::{Context as _, anyhow};
 use block::ConcreteBlock;
 use cocoa::{
     appkit::{
-        NSApplication, NSApplicationActivationPolicy::NSApplicationActivationPolicyRegular,
+        NSApplication,
+        NSApplicationActivationPolicy::{
+            NSApplicationActivationPolicyAccessory, NSApplicationActivationPolicyProhibited,
+        },
         NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSOpenPanel, NSPasteboard,
         NSPasteboardTypePNG, NSPasteboardTypeRTF, NSPasteboardTypeRTFD, NSPasteboardTypeString,
         NSPasteboardTypeTIFF, NSSavePanel, NSWindow,
@@ -564,7 +567,12 @@ impl Platform for MacPlatform {
     fn activate(&self, ignoring_other_apps: bool) {
         unsafe {
             let app = NSApplication::sharedApplication(nil);
-            app.setActivationPolicy_(NSApplicationActivationPolicyRegular);
+            // Only promote Prohibited apps (such as unbundled CLI launches). Keep Accessory
+            // apps out of the Dock so activation does not show a Dock icon.
+            let policy: NSInteger = msg_send![app, activationPolicy];
+            if policy == NSApplicationActivationPolicyProhibited as NSInteger {
+                app.setActivationPolicy_(NSApplicationActivationPolicyAccessory);
+            }
             app.activateIgnoringOtherApps_(ignoring_other_apps.to_objc());
         }
     }
