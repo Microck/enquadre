@@ -332,7 +332,12 @@ fn save_to_folder_result(image: &RgbaImage, format: Format) -> Result<PathBuf, S
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
     );
     let path = crate::render::save_new(image, &folder, &stem, format, saved.quality)
-        .map_err(|error| format!("Could not save to {}. {error}", folder.display()))?;
+        .map_err(|error| {
+            format!(
+                "Could not save to {}. {error}. Choose a writable Save folder in Settings.",
+                folder.display()
+            )
+        })?;
     settings::saved(&path);
     Ok(path)
 }

@@ -818,7 +818,7 @@ fn save_to_folder(image: &RgbaImage, format: Format) -> Result<PathBuf, String> 
         format,
         saved.quality,
     )
-    .map_err(|e| format!("{}: {e}", folder.display()))?;
+    .map_err(|e| format!("{}: {e}. Choose a writable Save folder in Settings.", folder.display()))?;
     settings::saved(&path);
     Ok(path)
 }
