@@ -473,10 +473,15 @@ fn write_last_attempt(path: &Path, now_secs: u64) -> std::io::Result<()> {
 /// Manual checks are never throttled by the 24-hour automatic cooldown; on success they also
 /// refresh the cooldown state file best-effort. Blocks on the network; run off the UI thread.
 pub fn check_latest() -> Result<CheckResult, String> {
-    let body = fetch_latest_release_json()?;
-    let outcome = evaluate_release(&current_version(), &body)?;
-    let _ = write_last_attempt(&update_state_file(), unix_now());
-    Ok(outcome)
+    let span = crate::debug::span("update.check");
+    let result = (|| {
+        let body = fetch_latest_release_json()?;
+        let outcome = evaluate_release(&current_version(), &body)?;
+        let _ = write_last_attempt(&update_state_file(), unix_now());
+        Ok(outcome)
+    })();
+    span.finish_with(|| format!("ok={}", result.is_ok()));
+    result
 }
 
 /// True when the platform's update-check transport is available (always true on Windows,

@@ -227,6 +227,7 @@ impl Package {
     }
 
     pub fn recognize(&self, image: &RgbaImage, allow_download: bool) -> Result<String, String> {
+        let span = crate::debug::span("ocr.paddle");
         let run = || -> Result<String, Box<dyn std::error::Error>> {
             let engine = self.executable(allow_download)?;
             let capture = tempfile::Builder::new()
@@ -251,6 +252,8 @@ impl Package {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(text.join("\n"))
         };
-        run().map_err(|e| e.to_string())
+        let result = run().map_err(|e| e.to_string());
+        span.finish_with(|| format!("{}x{} download={allow_download} ok={}", image.width(), image.height(), result.is_ok()));
+        result
     }
 }

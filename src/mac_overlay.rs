@@ -243,6 +243,7 @@ struct Open {
     quick: QuickActions,
     pointer: Option<Pointer>,
     on_done: Option<DoneHandler>,
+    render_stats: RefCell<crate::debug::FrameStats>,
 }
 
 /// The panel and its layers. Creating a screen-sized window costs the window server about
@@ -339,6 +340,7 @@ pub fn open(shot: Shot, on_ready: impl FnOnce(), on_done: DoneHandler) {
         quick: shot.quick,
         pointer: None,
         on_done: Some(on_done),
+        render_stats: RefCell::new(crate::debug::FrameStats::new("mac.render")),
     };
     let mouse = NSEvent::mouseLocation();
     let at = open.to_image(CGPoint::new(mouse.x - frame.origin.x, mouse.y - frame.origin.y));
@@ -500,6 +502,7 @@ impl Surface {
 /// thread, so the first capture doesn't pay for the window, loading fonts and blurring the
 /// bar's shadow (tens of milliseconds at Retina scale).
 pub fn prewarm(mtm: MainThreadMarker) {
+    let _span = crate::debug::span("mac.prewarm");
     let surface = Surface::new(mtm);
     if let Some(screen) = NSScreen::mainScreen(mtm) {
         surface.prepare(&screen);
@@ -618,6 +621,7 @@ impl Open {
     /// Brings the layers in line with the selector. Implicit animations are off: every change
     /// shows on the next frame.
     fn render(&self) {
+        let timer = crate::debug::start_frame();
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         let l = &self.surface.layers;
@@ -656,6 +660,11 @@ impl Open {
         }
         self.render_loupe();
         CATransaction::commit();
+        if crate::debug::enabled() {
+            self.render_stats.borrow_mut().record_with(timer, || {
+                format!("selected={} loupe={}", self.sel.selected, self.sel.loupe)
+            });
+        }
     }
 
     /// The magnifier while choosing: the pixels around the pointer enlarged, the center pixel
@@ -699,8 +708,11 @@ impl Open {
     }
 
     fn crop(&self) -> RgbaImage {
+        let span = crate::debug::span("mac.crop");
         let r = self.sel.rect();
-        read_rgba(&self.screenshot, r, self.pointer.as_ref()).unwrap_or_else(|| RgbaImage::new(1, 1))
+        let image = read_rgba(&self.screenshot, r, self.pointer.as_ref()).unwrap_or_else(|| RgbaImage::new(1, 1));
+        span.finish_with(|| format!("{}x{}", image.width(), image.height()));
+        image
     }
 }
 

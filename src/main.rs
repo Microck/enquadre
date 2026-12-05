@@ -3,6 +3,7 @@
 mod after;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod chrome;
+mod debug;
 mod edit;
 mod fonts;
 mod editor_ui;
@@ -40,11 +41,12 @@ fn tracing() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("ENQUADRE_TRACE").as_deref() == Some("1".as_ref()))
 }
 
-fn trace(stage: &str) {
+fn trace(stage: &'static str) {
     if tracing() {
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         eprintln!("enquadre {} {} {stage}", time.as_micros(), std::process::id());
     }
+    debug::mark(stage);
 }
 
 /// The command to bind in the desktop's shortcut settings, pointing at this installation.
@@ -105,14 +107,25 @@ fn desktop_command_quotes_portable_installations() {
 /// Editor processes exit when their window closes.
 #[cfg(windows)]
 fn main() {
-    let launch = match std::env::args_os().nth(1) {
-        None => win::Launch::Tray,
-        Some(arg) if arg == "--editor" => win::Launch::Stdin,
-        Some(arg) if arg == "--settings" => return settings_ui::run(),
-        Some(arg) if arg == "--welcome" => return welcome::run(),
-        Some(path) => win::Launch::File(path.into()),
+    let (cli_debug, args) = debug::extract_flag(std::env::args_os().skip(1));
+    let mut args = args.into_iter();
+    let (role, launch) = match args.next() {
+        None => ("tray", Some(win::Launch::Tray)),
+        Some(arg) if arg == "--" => match args.next() {
+            Some(path) => ("file", Some(win::Launch::File(path.into()))),
+            None => ("tray", Some(win::Launch::Tray)),
+        },
+        Some(arg) if arg == "--editor" => ("editor", Some(win::Launch::Stdin)),
+        Some(arg) if arg == "--settings" => ("settings", None),
+        Some(arg) if arg == "--welcome" => ("welcome", None),
+        Some(path) => ("file", Some(win::Launch::File(path.into()))),
     };
-    win::run(launch);
+    let _debug = debug::init(cli_debug, role);
+    match launch {
+        Some(launch) => win::run(launch),
+        None if role == "settings" => settings_ui::run(),
+        None => welcome::run(),
+    }
 }
 
 /// macOS and Linux: the same roles as Windows plus the capture screen as its own GPUI process
@@ -120,35 +133,59 @@ fn main() {
 /// a file, for rendering the interface in scripted checks.
 #[cfg(not(windows))]
 fn main() {
-    let mut args = std::env::args_os().skip(1);
-    let launch = match args.next() {
-        None => unix::Launch::Tray,
+    let (cli_debug, args) = debug::extract_flag(std::env::args_os().skip(1));
+    let mut args = args.into_iter();
+    enum Action {
+        Unix(unix::Launch),
+        Countdown(u8),
+        Settings,
+        Welcome,
+        Preview(std::ffi::OsString, std::ffi::OsString),
+    }
+    let (role, action) = match args.next() {
+        None => ("tray", Action::Unix(unix::Launch::Tray)),
         Some(arg) => match arg.to_str() {
+            Some("--") => match args.next() {
+                Some(path) => ("file", Action::Unix(unix::Launch::File(path.into()))),
+                None => ("tray", Action::Unix(unix::Launch::Tray)),
+            },
             Some("--version") => return println!("Enquadre {}", env!("CARGO_PKG_VERSION")),
-            Some("--capture") => unix::Launch::Capture(match args.next().as_ref().and_then(|a| a.to_str()) {
-                Some("--copy") => settings::Trigger::Copy,
-                Some("--save") => settings::Trigger::Save,
-                _ => settings::Trigger::Main,
-            }),
+            Some("--capture") => (
+                "capture",
+                Action::Unix(unix::Launch::Capture(match args.next().as_ref().and_then(|a| a.to_str()) {
+                    Some("--copy") => settings::Trigger::Copy,
+                    Some("--save") => settings::Trigger::Save,
+                    _ => settings::Trigger::Main,
+                })),
+            ),
             Some("--countdown") => {
                 let seconds = args.next().and_then(|s| s.to_str()?.parse().ok()).unwrap_or(3);
-                return countdown::run_countdown(seconds);
+                ("countdown", Action::Countdown(seconds))
             }
-            Some("--save") => unix::Launch::Save,
-            Some("--editor") => unix::Launch::Editor,
-            Some("--open") => unix::Launch::Open,
+            Some("--save") => ("save", Action::Unix(unix::Launch::Save)),
+            Some("--editor") => ("editor", Action::Unix(unix::Launch::Editor)),
+            Some("--open") => ("open", Action::Unix(unix::Launch::Open)),
             #[cfg(target_os = "linux")]
-            Some("--hold-clipboard") => unix::Launch::HoldClipboard,
-            Some("--settings") => return settings_ui::run(),
-            Some("--welcome") => return welcome::run(),
+            Some("--hold-clipboard") => ("hold-clipboard", Action::Unix(unix::Launch::HoldClipboard)),
+            Some("--settings") => ("settings", Action::Settings),
+            Some("--welcome") => ("welcome", Action::Welcome),
             Some("--preview") => {
                 let input = args.next().expect("usage: Enquadre --preview <input.png> [output.png]");
                 let output = args.next().unwrap_or_else(|| "enquadre-out.png".into());
-                let image = image::open(&input).expect("readable image").into_rgba8();
-                return editor_ui::preview(image, protocol::file_name(std::path::Path::new(&input)), output.into());
+                ("preview", Action::Preview(input, output))
             }
-            _ => unix::Launch::File(arg.into()),
+            _ => ("file", Action::Unix(unix::Launch::File(arg.into()))),
         },
     };
-    unix::run(launch);
+    let _debug = debug::init(cli_debug, role);
+    match action {
+        Action::Unix(launch) => unix::run(launch),
+        Action::Countdown(seconds) => countdown::run_countdown(seconds),
+        Action::Settings => settings_ui::run(),
+        Action::Welcome => welcome::run(),
+        Action::Preview(input, output) => {
+            let image = image::open(&input).expect("readable image").into_rgba8();
+            editor_ui::preview(image, protocol::file_name(std::path::Path::new(&input)), output.into());
+        }
+    }
 }

@@ -109,6 +109,7 @@ pub fn run(launch: Launch) {
             let position = cursor();
             std::thread::spawn(move || {
                 capture_native(trigger, position, guard, || {
+                    crate::debug::shutdown();
                     if let Some(mtm) = objc2::MainThreadMarker::new() {
                         NSApplication::sharedApplication(mtm).terminate(None);
                     }
@@ -120,8 +121,13 @@ pub fn run(launch: Launch) {
         Launch::Editor => {
             let (sender, receiver) = async_channel::bounded(1);
             std::thread::spawn(move || {
+                let span = crate::debug::span("editor.handoff_read");
                 if let Some(handoff) = Handoff::read(&mut std::io::stdin().lock()) {
+                    let (w, h) = handoff.image.dimensions();
+                    span.finish_with(|| format!("{w}x{h}"));
                     let _ = sender.send_blocking(handoff);
+                } else {
+                    span.finish_with(|| "empty".into());
                 }
             });
             run_editor(receiver, false);
@@ -524,7 +530,9 @@ fn layout(monitor: &xcap::Monitor, width: u32, trigger: settings::Trigger) -> La
     // CoreGraphics images use pixels, while AppKit monitor sizes use points.
     let scale = width as f32 / mw.max(1) as f32;
     let name = monitor.name().unwrap_or_default();
+    let targets_span = crate::debug::span("mac.snap_targets");
     let targets = snap_targets(monitor, scale);
+    targets_span.finish_with(|| format!("targets={}", targets.len()));
     crate::trace("snap-targets-done");
     let last = state().lock().unwrap().last.get(&name).copied();
     let origin = (mx, my);
@@ -568,7 +576,9 @@ fn capture_native(trigger: settings::Trigger, position: (i32, i32), guard: Start
     };
     let origin = (monitor.x().unwrap_or(0), monitor.y().unwrap_or(0));
     dispatch2::DispatchQueue::main().exec_async(move || mac_overlay::prepare(origin));
+    let shot_span = crate::debug::span("mac.screenshot");
     let Some(image) = monitor.id().ok().and_then(mac_overlay::screenshot) else {
+        shot_span.finish_with(|| "failed".into());
         eprintln!("Could not capture the screen.");
         drop(guard);
         return dispatch2::DispatchQueue::main().exec_async(move || {
@@ -576,6 +586,7 @@ fn capture_native(trigger: settings::Trigger, position: (i32, i32), guard: Start
             after();
         });
     };
+    shot_span.finish_with(|| format!("w={}", image.width()));
     crate::trace("capture-done");
     let l = layout(&monitor, image.width(), trigger);
     let cursor = settings::load().cursor;
@@ -887,12 +898,18 @@ fn image_data(image: &RgbaImage) -> arboard::ImageData<'_> {
 
 /// Puts `clip` on the clipboard this process owns, remembering it for `hold_clipboard`.
 fn set_clip(clip: Clip) -> Result<(), arboard::Error> {
+    let span = crate::debug::span("unix.clipboard_set");
     let mut state = state().lock().unwrap();
     let clipboard = state.clipboard.as_mut().ok_or(arboard::Error::ClipboardNotSupported)?;
-    match &clip {
+    let result = match &clip {
         Clip::Image(image) => clipboard.set_image(image_data(image)),
         Clip::Text(text) => clipboard.set_text(text),
-    }?;
+    };
+    span.finish_with(|| match &clip {
+        Clip::Image(image) => format!("image {}x{} ok={}", image.width(), image.height(), result.is_ok()),
+        Clip::Text(text) => format!("text len={} ok={}", text.len(), result.is_ok()),
+    });
+    result?;
     state.held = Some(clip);
     Ok(())
 }
@@ -1000,12 +1017,17 @@ impl PreparedChild {
 
     pub(crate) fn send(mut self, image: RgbaImage, anchor: (i32, i32)) {
         let (mut child, reports) = self.process.take().unwrap();
+        let (w, h) = image.dimensions();
         let handoff = Handoff { image, name: crate::protocol::CAPTURE.to_owned(), anchor, previous: 0 };
+        let span = crate::debug::span("unix.handoff_write");
+        let mut ok = false;
         if let Some(mut stdin) = child.stdin.take() {
-            if let Err(error) = handoff.write(&mut stdin) {
-                eprintln!("Could not send the capture to its window: {error}");
+            match handoff.write(&mut stdin) {
+                Ok(()) => ok = true,
+                Err(error) => eprintln!("Could not send the capture to its window: {error}"),
             }
         }
+        span.finish_with(|| format!("{w}x{h} ok={ok}"));
         crate::trace("handoff-sent");
         if reports.is_some() {
             listen(child, reports, None, false);
@@ -1270,7 +1292,10 @@ fn activate(item: Item) {
                 }
             }
         }
-        Item::Quit => std::process::exit(0),
+        Item::Quit => {
+            crate::debug::shutdown();
+            std::process::exit(0);
+        }
     }
     tray::refresh();
 }
@@ -1360,7 +1385,10 @@ fn single_instance() -> Option<std::fs::File> {
 }
 
 fn start_tray() -> Option<std::fs::File> {
-    let lock = single_instance()?;
+    let Some(lock) = single_instance() else {
+        crate::debug::mark("tray.already_running");
+        return None;
+    };
     {
         let mut state = state().lock().unwrap();
         state.tray = true;
@@ -2503,6 +2531,7 @@ fn hold_clipboard_text(text: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    let span = crate::debug::span("linux.hold_clipboard_spawn");
     let Ok(mut child) = Command::new(exe)
         .arg("--hold-clipboard")
         .env_remove(REPORT_FD_ENV)
@@ -2512,6 +2541,7 @@ fn hold_clipboard_text(text: &str) -> bool {
         .stderr(Stdio::null())
         .spawn()
     else {
+        span.finish_with(|| "spawn_failed".into());
         return false;
     };
     let wrote = child
@@ -2521,6 +2551,7 @@ fn hold_clipboard_text(text: &str) -> bool {
     if !wrote {
         let _ = child.kill();
         let _ = child.wait();
+        span.finish_with(|| "write_failed".into());
         return false;
     }
     let ready = child
@@ -2529,8 +2560,10 @@ fn hold_clipboard_text(text: &str) -> bool {
         .is_some_and(|mut stdout| stdout.read_exact(&mut [0u8; 1]).is_ok());
     if !ready {
         let _ = child.wait();
+        span.finish_with(|| "handshake_failed".into());
         return false;
     }
+    span.finish_with(|| format!("ok len={}", text.len()));
     let mut holders = HOLDERS.lock().unwrap();
     holders.retain_mut(|holder| matches!(holder.try_wait(), Ok(None)));
     holders.push(child);
@@ -2718,11 +2751,13 @@ fn open_editor_window(
         Some(a) => Bounds::centered_at(a.center(), size(px(w), px(h))),
         None => Bounds::new(point(px(80.), px(80.)), size(px(w), px(h))),
     };
+    let (img_w, img_h) = image.dimensions();
     #[cfg(target_os = "macos")]
     cx.spawn(async move |cx| {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use objc2_app_kit::{NSScreen, NSView, NSWindowAnimationBehavior};
         use objc2_foundation::{NSPoint, NSSize};
+        let open_span = crate::debug::span("unix.open_editor");
         let prepared = prepared.expect("prepared Mac editor");
         let opened = (|| -> gpui::Result<()> {
             let native = prepared.update(cx, |_, window, _| {
@@ -2756,6 +2791,7 @@ fn open_editor_window(
             crate::trace("editor-window-open");
             Ok(())
         })();
+        open_span.finish_with(|| format!("{img_w}x{img_h} ok={}", opened.is_ok()));
         if let Err(error) = opened {
             eprintln!("Could not open the editor: {error}");
             let _ = cx.update(|cx| cx.quit());
@@ -2763,6 +2799,8 @@ fn open_editor_window(
     }).detach();
     #[cfg(target_os = "linux")]
     {
+        let open_span = crate::debug::span("unix.open_editor");
+        let had_prepared = prepared.is_some();
         let opened = if let Some(prepared) = prepared {
             prepared.update(cx, |_, window, cx| -> gpui::Result<()> {
                 window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
@@ -2779,11 +2817,13 @@ fn open_editor_window(
             }).map(|_| ())
         };
         if let Err(error) = opened {
+            open_span.finish_with(|| format!("{img_w}x{img_h} prepared={had_prepared} ok=false"));
             eprintln!("Could not open the editor: {error}");
             cx.quit();
             return;
         }
         cx.activate(true);
+        open_span.finish_with(|| format!("{img_w}x{img_h} prepared={had_prepared} ok=true"));
         crate::trace("editor-window-open");
     }
 }
@@ -2889,6 +2929,7 @@ fn run_save() {
                     |link| copy_and_hold(Clip::Text(link.to_owned())),
                 );
             }
+            crate::debug::shutdown();
             std::process::exit(0)
         });
     });

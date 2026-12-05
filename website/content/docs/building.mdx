@@ -70,6 +70,8 @@ A `"shot <file.png>"` step saves the window at that point. The script lists the 
 
 With `ENQUADRE_TRACE=1` set, Enquadre prints timestamps to stderr at four points: the shortcut arrives, the desktop capture finishes, the capture screen appears, and the capture screen paints.
 
+For fuller day-to-day lag analysis, launch Enquadre with `--debug` or `--debug=<path>`. When enabled, Enquadre writes a JSONL trace of capture phases, slow paint or render frames (8 ms or longer), editor handoff, compositing, export encoding, OCR, and child processes (`--editor`, `--capture`, `--settings`) to `debug.jsonl` in the settings folder or the given path without blocking the UI thread. Without the flag, debug logging stays off and spawns no background writer or files.
+
 ## Releases
 
 To publish a release:

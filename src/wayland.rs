@@ -122,6 +122,7 @@ fn capture(layout: &[OutputLayout]) -> Result<Vec<Shot>, String> {
     // The compositor draws the pointer in when asked; the portal path has no such option.
     let cursor = settings::load().cursor;
     if let Ok(wayshot) = libwayshot::WayshotConnection::new() {
+        let span = crate::debug::span("wayland.screencopy");
         let shots: Vec<Shot> = wayshot
             .get_all_outputs()
             .iter()
@@ -140,6 +141,7 @@ fn capture(layout: &[OutputLayout]) -> Result<Vec<Shot>, String> {
                 })
             })
             .collect();
+        span.finish_with(|| format!("outputs={} cursor={cursor}", shots.len()));
         if !shots.is_empty() {
             return Ok(shots);
         }
@@ -147,7 +149,13 @@ fn capture(layout: &[OutputLayout]) -> Result<Vec<Shot>, String> {
     if layout.is_empty() {
         return Err("no output layout available for the portal screenshot".into());
     }
-    portal_shots(&portal_screenshot()?, layout)
+    let portal_span = crate::debug::span("wayland.portal_screenshot");
+    let desktop = portal_screenshot()?;
+    portal_span.finish_with(|| format!("{}x{}", desktop.width(), desktop.height()));
+    let split_span = crate::debug::span("wayland.portal_shots");
+    let shots = portal_shots(&desktop, layout)?;
+    split_span.finish_with(|| format!("outputs={}", shots.len()));
+    Ok(shots)
 }
 
 fn portal_shots(desktop: &RgbaImage, layout: &[OutputLayout]) -> Result<Vec<Shot>, String> {
@@ -313,6 +321,7 @@ struct App {
     /// The last region used, and the output it was on, for R.
     last: Option<(String, Rect)>,
     outcome: Option<Option<Outcome>>,
+    draw_stats: crate::debug::FrameStats,
 }
 
 impl App {
@@ -373,6 +382,7 @@ impl App {
     fn finish(&mut self, action: Option<chrome::Action>) {
         let screen = &self.screens[self.active];
         let r = self.sel.rect();
+        let crop_span = crate::debug::span("wayland.crop");
         let image = image::imageops::crop_imm(
             &screen.image,
             r[0] as u32,
@@ -381,6 +391,7 @@ impl App {
             (r[3] - r[1]) as u32,
         )
         .to_image();
+        crop_span.finish_with(|| format!("{}x{}", image.width(), image.height()));
         let _ = settings::update(|saved| saved.region = Some((screen.name.clone(), r)));
         if super::unix::reports_to_tray() {
             super::unix::report(Report::Region(r));
@@ -417,6 +428,7 @@ impl App {
             screen.dirty = true;
             return;
         }
+        let draw_timer = crate::debug::start_frame();
         screen.dirty = false;
         let mut drawn: Option<Bounds> = None;
         let (w, h) = (screen.image.width() as i32, screen.image.height() as i32);
@@ -476,7 +488,8 @@ impl App {
         }
         // Damage what is drawn now plus what the previous buffer showed (now dimmed again),
         // so the compositor re-uploads a few hundred pixels instead of the whole output.
-        if screen.full || fresh {
+        let was_full = screen.full || fresh;
+        if was_full {
             screen.surface.damage_buffer(0, 0, w, h);
         } else if let Some((x0, y0, x1, y1)) = union(union(screen.shown[0], screen.shown[1]), drawn) {
             let pad = 2;
@@ -489,6 +502,7 @@ impl App {
             screen.waiting = true;
             screen.surface.commit();
         }
+        self.draw_stats.record_with(draw_timer, || format!("{w}x{h} full={was_full}"));
     }
 }
 
@@ -612,6 +626,7 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
         quick: settings::QuickActions::default(),
         last: settings::load().region,
         outcome: None,
+        draw_stats: crate::debug::FrameStats::new("wayland.draw"),
     };
     // Learn the outputs' names and logical layout before capturing.
     queue.roundtrip(&mut app).map_err(|e| e.to_string())?;
@@ -640,6 +655,8 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
         })
         .unzip();
     let shots = capture(&layout)?;
+    let prep_span = crate::debug::span("wayland.prepare_screens");
+    let shot_count = shots.len();
 
     for shot in shots {
         let Some((output, _)) = outputs.iter().zip(&layout).find(|(_, o)| o.name == shot.name) else {
@@ -685,6 +702,7 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
             pool: SlotPool::new(bytes * 2, &app.shm).map_err(|e| e.to_string())?,
         });
     }
+    prep_span.finish_with(|| format!("screens={}/{}", app.screens.len(), shot_count));
     if app.screens.is_empty() {
         return Err("no output could be captured".into());
     }

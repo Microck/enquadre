@@ -413,7 +413,10 @@ fn after_capture(image: RgbaImage, saved: Option<PathBuf>) {
 }
 
 fn copy(hwnd: HWND, image: &RgbaImage) -> bool {
-    if pixels::copy(hwnd, image) {
+    let span = crate::debug::span("win.clipboard_copy");
+    let ok = pixels::copy(hwnd, image);
+    span.finish_with(|| format!("{}x{} ok={ok}", image.width(), image.height()));
+    if ok {
         return true;
     }
     alert(
@@ -624,6 +627,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 }
 
 fn paint(hwnd: HWND, kind: usize) {
+    let timer = crate::debug::start_frame();
     unsafe {
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
@@ -644,7 +648,22 @@ fn paint(hwnd: HWND, kind: usize) {
             paint_buffered(kind, dc, ps.rcPaint);
         }
         EndPaint(hwnd, &ps);
-        if first && crate::tracing() {
+        if kind == OVERLAY && crate::debug::enabled() {
+            let area = ps.rcPaint;
+            APP.with(|app| {
+                if let Some(overlay) = app.borrow_mut().overlay.as_mut() {
+                    overlay.paint_stats.record_with(timer, || {
+                        format!(
+                            "{} {}x{} first={first}",
+                            if direct { "direct" } else { "buffered" },
+                            area.right - area.left,
+                            area.bottom - area.top
+                        )
+                    });
+                }
+            });
+        }
+        if first && (crate::tracing() || crate::debug::enabled()) {
             GdiFlush();
             crate::trace("first-paint-done");
         }
@@ -720,8 +739,13 @@ pub fn run(launch: Launch) {
             // initializing.
             let (sender, receiver) = async_channel::bounded(1);
             std::thread::spawn(move || {
+                let span = crate::debug::span("editor.handoff_read");
                 if let Some(handoff) = Handoff::read(&mut std::io::stdin().lock()) {
+                    let (w, h) = handoff.image.dimensions();
+                    span.finish_with(|| format!("{w}x{h}"));
                     let _ = sender.send_blocking(handoff);
+                } else {
+                    span.finish_with(|| "empty".into());
                 }
             });
             run_editor(receiver);

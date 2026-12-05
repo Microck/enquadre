@@ -9,19 +9,24 @@ use image::RgbaImage;
 /// The text in `image`, one line per recognized line. Small captures are enlarged first: every
 /// engine reads screen-sized text far better at twice the size.
 pub fn recognize(image: &RgbaImage) -> Result<String, String> {
+    let span = crate::debug::span("ocr.system");
+    let (src_w, src_h) = image.dimensions();
     let enlarged;
-    let image = if image.width() < 1200 && image.height() < 1200 {
+    let did_enlarge = src_w < 1200 && src_h < 1200;
+    let image = if did_enlarge {
         enlarged = image::imageops::resize(
             image,
-            image.width() * 2,
-            image.height() * 2,
+            src_w * 2,
+            src_h * 2,
             image::imageops::FilterType::CatmullRom,
         );
         &enlarged
     } else {
         image
     };
-    platform::recognize(image).map(|text| text.trim().to_owned())
+    let result = platform::recognize(image).map(|text| text.trim().to_owned());
+    span.finish_with(|| format!("{src_w}x{src_h} enlarged={did_enlarge} ok={}", result.is_ok()));
+    result
 }
 
 #[cfg(windows)]

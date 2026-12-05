@@ -78,8 +78,11 @@ pub fn run(command: &str, file: &Path) -> Result<Option<String>, String> {
     } else {
         format!("{command} {quoted}")
     };
+    let span = crate::debug::span("after.run");
     let output = shell(&line).output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
+    let ok = output.status.success();
+    span.finish_with(|| format!("ok={ok}"));
+    if !ok {
         let error = String::from_utf8_lossy(&output.stderr);
         return Err(error.lines().next().unwrap_or("the command failed").trim().to_owned());
     }
