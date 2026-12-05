@@ -1,4 +1,4 @@
-export const VERSION = '0.1.12';
+export const VERSION = '0.1.13';
 
 export type PlatformKey = 'windows' | 'macos' | 'linux';
 
@@ -699,9 +699,17 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
-    version: '0.1.12',
+    version: '0.1.13',
     date: 'December 5, 2026',
     label: 'Latest release',
+    changes: [
+      'Fixed rebinding the capture shortcut to shifted digit combinations (such as Cmd+Shift+1 or Ctrl+Shift+1) in Settings across keyboard layouts on Windows, macOS and Linux.',
+      'Added an opt-in --debug (or --debug=<path>) launch flag that writes a JSONL timing trace of captures, slow frames, editor opens, exports and OCR for diagnosing lag. Without the flag, debug logging stays off with no background thread or files.',
+    ],
+  },
+  {
+    version: '0.1.12',
+    date: 'December 5, 2026',
     changes: [
       'Editors open faster on macOS and Linux by preparing their windows while you select a region.',
       'Linux editing uses less memory with a native software renderer; closing the editor keeps the tray and shortcut available.',
