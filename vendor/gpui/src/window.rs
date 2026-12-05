@@ -3550,6 +3550,7 @@ impl Window {
             PlatformInput::KeyDown(KeyDownEvent {
                 keystroke: keystroke.clone(),
                 is_held: false,
+                physical_key: None,
             }),
             cx,
         );
@@ -3957,6 +3958,7 @@ impl Window {
             let event = KeyDownEvent {
                 keystroke: replay.keystroke.clone(),
                 is_held: false,
+                physical_key: None,
             };
 
             cx.propagate_event = true;

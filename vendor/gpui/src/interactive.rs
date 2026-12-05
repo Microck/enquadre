@@ -25,6 +25,11 @@ pub struct KeyDownEvent {
 
     /// Whether the key is currently held down.
     pub is_held: bool,
+
+    /// Top-row digit code (`"Digit0"`..`"Digit9"`) paired with raw modifiers before GPUI folds
+    /// Shift into layout-dependent symbols (e.g. Cmd+Shift+1 -> "!" with shift cleared), for
+    /// global shortcut recorders.
+    pub physical_key: Option<(&'static str, Modifiers)>,
 }
 
 impl Sealed for KeyDownEvent {}

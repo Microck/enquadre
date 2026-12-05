@@ -927,6 +927,50 @@ impl crate::Keystroke {
         }
     }
 
+    /// Top-row digit code paired with unstripped modifiers for global shortcut recorders.
+    /// Checks shift levels 0 and 1 in the active layout (covering US, ISO, AZERTY, Czech,
+    /// and Programmer Dvorak) and falls back to evdev top-row keycodes for non-ASCII digits.
+    pub(super) fn physical_digit_from_xkb(
+        state: &State,
+        modifiers: crate::Modifiers,
+        keycode: Keycode,
+    ) -> Option<(&'static str, crate::Modifiers)> {
+        let keymap = state.get_keymap();
+        let layout = state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE);
+        let digit = (0..=1).find_map(|level| {
+            keymap
+                .key_get_syms_by_level(keycode, layout, level)
+                .iter()
+                .find_map(|sym| match *sym {
+                    Keysym::_0 => Some("Digit0"),
+                    Keysym::_1 => Some("Digit1"),
+                    Keysym::_2 => Some("Digit2"),
+                    Keysym::_3 => Some("Digit3"),
+                    Keysym::_4 => Some("Digit4"),
+                    Keysym::_5 => Some("Digit5"),
+                    Keysym::_6 => Some("Digit6"),
+                    Keysym::_7 => Some("Digit7"),
+                    Keysym::_8 => Some("Digit8"),
+                    Keysym::_9 => Some("Digit9"),
+                    _ => None,
+                })
+        });
+        let digit = digit.or_else(|| match keycode.raw() {
+            10 => Some("Digit1"),
+            11 => Some("Digit2"),
+            12 => Some("Digit3"),
+            13 => Some("Digit4"),
+            14 => Some("Digit5"),
+            15 => Some("Digit6"),
+            16 => Some("Digit7"),
+            17 => Some("Digit8"),
+            18 => Some("Digit9"),
+            19 => Some("Digit0"),
+            _ => None,
+        })?;
+        Some((digit, modifiers))
+    }
+
     /**
      * Returns which symbol the dead key represents
      * <https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values#dead_keycodes_for_linux>
