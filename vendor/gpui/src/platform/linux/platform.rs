@@ -929,7 +929,7 @@ impl crate::Keystroke {
 
     /// Top-row digit code paired with unstripped modifiers for global shortcut recorders.
     /// Checks shift levels 0 and 1 in the active layout (covering US, ISO, AZERTY, Czech,
-    /// and Programmer Dvorak) and falls back to evdev top-row keycodes for non-ASCII digits.
+    /// and Programmer Dvorak) so the recorded code matches global-hotkey's X11 keysym lookup.
     pub(super) fn physical_digit_from_xkb(
         state: &State,
         modifiers: crate::Modifiers,
@@ -954,19 +954,6 @@ impl crate::Keystroke {
                     Keysym::_9 => Some("Digit9"),
                     _ => None,
                 })
-        });
-        let digit = digit.or_else(|| match keycode.raw() {
-            10 => Some("Digit1"),
-            11 => Some("Digit2"),
-            12 => Some("Digit3"),
-            13 => Some("Digit4"),
-            14 => Some("Digit5"),
-            15 => Some("Digit6"),
-            16 => Some("Digit7"),
-            17 => Some("Digit8"),
-            18 => Some("Digit9"),
-            19 => Some("Digit0"),
-            _ => None,
         })?;
         Some((digit, modifiers))
     }
