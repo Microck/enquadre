@@ -97,6 +97,25 @@ pub fn save_png(image: &RgbaImage, path: &std::path::Path) -> image::ImageResult
     write_png(image, file)
 }
 
+fn save_to_writer(
+    image: &RgbaImage,
+    writer: impl std::io::Write,
+    format: Format,
+    quality: u8,
+) -> image::ImageResult<()> {
+    match format {
+        Format::Png => write_png(image, writer),
+        Format::Webp => image.write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(writer)),
+        Format::Jpeg => {
+            let mut flat = RgbaImage::from_pixel(image.width(), image.height(), Rgba([255; 4]));
+            imageops::overlay(&mut flat, image, 0, 0);
+            let rgb = image::DynamicImage::ImageRgba8(flat).to_rgb8();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(writer, quality.clamp(1, 100))
+                .encode_image(&rgb)
+        }
+    }
+}
+
 /// Writes `image` as `format`, JPEG at `quality` (1 to 100). JPEG has no alpha, so transparent
 /// pixels flatten onto white. WebP is lossless, the encoder the image crate ships.
 pub fn save(
@@ -106,20 +125,48 @@ pub fn save(
     quality: u8,
 ) -> image::ImageResult<()> {
     let span = crate::debug::span("render.save");
-    let result = match format {
-        Format::Png => save_png(image, path),
-        Format::Webp => {
-            let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-            image.write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(file))
+    let result = (|| -> image::ImageResult<()> {
+        let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        save_to_writer(image, &mut file, format, quality)?;
+        std::io::Write::flush(&mut file)?;
+        Ok(())
+    })();
+    span.finish_with(|| format!("{} {}x{} ok={}", format.label(), image.width(), image.height(), result.is_ok()));
+    result
+}
+
+/// Saves `image` into `folder` as `<stem>.<ext>` (or `<stem> (2).<ext>`, ...) without
+/// overwriting an existing file. Creates `folder` if it does not exist yet.
+pub fn save_new(
+    image: &RgbaImage,
+    folder: &std::path::Path,
+    stem: &str,
+    format: Format,
+    quality: u8,
+) -> image::ImageResult<std::path::PathBuf> {
+    use std::io::{BufWriter, ErrorKind, Write};
+    let span = crate::debug::span("render.save_new");
+    let result = (|| -> image::ImageResult<std::path::PathBuf> {
+        std::fs::create_dir_all(folder)?;
+        // The candidate is only a hint; another save can claim it before create_new.
+        let (path, file) = loop {
+            let path = crate::protocol::free_path_with_ext(folder, stem, format.extension());
+            match std::fs::File::create_new(&path) {
+                Ok(file) => break (path, file),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error.into()),
+            }
+        };
+        let mut writer = BufWriter::new(file);
+        let encoded = save_to_writer(image, &mut writer, format, quality)
+            .and_then(|()| writer.flush().map_err(Into::into));
+        drop(writer);
+        if let Err(error) = encoded {
+            let _ = std::fs::remove_file(&path);
+            return Err(error);
         }
-        Format::Jpeg => {
-            let mut flat = RgbaImage::from_pixel(image.width(), image.height(), Rgba([255; 4]));
-            imageops::overlay(&mut flat, image, 0, 0);
-            let rgb = image::DynamicImage::ImageRgba8(flat).to_rgb8();
-            let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-            image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality.clamp(1, 100)).encode_image(&rgb)
-        }
-    };
+        Ok(path)
+    })();
     span.finish_with(|| format!("{} {}x{} ok={}", format.label(), image.width(), image.height(), result.is_ok()));
     result
 }
@@ -1014,5 +1061,33 @@ mod tests {
         let doc = editor.doc();
         let full = backdrop(556, 456, 128, 24., doc.frame, None);
         assert_eq!(framed, paste(&full, &solid(300, 200), 128, 24.));
+    }
+
+    #[test]
+    fn save_new_creates_missing_folder_and_avoids_overwriting_across_formats() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("enquadre-savenew-{}-{nonce}", std::process::id()));
+        let folder = root.join("nested").join("Enquadre");
+        let first = RgbaImage::from_pixel(2, 2, Rgba([10, 20, 30, 255]));
+        let second = RgbaImage::from_pixel(2, 2, Rgba([40, 50, 60, 255]));
+
+        for format in Format::ALL {
+            let p1 = save_new(&first, &folder, "shot", format, 92).unwrap();
+            let p2 = save_new(&second, &folder, "shot", format, 92).unwrap();
+            assert_eq!(p1, folder.join(format!("shot.{}", format.extension())));
+            assert_eq!(p2, folder.join(format!("shot (2).{}", format.extension())));
+            let loaded1 = image::open(&p1).unwrap().to_rgba8();
+            let loaded2 = image::open(&p2).unwrap().to_rgba8();
+            assert_eq!(loaded1.dimensions(), (2, 2));
+            assert_eq!(loaded2.dimensions(), (2, 2));
+            if format != Format::Jpeg {
+                assert_eq!(loaded1, first);
+                assert_eq!(loaded2, second);
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

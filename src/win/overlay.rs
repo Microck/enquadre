@@ -469,7 +469,12 @@ pub(super) fn selection_action(hwnd: HWND, action: Action) {
             copy(hwnd, &image)
                 .then(|| (format!("Copied {} × {}", image.width(), image.height()), None))
         } else {
-            save(hwnd, &image, Format::Png).map(|path| {
+            let saved = if settings::load().ask_save {
+                save(hwnd, &image, Format::Png)
+            } else {
+                save_to_folder(hwnd, &image, Format::Png)
+            };
+            saved.map(|path| {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 (format!("Saved {name}"), Some(path))
             })

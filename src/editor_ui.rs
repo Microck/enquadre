@@ -143,7 +143,8 @@ const QUALITY_UP: usize = 50;
 const COPY_TEXT: usize = 51;
 const FIT_ALL: usize = 52;
 const REPOSITORY: usize = 53;
-const CONTROLS: usize = 54;
+const SAVE_AS: usize = 54;
+const CONTROLS: usize = 55;
 
 /// Draggable widgets whose painted bounds map pointer positions to values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,12 +283,21 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     }
 }
 
-/// Receives the composed image: `None` for Copy, the format for Save. Returns success.
-pub type OutputHandler = Rc<dyn Fn(RgbaImage, Option<Format>, &mut Window, &mut App) -> bool>;
+/// What an editor export action should do with the composed image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    Copy,
+    /// Save in `format`; when `ask` is true, open a file dialog, otherwise write straight to
+    /// the configured save folder.
+    Save { format: Format, ask: bool },
+}
+
+/// Receives the composed image and requested output action. Returns success.
+pub type OutputHandler = Rc<dyn Fn(RgbaImage, Output, &mut Window, &mut App) -> bool>;
 
 /// What the editor needs from its platform shell.
 pub struct Hooks {
-    /// Copy (`None`) or save (the format) the composed image; returns success.
+    /// Copy or save the composed image; returns success.
     pub output: OutputHandler,
     /// The clipboard's image, for Ctrl+V.
     pub paste: Rc<dyn Fn(&mut App) -> Option<RgbaImage>>,
@@ -317,6 +327,7 @@ enum Action {
     Redo,
     Copy,
     Save,
+    SaveAs,
     FormatMenu,
     SetFormat(Format),
     /// Steps JPEG quality by this many points (saved for every editor).
@@ -1123,11 +1134,12 @@ impl EditorView {
                 }
                 return;
             }
-            Action::Copy | Action::Save => {
+            Action::Copy | Action::Save | Action::SaveAs => {
                 if matches!(action, Action::Copy) {
                     self.copy_request += 1;
                     self.copied = None;
                 }
+                self.format_menu = false;
                 self.finish_text();
                 let render_span = crate::debug::span("editor.export_render");
                 let image = self.model.render(false);
@@ -1139,10 +1151,23 @@ impl EditorView {
                         self.model.doc().shapes.len()
                     )
                 });
-                let save = matches!(action, Action::Save).then_some(self.format);
-                if (self.hooks.output)(image, save, window, cx) {
-                    if save.is_none() {
-                        self.confirm("Copied", cx);
+                let output = match action {
+                    Action::Copy => Output::Copy,
+                    Action::Save => Output::Save {
+                        format: self.format,
+                        ask: crate::settings::load().ask_save,
+                    },
+                    Action::SaveAs => Output::Save {
+                        format: self.format,
+                        ask: true,
+                    },
+                    _ => unreachable!(),
+                };
+                if (self.hooks.output)(image, output, window, cx) {
+                    match output {
+                        Output::Copy => self.confirm("Copied", cx),
+                        Output::Save { ask: false, .. } => self.confirm("Saved", cx),
+                        Output::Save { ask: true, .. } => {}
                     }
                     self.exported(cx);
                 }
@@ -1452,6 +1477,7 @@ impl EditorView {
                 "c" if shift => Some(Action::CopyText),
                 "c" => Some(Action::Copy),
                 "v" => Some(Action::Paste),
+                "s" if shift => Some(Action::SaveAs),
                 "s" | "e" => Some(Action::Save),
                 "z" if shift => Some(Action::Redo),
                 "z" => Some(Action::Undo),
@@ -1650,7 +1676,7 @@ impl EditorView {
                         .gap_1()
                         .text_size(px(12.))
                         .text_color(rgb(SUBTLE))
-                        .when(notice == "Copied text", |s| s.child(icon_svg("tick.svg", 14., ACCENT)))
+                        .when(matches!(notice, "Copied text" | "Saved"), |s| s.child(icon_svg("tick.svg", 14., ACCENT)))
                         .child(notice),
                 )
             });
@@ -1795,6 +1821,24 @@ impl EditorView {
                         .child(self.icon_button(QUALITY_DOWN, "minus.svg", Action::Quality(-5), ("Lower quality", None), quality > 10, cx).size(px(28.)))
                         .child(div().w(px(28.)).text_center().font_family(MONO_FONT).text_color(rgb(TEXT)).child(quality.to_string()))
                         .child(self.icon_button(QUALITY_UP, "plus.svg", Action::Quality(5), ("Higher quality", None), quality < 100, cx).size(px(28.))),
+                ),
+        )
+        .child(divider_h())
+        .child(
+            self.control(SAVE_AS, Action::SaveAs, None, cx)
+                .w_full()
+                .h(px(30.))
+                .px(px(8.))
+                .justify_between()
+                .rounded(px(8.))
+                .hover(|s| s.bg(rgba(HOVER)))
+                .child("Save as…")
+                .child(
+                    div()
+                        .font_family(MONO_FONT)
+                        .text_size(px(11.))
+                        .text_color(rgb(QUIET))
+                        .child(platform_keys("Ctrl+Shift+S")),
                 ),
         )
     }
@@ -2446,7 +2490,7 @@ impl EditorView {
                 ("Redact", "7 · R"), ("Crop", "8 · C"), ("Frame", "9 · B"), ("Spotlight", "S"), ("Numbered step", "N"),
             ]),
             ("Edit", &[
-                ("Undo / redo", "Ctrl+Z · Ctrl+Y"), ("Copy image", "Ctrl+C"), ("Copy text (OCR)", "Ctrl+Shift+C"), ("Save", "Ctrl+S"),
+                ("Undo / redo", "Ctrl+Z · Ctrl+Y"), ("Copy image", "Ctrl+C"), ("Copy text (OCR)", "Ctrl+Shift+C"), ("Save / Save as", "Ctrl+S · Ctrl+Shift+S"),
                 ("Paste an image as a layer", "Ctrl+V"),
                 ("Delete selection", "Del"), ("Duplicate", "Ctrl+D"), ("Forward / backward", "Ctrl+] · Ctrl+["),
                 ("Nudge (Shift: 10 px)", "Arrows"), ("Rotate / flip / reset", "] · F · 0"),
@@ -2800,13 +2844,16 @@ pub fn preview(image: RgbaImage, name: String, output: std::path::PathBuf) {
     run_windowed(move |cx| {
         let (w, h) = preferred_size(image.dimensions(), 1.);
         let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
-        let on_output: OutputHandler = Rc::new(move |image, save, _, _| {
-            let format = save.unwrap_or(Format::Png);
+        let on_output: OutputHandler = Rc::new(move |image, out, _, _| {
+            let format = match out {
+                Output::Copy => Format::Png,
+                Output::Save { format, .. } => format,
+            };
             let path = output.with_extension(format.extension());
             let saved = render::save(&image, &path, format, crate::settings::load().quality).is_ok();
             println!(
                 "{} {} {}x{}",
-                if save.is_some() { "save" } else { "copy" },
+                if matches!(out, Output::Save { .. }) { "save" } else { "copy" },
                 path.display(),
                 image.width(),
                 image.height()

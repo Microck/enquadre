@@ -750,7 +750,13 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
     match app.outcome.take().flatten() {
         None => {}
         Some(Outcome::Copy(image)) => super::unix::copy_and_hold(super::unix::Clip::Image(image)),
-        Some(Outcome::Save(image)) => super::unix::hand_to("--save", image, (0, 0)),
+        Some(Outcome::Save(image)) => {
+            if settings::load().ask_save {
+                super::unix::hand_to("--save", image, (0, 0));
+            } else {
+                super::unix::direct_save(image);
+            }
+        }
         Some(Outcome::Edit(image, anchor)) => {
             if let Some(editor) = editor {
                 editor.send(image, anchor);

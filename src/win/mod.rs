@@ -288,7 +288,7 @@ fn save(hwnd: HWND, image: &RgbaImage, format: Format) -> Option<PathBuf> {
         now.wSecond,
         format.extension()
     ));
-    let folder = settings::load().folder.map(|folder| text16(&folder.to_string_lossy()));
+    let folder = settings::load().configured_folder().map(|folder| text16(&folder.to_string_lossy()));
     path[..filename.len()].copy_from_slice(&filename);
     let filter = text16(&format!(
         "{} image\0*.{}\0",
@@ -320,48 +320,42 @@ fn save(hwnd: HWND, image: &RgbaImage, format: Format) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Saves `image` as a timestamped PNG in the save folder, without a dialog (quick save).
-fn quick_save(hwnd: HWND, image: &RgbaImage) -> Option<PathBuf> {
+/// Saves `image` as a timestamped file in the configured save folder without a dialog,
+/// returning the saved path or an error message naming the destination folder.
+fn save_to_folder_result(image: &RgbaImage, format: Format) -> Result<PathBuf, String> {
     let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
     unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
-    let folder = settings::load().save_folder();
+    let saved = settings::load();
+    let folder = saved.save_folder();
     let stem = format!(
         "Enquadre {:04}-{:02}-{:02} {:02}.{:02}.{:02}",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
     );
-    let saved = (|| -> image::ImageResult<PathBuf> {
-        use std::io::{BufWriter, ErrorKind, Write};
+    let path = crate::render::save_new(image, &folder, &stem, format, saved.quality)
+        .map_err(|error| {
+            format!(
+                "Could not save to {}. {error}. Choose a writable Save folder in Settings.",
+                folder.display()
+            )
+        })?;
+    settings::saved(&path);
+    Ok(path)
+}
 
-        std::fs::create_dir_all(&folder)?;
-        // The candidate is only a hint. Another save can claim it before this open.
-        let (path, file) = loop {
-            let path = crate::protocol::free_path(&folder, &stem);
-            match std::fs::File::create_new(&path) {
-                Ok(file) => break (path, file),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error.into()),
-            }
-        };
-        let mut file = BufWriter::new(file);
-        let encoded = crate::render::write_png(image, &mut file)
-            .and_then(|()| file.flush().map_err(Into::into));
-        drop(file);
-        if let Err(error) = encoded {
-            let _ = std::fs::remove_file(&path);
-            return Err(error);
-        }
-        Ok(path)
-    })();
-    match saved {
-        Ok(path) => {
-            settings::saved(&path);
-            Some(path)
-        }
-        Err(error) => {
-            alert(hwnd, &format!("Could not save to {}. {error}", folder.display()));
+/// Saves `image` to the configured save folder without a dialog, alerting `hwnd` on failure.
+fn save_to_folder(hwnd: HWND, image: &RgbaImage, format: Format) -> Option<PathBuf> {
+    match save_to_folder_result(image, format) {
+        Ok(path) => Some(path),
+        Err(message) => {
+            alert(hwnd, &message);
             None
         }
     }
+}
+
+/// Saves `image` as a timestamped PNG in the save folder, without a dialog (quick save).
+fn quick_save(hwnd: HWND, image: &RgbaImage) -> Option<PathBuf> {
+    save_to_folder(hwnd, image, Format::Png)
 }
 
 /// Opens Explorer on the folder of `path` with the file selected.

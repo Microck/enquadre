@@ -6,8 +6,11 @@ pub(super) enum EditorCommand {
     Output {
         owner: HWND,
         image: RgbaImage,
-        /// `None` copies; otherwise saves in that format.
-        format: Option<Format>,
+        output: editor_ui::Output,
+    },
+    Alert {
+        owner: HWND,
+        message: String,
     },
 }
 
@@ -130,9 +133,21 @@ pub(super) fn open_editor(image: RgbaImage, name: String, anchor: POINT, cx: &mu
             .find(|display| display.bounds().origin == origin)
             .map(|display| display.id())
     });
-    let on_output: editor_ui::OutputHandler = std::rc::Rc::new(|image, format, window, _| {
+    let on_output: editor_ui::OutputHandler = std::rc::Rc::new(|image, output, window, _| {
         let owner = editor_hwnd(window);
-        let queued = queue_editor(EditorCommand::Output { owner, image, format });
+        if let editor_ui::Output::Save { format, ask: false } = output {
+            return match save_to_folder_result(&image, format) {
+                Ok(path) => {
+                    after_capture(image, Some(path));
+                    true
+                }
+                Err(message) => {
+                    let _ = queue_editor(EditorCommand::Alert { owner, message });
+                    false
+                }
+            };
+        }
+        let queued = queue_editor(EditorCommand::Output { owner, image, output });
         if !queued {
             alert(owner, "Could not export the image.");
         }
@@ -243,14 +258,28 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<Handoff>) {
         // Copy and Save run their Win32 dialogs and clipboard calls outside GPUI's event
         // dispatch, from this queue.
         cx.spawn(async move |_| {
-            while let Ok(EditorCommand::Output { owner, image, format }) = receiver.recv().await {
-                if unsafe { IsWindow(owner) } != 0 {
-                    let done = match format {
-                        Some(format) => save(owner, &image, format).map(Some),
-                        None => copy(owner, &image).then_some(None),
-                    };
-                    if let Some(saved) = done {
-                        after_capture(image, saved);
+            while let Ok(command) = receiver.recv().await {
+                match command {
+                    EditorCommand::Output { owner, image, output } => {
+                        if unsafe { IsWindow(owner) } != 0 {
+                            let done = match output {
+                                editor_ui::Output::Save { format, ask: true } => {
+                                    save(owner, &image, format).map(Some)
+                                }
+                                editor_ui::Output::Save { format, ask: false } => {
+                                    save_to_folder(owner, &image, format).map(Some)
+                                }
+                                editor_ui::Output::Copy => copy(owner, &image).then_some(None),
+                            };
+                            if let Some(saved) = done {
+                                after_capture(image, saved);
+                            }
+                        }
+                    }
+                    EditorCommand::Alert { owner, message } => {
+                        if unsafe { IsWindow(owner) } != 0 {
+                            alert(owner, &message);
+                        }
                     }
                 }
             }
