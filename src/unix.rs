@@ -1257,6 +1257,7 @@ fn activate(item: Item) {
         #[cfg(target_os = "macos")]
         Item::DockIcon => {
             let _ = settings::update(|saved| saved.dock_icon = !saved.dock_icon);
+            notify_dock_icon_changed();
         }
         Item::Login => toggle_login(),
         // The tray refreshes its checkmarks when the window closes (see `listen`).
@@ -1557,6 +1558,9 @@ mod tray {
     }
 }
 
+#[cfg(target_os = "macos")]
+const DOCK_ICON_NOTIFICATION: &str = "dev.micr.enquadre.dock-icon";
+
 /// Applies the macOS Dock visibility policy on the main thread: Regular shows the Dock icon,
 /// Accessory hides it while still allowing windows to activate and receive keyboard input.
 #[cfg(target_os = "macos")]
@@ -1572,6 +1576,100 @@ pub(crate) fn apply_mac_activation_policy(show_dock: bool) {
         if app.activationPolicy() != policy {
             app.setActivationPolicy(policy);
         }
+    }
+}
+
+/// Broadcasts a `dock-icon` preference change across Enquadre processes on macOS so the tray
+/// and any open child windows (editor, settings, welcome, save) update immediately.
+#[cfg(target_os = "macos")]
+pub(crate) fn notify_dock_icon_changed() {
+    use objc2_core_foundation::{CFNotificationCenter, CFString};
+    let Some(center) = CFNotificationCenter::darwin_notify_center() else {
+        return;
+    };
+    let name = CFString::from_static_str(DOCK_ICON_NOTIFICATION);
+    unsafe {
+        center.post_notification(Some(&name), std::ptr::null(), None, true);
+    }
+}
+
+/// Registers a one-time Darwin notification observer on macOS that invokes `on_change` on the
+/// main queue whenever any Enquadre process toggles `dock-icon`.
+#[cfg(target_os = "macos")]
+pub(crate) fn observe_dock_icon_changes(on_change: fn()) {
+    use objc2_core_foundation::{
+        CFDictionary, CFNotificationCenter, CFNotificationName, CFNotificationSuspensionBehavior,
+        CFString,
+    };
+    use std::ffi::c_void;
+    use std::sync::Once;
+
+    static CALLBACK: OnceLock<fn()> = OnceLock::new();
+    static REGISTERED: Once = Once::new();
+    let _ = CALLBACK.set(on_change);
+    REGISTERED.call_once(|| {
+        unsafe extern "C-unwind" fn handle(
+            _center: *mut CFNotificationCenter,
+            _observer: *mut c_void,
+            _name: *const CFNotificationName,
+            _object: *const c_void,
+            _user_info: *const CFDictionary,
+        ) {
+            if let Some(&callback) = CALLBACK.get() {
+                dispatch2::DispatchQueue::main().exec_async(callback);
+            }
+        }
+        let Some(center) = CFNotificationCenter::darwin_notify_center() else {
+            return;
+        };
+        let name = CFString::from_static_str(DOCK_ICON_NOTIFICATION);
+        unsafe {
+            center.add_observer(
+                &CALLBACK as *const _ as *const c_void,
+                Some(handle),
+                Some(&name),
+                std::ptr::null(),
+                CFNotificationSuspensionBehavior::DeliverImmediately,
+            );
+        }
+    });
+}
+
+/// Syncs a live macOS child window process's Dock icon and window minimizability with the
+/// saved `dock_icon` setting. Disabling minimization (and restoring any minimized window)
+/// prevents windows from being stranded when no Dock icon exists to restore them.
+#[cfg(target_os = "macos")]
+pub(crate) fn sync_mac_child_dock_policy() {
+    use objc2_app_kit::{NSApplication, NSWindowStyleMask};
+    let show = settings::load().dock_icon;
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let was_active = app.isActive();
+    let windows = app.windows();
+    for i in 0..windows.count() {
+        let window = windows.objectAtIndex(i);
+        let mask = window.styleMask();
+        let updated = if show {
+            if mask.0 & NSWindowStyleMask::Titled.0 != 0 {
+                NSWindowStyleMask(mask.0 | NSWindowStyleMask::Miniaturizable.0)
+            } else {
+                mask
+            }
+        } else {
+            if window.isMiniaturized() {
+                window.deminiaturize(None);
+            }
+            NSWindowStyleMask(mask.0 & !NSWindowStyleMask::Miniaturizable.0)
+        };
+        if updated != mask {
+            window.setStyleMask(updated);
+        }
+    }
+    apply_mac_activation_policy(show);
+    if was_active {
+        app.activateIgnoringOtherApps(true);
     }
 }
 
@@ -1703,6 +1801,7 @@ mod tray {
         // Any window child opened by `start_tray` has already queued its `OPEN` increment on the
         // main queue, which runs once the run loop starts, right after this.
         sync_dock_policy();
+        observe_dock_icon_changes(refresh);
         // NSApplication holds its delegate weakly; this one lives as long as the process.
         let delegate: Retained<AppDelegate> = unsafe { msg_send![AppDelegate::alloc(mtm), init] };
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -1728,7 +1827,7 @@ mod tray {
         let snap = CheckMenuItem::new("Snap to windows", true, saved.snap, None);
         let magnifier = CheckMenuItem::new("Magnifier", true, saved.magnifier, None);
         let icon_only = CheckMenuItem::new("Icon-Only Buttons", true, saved.icon_only, None);
-        let dock_icon = CheckMenuItem::new("Show Dock Icon", true, saved.dock_icon, None);
+        let dock_icon = CheckMenuItem::new("Show Dock icon", true, saved.dock_icon, None);
         let login = CheckMenuItem::new("Start at Login", true, starts_at_login(), None);
         let settings_file = MenuItem::new("Settings…", true, None);
         let update = (!crate::update::install_method().is_managed())
@@ -2810,7 +2909,8 @@ fn open_editor_window(
                 window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
             })?;
             crate::trace("editor-root-ready");
-            apply_mac_activation_policy(settings::load().dock_icon);
+            sync_mac_child_dock_policy();
+            observe_dock_icon_changes(sync_mac_child_dock_policy);
             native.makeKeyAndOrderFront(None);
             crate::trace("editor-ordered");
             objc2_quartz_core::CATransaction::flush();
@@ -2902,7 +3002,10 @@ fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
         }
         if ask {
             #[cfg(target_os = "macos")]
-            apply_mac_activation_policy(settings::load().dock_icon);
+            {
+                apply_mac_activation_policy(settings::load().dock_icon);
+                observe_dock_icon_changes(sync_mac_child_dock_policy);
+            }
             cx.activate(true);
             let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
@@ -2944,7 +3047,10 @@ fn run_save() {
     // No window ever opens here, so nothing would quit the app: exit once the dialog is done.
     editor_ui::run_windowed(move |cx| {
         #[cfg(target_os = "macos")]
-        apply_mac_activation_policy(settings::load().dock_icon);
+        {
+            apply_mac_activation_policy(settings::load().dock_icon);
+            observe_dock_icon_changes(sync_mac_child_dock_policy);
+        }
         cx.activate(true);
         save_with_dialog(handoff.image, Format::Png, cx, |saved, _| {
             // Without a tray (a Wayland shortcut's `--capture`), this process runs the

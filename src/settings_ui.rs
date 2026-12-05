@@ -57,8 +57,14 @@ pub struct SettingsView {
 impl SettingsView {
     /// Changes the saved settings and keeps the view's copy in step.
     fn change(&mut self, edit: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        let before_dock = self.saved.dock_icon;
         let _ = settings::update(edit);
         self.saved = settings::load();
+        #[cfg(target_os = "macos")]
+        if self.saved.dock_icon != before_dock {
+            crate::unix::notify_dock_icon_changed();
+        }
         cx.notify();
     }
 
@@ -729,12 +735,16 @@ impl Render for SettingsView {
 pub fn run() {
     crate::editor_ui::run_windowed(|cx: &mut App| {
         #[cfg(target_os = "macos")]
-        crate::unix::apply_mac_activation_policy(settings::load().dock_icon);
+        {
+            crate::unix::apply_mac_activation_policy(settings::load().dock_icon);
+            crate::unix::observe_dock_icon_changes(crate::unix::sync_mac_child_dock_policy);
+        }
         let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions { title: Some("Enquadre settings".into()), ..Default::default() }),
             is_resizable: false,
+            is_minimizable: !cfg!(target_os = "macos") || settings::load().dock_icon,
             ..Default::default()
         };
         let _ = cx.open_window(options, |window, cx| {

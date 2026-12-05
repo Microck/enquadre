@@ -38,8 +38,8 @@ try input.fileHandleForWriting.write(contentsOf: handoff)
 try input.fileHandleForWriting.close()
 Thread.sleep(forTimeInterval: 3)
 try require(process.isRunning, "save process exited before presenting its dialog")
-try require(NSRunningApplication(processIdentifier: process.processIdentifier)?.activationPolicy == .regular,
-            "save dialog did not activate its application")
+try require(NSRunningApplication(processIdentifier: process.processIdentifier)?.activationPolicy == .accessory,
+            "save dialog acquired a Dock icon with default settings")
 let windows = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []).filter {
     ($0[kCGWindowOwnerPID as String] as? Int32) == process.processIdentifier
 }
@@ -52,5 +52,5 @@ for down in [true, false] {
 let deadline = Date().addingTimeInterval(5)
 while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
 try require(!process.isRunning && process.terminationStatus == 0, "Cancel did not close the save process cleanly")
-try "Save dialog visible and regular; Escape cancelled; process exited0; foreground restored\n"
+try "Save dialog visible and accessory; Escape cancelled; process exited0; foreground restored\n"
     .write(to: output.appendingPathComponent("DONE"), atomically: true, encoding: .utf8)
