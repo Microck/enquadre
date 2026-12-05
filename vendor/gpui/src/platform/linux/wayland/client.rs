@@ -1301,6 +1301,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 
                 match key_state {
                     wl_keyboard::KeyState::Pressed if !keysym.is_modifier_key() => {
+                        let physical_key =
+                            Keystroke::physical_digit_from_xkb(keymap_state, state.modifiers, keycode);
                         let mut keystroke =
                             Keystroke::from_xkb(keymap_state, state.modifiers, keycode);
                         if let Some(mut compose) = state.compose_state.take() {
@@ -1346,6 +1348,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         let input = PlatformInput::KeyDown(KeyDownEvent {
                             keystroke: keystroke.clone(),
                             is_held: false,
+                            physical_key,
                         });
 
                         state.repeat.current_id += 1;
@@ -1359,6 +1362,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                 let input = PlatformInput::KeyDown(KeyDownEvent {
                                     keystroke,
                                     is_held: true,
+                                    physical_key,
                                 });
                                 move |_event, _metadata, this| {
                                     let mut client = this.get_client();
@@ -1443,6 +1447,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                                 key_char: Some(commit_text),
                             },
                             is_held: false,
+                            physical_key: None,
                         }));
                     } else {
                         window.handle_ime(ImeInput::InsertText(commit_text));

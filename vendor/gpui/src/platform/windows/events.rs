@@ -329,12 +329,19 @@ impl WindowsWindowInner {
 
     fn handle_syskeydown_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
         let mut lock = self.state.borrow_mut();
-        let input = handle_key_event(handle, wparam, lparam, &mut lock, |keystroke| {
-            PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
-                is_held: lparam.0 & (0x1 << 30) > 0,
-            })
-        })?;
+        let input = handle_key_event(
+            handle,
+            wparam,
+            lparam,
+            &mut lock,
+            |keystroke, physical_key| {
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke,
+                    is_held: lparam.0 & (0x1 << 30) > 0,
+                    physical_key,
+                })
+            },
+        )?;
         let mut func = lock.callbacks.input.take()?;
         drop(lock);
 
@@ -355,7 +362,7 @@ impl WindowsWindowInner {
 
     fn handle_syskeyup_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
         let mut lock = self.state.borrow_mut();
-        let input = handle_key_event(handle, wparam, lparam, &mut lock, |keystroke| {
+        let input = handle_key_event(handle, wparam, lparam, &mut lock, |keystroke, _| {
             PlatformInput::KeyUp(KeyUpEvent { keystroke })
         })?;
         let mut func = lock.callbacks.input.take()?;
@@ -371,12 +378,19 @@ impl WindowsWindowInner {
     // https://superuser.com/questions/1455762/ctrl-shift-number-key-combination-has-stopped-working-for-a-few-numbers
     fn handle_keydown_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
         let mut lock = self.state.borrow_mut();
-        let Some(input) = handle_key_event(handle, wparam, lparam, &mut lock, |keystroke| {
-            PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
-                is_held: lparam.0 & (0x1 << 30) > 0,
-            })
-        }) else {
+        let Some(input) = handle_key_event(
+            handle,
+            wparam,
+            lparam,
+            &mut lock,
+            |keystroke, physical_key| {
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke,
+                    is_held: lparam.0 & (0x1 << 30) > 0,
+                    physical_key,
+                })
+            },
+        ) else {
             return Some(1);
         };
         drop(lock);
@@ -408,7 +422,7 @@ impl WindowsWindowInner {
 
     fn handle_keyup_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
         let mut lock = self.state.borrow_mut();
-        let Some(input) = handle_key_event(handle, wparam, lparam, &mut lock, |keystroke| {
+        let Some(input) = handle_key_event(handle, wparam, lparam, &mut lock, |keystroke, _| {
             PlatformInput::KeyUp(KeyUpEvent { keystroke })
         }) else {
             return Some(1);
@@ -1304,7 +1318,7 @@ fn handle_key_event<F>(
     f: F,
 ) -> Option<PlatformInput>
 where
-    F: FnOnce(Keystroke) -> PlatformInput,
+    F: FnOnce(Keystroke, Option<(&'static str, Modifiers)>) -> PlatformInput,
 {
     let virtual_key = VIRTUAL_KEY(wparam.loword());
     let modifiers = current_modifiers();
@@ -1347,9 +1361,26 @@ where
             } else {
                 vkey
             };
+            let physical_key = physical_digit(vkey).map(|code| (code, modifiers));
             let keystroke = parse_normal_key(vkey, lparam, modifiers)?;
-            Some(f(keystroke))
+            Some(f(keystroke, physical_key))
         }
+    }
+}
+
+fn physical_digit(vkey: VIRTUAL_KEY) -> Option<&'static str> {
+    match vkey {
+        VK_0 => Some("Digit0"),
+        VK_1 => Some("Digit1"),
+        VK_2 => Some("Digit2"),
+        VK_3 => Some("Digit3"),
+        VK_4 => Some("Digit4"),
+        VK_5 => Some("Digit5"),
+        VK_6 => Some("Digit6"),
+        VK_7 => Some("Digit7"),
+        VK_8 => Some("Digit8"),
+        VK_9 => Some("Digit9"),
+        _ => None,
     }
 }
 

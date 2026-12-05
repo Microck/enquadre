@@ -988,8 +988,10 @@ impl X11Client {
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
                 state.pre_key_char_down.take();
-                let keystroke = {
+                let (keystroke, physical_key) = {
                     let code = event.detail.into();
+                    let physical_key =
+                        crate::Keystroke::physical_digit_from_xkb(&state.xkb, modifiers, code);
                     let mut keystroke = crate::Keystroke::from_xkb(&state.xkb, modifiers, code);
                     let keysym = state.xkb.key_get_one_sym(code);
 
@@ -1037,12 +1039,13 @@ impl X11Client {
                         }
                         state.compose_state = Some(compose_state);
                     }
-                    keystroke
+                    (keystroke, physical_key)
                 };
                 drop(state);
                 window.handle_input(PlatformInput::KeyDown(crate::KeyDownEvent {
                     keystroke,
                     is_held: false,
+                    physical_key,
                 }));
             }
             Event::KeyRelease(event) => {

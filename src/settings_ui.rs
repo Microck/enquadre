@@ -121,7 +121,7 @@ impl SettingsView {
                 window.blur();
             }
             "shift" | "control" | "alt" | "platform" | "function" => return,
-            _ => match accelerator(stroke).and_then(|keys| self.set_own(trigger, Some(keys))) {
+            _ => match accelerator(event).and_then(|keys| self.set_own(trigger, Some(keys))) {
                 Ok(()) => {
                     self.keys_problem = None;
                     self.recording_own = None;
@@ -789,7 +789,7 @@ impl CaptureShortcut {
                 window.blur();
             }
             "shift" | "control" | "alt" | "platform" | "function" => return,
-            _ => self.save(accelerator(stroke), window),
+            _ => self.save(accelerator(event), window),
         }
         cx.notify();
     }
@@ -978,31 +978,37 @@ fn main_shortcut_problem(candidate: &Settings) -> Option<String> {
 // converts with `to_virtual_key` / `from_virtual_key`, so the quick-copy shortcut can be one
 // string on every platform.
 
-/// A GPUI keystroke as a `global-hotkey` accelerator, or why it can't be one.
-pub fn accelerator(stroke: &gpui::Keystroke) -> Result<String, String> {
-    let key = stroke.key.as_str();
-    let code = match key {
-        k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphabetic()) => format!("Key{}", k.to_ascii_uppercase()),
-        k if k.len() == 1 && k.chars().all(|c| c.is_ascii_digit()) => format!("Digit{k}"),
-        k if k.starts_with('f') && k[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => k.to_ascii_uppercase(),
-        "space" => "Space".into(),
-        // With a modifier only (bare_ok below leaves it out); the old Windows shortcut dialog
-        // allowed Ctrl+Backspace, so saved shortcuts can hold it.
-        "backspace" => "Backspace".into(),
-        "delete" => "Delete".into(),
-        "insert" => "Insert".into(),
-        "home" => "Home".into(),
-        "end" => "End".into(),
-        "pageup" => "PageUp".into(),
-        "pagedown" => "PageDown".into(),
-        "up" => "ArrowUp".into(),
-        "down" => "ArrowDown".into(),
-        "left" => "ArrowLeft".into(),
-        "right" => "ArrowRight".into(),
-        "printscreen" | "print" => "PrintScreen".into(),
-        _ => return Err("That key can't be a global shortcut.".into()),
+/// A GPUI key-down event as a `global-hotkey` accelerator, or why it can't be one.
+/// Uses `event.physical_key` when present so top-row digits keep their unshifted `Digit0`..`Digit9`
+/// code and raw `Shift` state across layouts (GPUI otherwise folds Shift+1 into `!` or drops Shift
+/// on AZERTY/Czech).
+pub fn accelerator(event: &gpui::KeyDownEvent) -> Result<String, String> {
+    let (code, m): (String, &gpui::Modifiers) = if let Some((code, modifiers)) = &event.physical_key {
+        ((*code).into(), modifiers)
+    } else {
+        let code = match event.keystroke.key.as_str() {
+            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphabetic()) => format!("Key{}", k.to_ascii_uppercase()),
+            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_digit()) => format!("Digit{k}"),
+            k if k.starts_with('f') && k[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => k.to_ascii_uppercase(),
+            "space" => "Space".into(),
+            // With a modifier only (bare_ok below leaves it out); the old Windows shortcut dialog
+            // allowed Ctrl+Backspace, so saved shortcuts can hold it.
+            "backspace" => "Backspace".into(),
+            "delete" => "Delete".into(),
+            "insert" => "Insert".into(),
+            "home" => "Home".into(),
+            "end" => "End".into(),
+            "pageup" => "PageUp".into(),
+            "pagedown" => "PageDown".into(),
+            "up" => "ArrowUp".into(),
+            "down" => "ArrowDown".into(),
+            "left" => "ArrowLeft".into(),
+            "right" => "ArrowRight".into(),
+            "printscreen" | "print" => "PrintScreen".into(),
+            _ => return Err("That key can't be a global shortcut.".into()),
+        };
+        (code, &event.keystroke.modifiers)
     };
-    let m = &stroke.modifiers;
     let mut parts = Vec::new();
     for (on, name) in [(m.control, "ctrl"), (m.alt, "alt"), (m.shift, "shift"), (m.platform, "super")] {
         if on {
@@ -1165,19 +1171,74 @@ fn a_new_main_shortcut_must_leave_keys_for_own_quick_shortcuts() {
 #[cfg(test)]
 #[test]
 fn modified_backspace_can_be_a_shortcut() {
-    let stroke = |control| gpui::Keystroke {
-        modifiers: gpui::Modifiers { control, ..Default::default() },
-        key: "backspace".into(),
-        key_char: None,
+    let event = |control| gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: gpui::Modifiers { control, ..Default::default() },
+            key: "backspace".into(),
+            key_char: None,
+        },
+        is_held: false,
+        physical_key: None,
     };
-    assert_eq!(accelerator(&stroke(true)).as_deref(), Ok("ctrl+Backspace"));
-    assert!(accelerator(&stroke(false)).is_err());
+    assert_eq!(accelerator(&event(true)).as_deref(), Ok("ctrl+Backspace"));
+    assert!(accelerator(&event(false)).is_err());
     assert_eq!(hotkey_label("ctrl+Backspace"), "Ctrl+Backspace");
     #[cfg(windows)]
     {
         assert_eq!(to_virtual_key("ctrl+Backspace"), Some((2, 0x08)));
         assert_eq!(from_virtual_key((2, 0x08)).as_deref(), Some("ctrl+Backspace"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn shifted_digits_record_as_global_shortcuts_across_layouts() {
+    let key_down = |folded_key: &str, folded_mods: gpui::Modifiers, physical_key| gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke { modifiers: folded_mods, key: folded_key.into(), key_char: None },
+        is_held: false,
+        physical_key,
+    };
+    let cmd = gpui::Modifiers { platform: true, ..Default::default() };
+    let cmd_shift = gpui::Modifiers { platform: true, shift: true, ..Default::default() };
+    let ctrl_shift = gpui::Modifiers { control: true, shift: true, ..Default::default() };
+
+    // macOS US Cmd+Shift+0..9: GPUI strips shift and reports shifted symbols (!, @, #, ...).
+    for (symbol, digit) in [
+        (")", "Digit0"), ("!", "Digit1"), ("@", "Digit2"), ("#", "Digit3"), ("$", "Digit4"),
+        ("%", "Digit5"), ("^", "Digit6"), ("&", "Digit7"), ("*", "Digit8"), ("(", "Digit9"),
+    ] {
+        let event = key_down(symbol, cmd, Some((digit, cmd_shift)));
+        let expected = format!("shift+super+{digit}");
+        assert_eq!(accelerator(&event).as_deref(), Ok(expected.as_str()));
+        #[cfg(not(windows))]
+        assert!(expected.parse::<global_hotkey::hotkey::HotKey>().is_ok());
+        #[cfg(windows)]
+        assert!(to_virtual_key(&expected).is_some());
+    }
+    assert!(same_accelerator("shift+super+Digit1", "super+shift+Digit1"));
+
+    // Non-US layouts (Spanish ·, German §, Norwegian /) and AZERTY where Shift+1 produces "1"
+    // with shift stripped and unshifted 1 produces "&".
+    assert_eq!(accelerator(&key_down("·", cmd, Some(("Digit3", cmd_shift)))).as_deref(), Ok("shift+super+Digit3"));
+    assert_eq!(accelerator(&key_down("§", cmd, Some(("Digit3", cmd_shift)))).as_deref(), Ok("shift+super+Digit3"));
+    assert_eq!(accelerator(&key_down("/", cmd, Some(("Digit7", cmd_shift)))).as_deref(), Ok("shift+super+Digit7"));
+    assert_eq!(accelerator(&key_down("1", cmd, Some(("Digit1", cmd_shift)))).as_deref(), Ok("shift+super+Digit1"));
+    assert_eq!(accelerator(&key_down("&", cmd, Some(("Digit1", cmd)))).as_deref(), Ok("super+Digit1"));
+
+    // Windows / Linux Ctrl+Shift+1..9 follow the same path.
+    let ctrl = gpui::Modifiers { control: true, ..Default::default() };
+    assert_eq!(accelerator(&key_down("!", ctrl, Some(("Digit1", ctrl_shift)))).as_deref(), Ok("ctrl+shift+Digit1"));
+
+    // Bare digits still require a modifier, and non-digit symbols without a physical digit stay rejected.
+    let none = gpui::Modifiers::default();
+    assert_eq!(
+        accelerator(&key_down("1", none, Some(("Digit1", none)))).unwrap_err(),
+        "Add a modifier key: that key is needed for typing.",
+    );
+    assert_eq!(
+        accelerator(&key_down("!", cmd, None)).unwrap_err(),
+        "That key can't be a global shortcut.",
+    );
 }
 
 #[cfg(test)]

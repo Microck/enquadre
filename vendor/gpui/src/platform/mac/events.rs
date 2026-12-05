@@ -131,6 +131,7 @@ impl PlatformInput {
                 NSEventType::NSKeyDown => Some(Self::KeyDown(KeyDownEvent {
                     keystroke: parse_keystroke(native_event),
                     is_held: native_event.isARepeat() == YES,
+                    physical_key: parse_physical_digit(native_event),
                 })),
                 NSEventType::NSKeyUp => Some(Self::KeyUp(KeyUpEvent {
                     keystroke: parse_keystroke(native_event),
@@ -292,6 +293,26 @@ impl PlatformInput {
             }
         }
     }
+}
+
+// Top-row digit hardware keycodes (kVK_ANSI_0..9, matching global-hotkey's Carbon scancodes)
+// paired with unstripped modifiers, because parse_keystroke folds Shift into layout symbols
+// and clears modifiers.shift.
+unsafe fn parse_physical_digit(native_event: id) -> Option<(&'static str, Modifiers)> {
+    let code = match unsafe { native_event.keyCode() } {
+        0x12 => "Digit1",
+        0x13 => "Digit2",
+        0x14 => "Digit3",
+        0x15 => "Digit4",
+        0x17 => "Digit5",
+        0x16 => "Digit6",
+        0x1a => "Digit7",
+        0x1c => "Digit8",
+        0x19 => "Digit9",
+        0x1d => "Digit0",
+        _ => return None,
+    };
+    Some((code, unsafe { read_modifiers(native_event) }))
 }
 
 unsafe fn parse_keystroke(native_event: id) -> Keystroke {
