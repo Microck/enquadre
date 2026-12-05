@@ -530,7 +530,7 @@ fn screen_at(mtm: MainThreadMarker, origin: (i32, i32)) -> Option<Retained<NSScr
 
 /// The selection outline and magnifier edge: the editor's accent.
 fn chrome_accent() -> [CGFloat; 3] {
-    let rgb = crate::editor_ui::ACCENT;
+    let rgb = crate::ui::ACCENT;
     [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff].map(|c| CGFloat::from(c as u8) / 255.)
 }
 
@@ -587,24 +587,19 @@ impl Open {
         self.frame(f64::from(r[0]) / s, f64::from(r[1]) / s, f64::from(r[2] - r[0]) / s, f64::from(r[3] - r[1]) / s)
     }
 
-    /// Action button bounds (x, y, w, h) in points, top-left origin, placed like the other
-    /// platforms' bar.
-    fn buttons(&self) -> [(f64, f64, f64, f64); Action::ALL.len()] {
-        let (bw, bh) = chrome::bar_size(self.buttons);
+    /// Action bar layout in points, top-left origin, placed like the other platforms' bar.
+    fn bar(&self) -> chrome::BarLayout {
         let r = self.sel.rect().map(|v| (f64::from(v) / self.scale).round() as i32);
         let area = [0, 0, self.size.0 as i32, self.size.1 as i32];
-        let (x, y) = chrome::place_bar(r, (bw.ceil() as i32, bh.ceil() as i32), 8, area);
-        chrome::button_spans(self.buttons).map(|(bx, w)| {
-            (f64::from(x) + f64::from(bx), f64::from(y) + f64::from(chrome::BAR_PAD), f64::from(w), f64::from(chrome::BUTTON_H))
-        })
+        chrome::BarLayout::place(r, area, self.buttons, 1.)
     }
 
     fn button_at(&self, p: CGPoint) -> Option<usize> {
         if !self.sel.selected {
             return None;
         }
-        let (x, y) = (p.x, self.size.1 - p.y);
-        self.buttons().iter().position(|&(bx, by, w, h)| x >= bx && x < bx + w && y >= by && y < by + h)
+        let (x, y) = (p.x.floor() as i32, (self.size.1 - p.y).floor() as i32);
+        self.bar().button_at((x, y))
     }
 
     /// Puts a sprite's content top-left at (x, y) points; its shadow margin spills around it.
@@ -652,9 +647,8 @@ impl Open {
         }
         if self.sel.selected {
             let sprite = chrome::bar(scale, self.buttons, self.sel.hot, self.sel.focus, self.sel.pressed);
-            let first = self.buttons()[0];
-            let pad = f64::from(chrome::BAR_PAD);
-            self.place_sprite(&l.bar, &sprite, first.0 - pad, first.1 - pad);
+            let (bx, by) = self.bar().origin;
+            self.place_sprite(&l.bar, &sprite, f64::from(bx), f64::from(by));
         } else {
             l.bar.setHidden(true);
         }

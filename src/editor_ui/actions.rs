@@ -1,0 +1,455 @@
+//! Editor action dispatch, keyboard shortcuts, export, and OCR execution.
+
+use super::*;
+use crate::settings::OcrEngine;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Action {
+    Tool(Tool),
+    Paste,
+    /// Recognize the text in the image (OCR) and copy it.
+    CopyText,
+    ReadText(OcrEngine),
+    Undo,
+    Redo,
+    Copy,
+    Save,
+    SaveAs,
+    FormatMenu,
+    SetFormat(Format),
+    /// Steps JPEG quality by this many points (saved for every editor).
+    Quality(i8),
+    Shortcuts,
+    /// Opens the project's GitHub page in the browser.
+    Repository,
+    /// The star reminder's Star on GitHub: opens the project page and answers the reminder.
+    StarGitHub,
+    /// The star reminder's No thanks or close: answers it without opening anything.
+    StarDismiss,
+    Zoom(i32),
+    Fit,
+    Actual,
+    Rotate,
+    Flip,
+    Reset,
+    Color(u32),
+    Picker,
+    Style(RedactStyle),
+    Aspect(usize),
+    CropDone,
+    Background(Background),
+    FrameOn,
+    Shadow,
+    Forward,
+    Backward,
+    Duplicate,
+    Delete,
+    Adjust(Probe, i32),
+}
+
+
+impl EditorView {
+    pub(super) fn apply(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.input();
+        if !matches!(action, Action::FormatMenu | Action::SetFormat(_) | Action::Quality(_)) {
+            self.format_menu = false;
+        }
+        match action {
+            Action::Tool(tool) => return self.set_tool(tool, window, cx),
+            // An image on the clipboard becomes a layer; anything else does nothing.
+            Action::Paste => {
+                if let Some(image) = (self.hooks.paste)(cx) {
+                    let center = self.visible_center(window);
+                    self.add_layer(image, center, window, cx);
+                }
+                return;
+            }
+            Action::Copy | Action::Save | Action::SaveAs => {
+                if matches!(action, Action::Copy) {
+                    self.copy_request += 1;
+                    self.copied = None;
+                }
+                self.format_menu = false;
+                self.finish_text();
+                let render_span = crate::debug::span("editor.export_render");
+                let image = self.model.render(false);
+                render_span.finish_with(|| {
+                    format!(
+                        "{}x{} shapes={}",
+                        image.width(),
+                        image.height(),
+                        self.model.doc().shapes.len()
+                    )
+                });
+                let output = match action {
+                    Action::Copy => Output::Copy,
+                    Action::Save => Output::Save {
+                        format: self.format,
+                        ask: crate::settings::load().ask_save,
+                    },
+                    Action::SaveAs => Output::Save {
+                        format: self.format,
+                        ask: true,
+                    },
+                    _ => unreachable!(),
+                };
+                if (self.hooks.output)(image, output, window, cx) {
+                    match output {
+                        Output::Copy => self.confirm("Copied", cx),
+                        Output::Save { ask: false, .. } => self.confirm("Saved", cx),
+                        Output::Save { ask: true, .. } => {}
+                    }
+                    self.exported(cx);
+                }
+            }
+            Action::CopyText => {
+                if self.ocr_status.is_some() { return; }
+                self.finish_text();
+                let Some(package) = crate::paddle::package() else {
+                    return self.apply(Action::ReadText(OcrEngine::System), window, cx);
+                };
+                if let Some(engine) = crate::settings::load().ocr_engine {
+                    return self.apply(Action::ReadText(engine), window, cx);
+                }
+                self.format_menu = false;
+                self.ocr_prompt = Some(OcrPrompt { choice: OcrEngine::System, installed: package.installed(), error: None });
+                self.focus.focus(window);
+            }
+            Action::ReadText(engine) => {
+                if self.ocr_status.is_some() { return; }
+                let prompt = self.ocr_prompt.take();
+                if prompt.is_some() {
+                    let _ = crate::settings::update(|s| s.ocr_engine = Some(engine));
+                }
+                let download = engine == OcrEngine::Paddle
+                    && crate::paddle::package().is_some_and(|package| !package.installed());
+                self.ocr_status = Some(if download { "Downloading PaddleOCR…" } else { "Reading text…" });
+                self.copy_request += 1;
+                let request = self.copy_request;
+                let image = self.model.render(false);
+                let copy_text = self.hooks.copy_text.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    let text = cx.background_executor().spawn(async move {
+                        match engine {
+                            OcrEngine::System => crate::ocr::recognize(&image),
+                            OcrEngine::Paddle => crate::paddle::package().ok_or("Unsupported device")?.recognize(&image, download),
+                        }
+                    }).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.ocr_status = None;
+                        cx.notify();
+                        if this.copy_request != request { return; }
+                        let text = match text {
+                            Ok(text) => text,
+                            Err(error) => {
+                                if let Some(package) = crate::paddle::package() {
+                                    let fallback = match engine {
+                                        OcrEngine::System => OcrEngine::Paddle,
+                                        OcrEngine::Paddle => OcrEngine::System,
+                                    };
+                                    this.ocr_prompt = Some(OcrPrompt { choice: fallback, installed: package.installed(), error: Some(error) });
+                                    this.focus.focus(window);
+                                } else {
+                                    this.confirm("No text recognition", cx);
+                                }
+                                return;
+                            }
+                        };
+                        let label = if text.is_empty() { "No text found" }
+                            else if copy_text(text, cx) { "Copied text" } else { "Could not copy text" };
+                        this.confirm(label, cx);
+                    });
+                }).detach();
+            }
+            Action::FormatMenu => self.format_menu = !self.format_menu,
+            Action::SetFormat(format) => {
+                self.format = format;
+                self.format_menu = false;
+                // The menu item disappears with the menu; keep shortcuts working.
+                self.focus.focus(window);
+            }
+            Action::Shortcuts => self.shortcuts = !self.shortcuts,
+            Action::Repository => cx.open_url(REPOSITORY_URL),
+            Action::StarGitHub => {
+                cx.open_url(REPOSITORY_URL);
+                self.answer_star();
+            }
+            Action::StarDismiss => self.answer_star(),
+            Action::Quality(step) => {
+                let _ = crate::settings::update(|saved| {
+                    saved.quality = (i16::from(saved.quality) + i16::from(step)).clamp(10, 100) as u8;
+                });
+            }
+            Action::Undo | Action::Redo => {
+                self.drag = Drag::None;
+                if matches!(action, Action::Undo) {
+                    self.finish_text();
+                    self.model.undo();
+                } else {
+                    self.typing = None;
+                    self.model.redo();
+                }
+                self.selected = None;
+            }
+            Action::Zoom(direction) => {
+                let (_, current) = self.layout(window.viewport_size(), window.scale_factor());
+                let factor = if direction > 0 { 1.25 } else { 0.8 };
+                self.zoom = Some((current * factor).clamp(0.05, 16.));
+            }
+            Action::Fit => {
+                self.zoom = None;
+                self.pan = Point::default();
+            }
+            Action::Actual => self.zoom = Some(1. / window.scale_factor()),
+            Action::Rotate | Action::Flip | Action::Reset => {
+                self.finish_text();
+                let oriented = self.model.orient().size();
+                let doc = self.model.edit();
+                match action {
+                    Action::Rotate => doc.rotate(oriented),
+                    Action::Flip => doc.flip(oriented),
+                    _ => {
+                        doc.turns = 0;
+                        doc.flip = false;
+                        doc.crop = None;
+                    }
+                }
+                self.model.commit();
+            }
+            Action::Color(color) => {
+                self.picker = None;
+                self.pick(color, true);
+            }
+            Action::Picker => {
+                self.picker = match self.picker {
+                    Some(_) => None,
+                    None => Some(rgb_to_hsv(self.current_color())),
+                };
+            }
+            Action::Style(style) => {
+                self.redact = style;
+                self.restyle(|shape| {
+                    if let Kind::Redact(_, s, _) = &mut shape.kind {
+                        *s = style;
+                    }
+                });
+            }
+            Action::Aspect(index) => {
+                self.aspect = index;
+                self.apply_aspect();
+            }
+            Action::CropDone => return self.set_tool(Tool::Select, window, cx),
+            Action::Background(background) => {
+                self.model.edit().frame.background = background;
+                self.model.commit();
+            }
+            Action::FrameOn => {
+                let frame = &mut self.model.edit().frame;
+                frame.enabled = !frame.enabled;
+                self.model.commit();
+            }
+            Action::Shadow => {
+                let frame = &mut self.model.edit().frame;
+                frame.shadow = !frame.shadow;
+                self.model.commit();
+            }
+            Action::Forward | Action::Backward => {
+                if let Some(index) = self.selected {
+                    let len = self.model.doc().shapes.len();
+                    let target = if matches!(action, Action::Forward) {
+                        (index + 1).min(len - 1)
+                    } else {
+                        index.saturating_sub(1)
+                    };
+                    self.model.edit().shapes.swap(index, target);
+                    self.model.commit();
+                    self.selected = Some(target);
+                }
+            }
+            Action::Duplicate => {
+                self.finish_text();
+                if let Some(index) = self.selected {
+                    let offset = pt(10., 10.);
+                    let copy = self.model.oriented(index).map(|p| p + offset);
+                    let orient = self.model.orient();
+                    self.model.edit().shapes.push(copy.map(|p| orient.inv(p)));
+                    self.model.commit();
+                    self.selected = Some(self.model.doc().shapes.len() - 1);
+                }
+            }
+            Action::Delete => {
+                if let Some(index) = self.selected.take() {
+                    self.typing = None;
+                    self.drag = Drag::None;
+                    self.model.edit().shapes.remove(index);
+                    self.model.commit();
+                }
+            }
+            Action::Adjust(probe, delta) => {
+                let (t, _) = self.probe_value(probe);
+                let step = match probe {
+                    Probe::Size => 1. / 23.,
+                    Probe::Strength => 0.05,
+                    Probe::Padding => 4. / self.max_padding(),
+                    _ => 2. / 120.,
+                };
+                self.set_probe(probe, t + step * delta as f32);
+                if self.typing.is_none() {
+                    self.model.commit();
+                }
+            }
+        }
+        self.store_prefs();
+        self.changed(window, cx);
+    }
+
+    pub(super) fn current_color(&self) -> u32 {
+        if self.tool == Tool::Frame {
+            return match self.model.doc().frame.background {
+                Background::Solid([r, g, b]) => u32::from_be_bytes([0, r, g, b]),
+                _ => 0x6366f1,
+            };
+        }
+        match self.selected_shape() {
+            Some(shape) => u32::from_be_bytes([0, shape.color[0], shape.color[1], shape.color[2]]),
+            None if self.tool == Tool::Highlight => self.highlight,
+            None => self.color,
+        }
+    }
+
+    pub(super) fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.input();
+        let stroke = &event.keystroke;
+        let key = stroke.key.as_str();
+        let (ctrl, shift) = (stroke.modifiers.control || stroke.modifiers.platform, stroke.modifiers.shift);
+
+        if let Some(prompt) = &mut self.ocr_prompt {
+            let choice = prompt.choice;
+            match key {
+                "escape" => self.ocr_prompt = None,
+                "enter" | "space" => self.apply(Action::ReadText(choice), window, cx),
+                "tab" | "up" | "down" => prompt.choice = match choice {
+                    OcrEngine::System => OcrEngine::Paddle, OcrEngine::Paddle => OcrEngine::System,
+                },
+                _ => {}
+            }
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(index) = self.typing {
+            let mut text_change = |f: &mut dyn FnMut(&mut String)| {
+                if let Kind::Text(_, text) = &mut self.model.edit().shapes[index].kind {
+                    f(text);
+                }
+            };
+            match key {
+                "escape" => self.finish_text(),
+                "enter" if ctrl => self.finish_text(),
+                "enter" => text_change(&mut |t| t.push('\n')),
+                // GPUI on Windows names Space but gives it no key_char.
+                "space" if !ctrl && !stroke.modifiers.alt => text_change(&mut |t| t.push(' ')),
+                "backspace" => text_change(&mut |t| {
+                    t.pop();
+                }),
+                _ if !ctrl && !stroke.modifiers.alt => match &stroke.key_char {
+                    Some(typed) => {
+                        let typed = typed.clone();
+                        text_change(&mut |t| t.push_str(&typed));
+                    }
+                    None => return,
+                },
+                _ => return,
+            }
+            cx.stop_propagation();
+            return self.changed(window, cx);
+        }
+
+        if key == "escape" {
+            if self.shortcuts || self.picker.is_some() || self.format_menu {
+                self.shortcuts = false;
+                self.picker = None;
+                self.format_menu = false;
+            } else if !matches!(self.drag, Drag::None) {
+                self.drag = Drag::None;
+                self.model.cancel();
+            } else if self.selected.is_some() {
+                self.selected = None;
+            } else {
+                self.close(window);
+                return;
+            }
+            return self.changed(window, cx);
+        }
+        if key == "tab" {
+            if shift {
+                window.focus_prev();
+            } else {
+                window.focus_next();
+            }
+            return;
+        }
+        let nudge = |dx: f32, dy: f32| {
+            let step = if shift { 10. } else { 1. };
+            Some(pt(dx * step, dy * step))
+        };
+        let delta = match key {
+            "left" => nudge(-1., 0.),
+            "right" => nudge(1., 0.),
+            "up" => nudge(0., -1.),
+            "down" => nudge(0., 1.),
+            _ => None,
+        };
+        if let (Some(delta), Some(index)) = (delta, self.selected) {
+            let shape = self.model.oriented(index).map(|p| p + delta);
+            self.model.set_oriented(index, &shape);
+            self.model.commit();
+            return self.changed(window, cx);
+        }
+        let action = if ctrl {
+            match key {
+                "c" if shift => Some(Action::CopyText),
+                "c" => Some(Action::Copy),
+                "v" => Some(Action::Paste),
+                "s" if shift => Some(Action::SaveAs),
+                "s" | "e" => Some(Action::Save),
+                "z" if shift => Some(Action::Redo),
+                "z" => Some(Action::Undo),
+                "y" => Some(Action::Redo),
+                "d" => Some(Action::Duplicate),
+                "]" => Some(Action::Forward),
+                "[" => Some(Action::Backward),
+                "0" => Some(Action::Fit),
+                "1" => Some(Action::Actual),
+                "=" | "+" => Some(Action::Zoom(1)),
+                "-" => Some(Action::Zoom(-1)),
+                _ => None,
+            }
+        } else if stroke.modifiers.alt {
+            None
+        } else {
+            match key {
+                "delete" | "backspace" => Some(Action::Delete),
+                "enter" if self.tool == Tool::Crop => Some(Action::CropDone),
+                "r" if shift => Some(Action::Rotate),
+                "]" => Some(Action::Rotate),
+                "f" => Some(Action::Flip),
+                "0" => Some(Action::Reset),
+                "=" | "+" => Some(Action::Zoom(1)),
+                "-" => Some(Action::Zoom(-1)),
+                "z" => Some(Action::Fit),
+                "/" | "?" if shift || key == "?" => Some(Action::Shortcuts),
+                _ => TOOLS
+                    .iter()
+                    .find(|(_, _, _, number, letter)| {
+                        key == *number || key.eq_ignore_ascii_case(letter)
+                    })
+                    .map(|t| Action::Tool(t.0)),
+            }
+        };
+        if let Some(action) = action {
+            self.apply(action, window, cx);
+        }
+    }
+
+}

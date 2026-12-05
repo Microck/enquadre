@@ -19,6 +19,8 @@ mod selector;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod settings;
 mod settings_ui;
+mod shortcuts;
+mod ui;
 mod update;
 mod welcome;
 #[cfg(windows)]

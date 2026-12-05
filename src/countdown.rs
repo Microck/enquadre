@@ -1,7 +1,7 @@
 //! The capture-delay countdown window on macOS and X11 (`Enquadre --countdown <seconds>`).
 //! Windows draws its countdown in the tray (`win/overlay.rs`).
 
-use crate::editor_ui::{MONO_FONT, TEXT, panel};
+use crate::ui::{MONO_FONT, TEXT, panel};
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Window, div, point, px, rgb, size};
 
@@ -28,7 +28,7 @@ impl Render for Countdown {
 
 pub fn run_countdown(seconds: u8) {
     let (x, y) = crate::unix::cursor();
-    crate::editor_ui::run(move |cx| {
+    crate::ui::run(move |cx| {
         #[cfg(target_os = "macos")]
         crate::unix::apply_mac_activation_policy(false);
         // Below-right of the pointer, like the Windows countdown.

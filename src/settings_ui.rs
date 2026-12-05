@@ -6,13 +6,15 @@
 //! here, and registers the saved ones when it closes. Start at login stays in the tray menu: it
 //! talks to the platform (the Run key, LaunchAgents) rather than to the settings file.
 
-use crate::editor_ui::{
-    BG, EDGE, FOCUS, HOVER, MONO_FONT, PRESSED, QUIET, RAISED, SUBTLE, TEXT, UI_FONT, icon_svg,
+use crate::ui::{
+    ACCENT, BG, CaptureShortcut, EDGE, FOCUS, HOVER, MONO_FONT, PRESSED, QUIET, RAISED, SUBTLE, TEXT, UI_FONT,
+    icon_svg, switch,
 };
 use crate::settings::{self, OcrEngine, Quick, Settings, Trigger};
+use crate::shortcuts::{accelerator, hotkey_label, quick_accelerator, shortcut_conflict};
 use gpui::prelude::*;
 use gpui::{
-    AnimationExt, App, Bounds, ClipboardEntry, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
+    App, Bounds, ClipboardEntry, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
     Window, div, px, rgb, rgba, size,
 };
 
@@ -50,7 +52,9 @@ fn system_ocr_label() -> &'static str {
     }
 }
 
-pub struct SettingsView {
+pub type SettingsEdit = fn(&mut Settings);
+
+struct SettingsView {
     saved: Settings,
     capture_shortcut: Entity<CaptureShortcut>,
     /// The after-capture command being typed; written to the file on every change.
@@ -256,7 +260,7 @@ impl SettingsView {
                             .rounded(px(7.))
                             .bg(rgb(if waiting { 0x3a1a26 } else { RAISED }))
                             .border_1()
-                            .border_color(if waiting { rgb(crate::editor_ui::ACCENT).into() } else { rgba(EDGE) })
+                            .border_color(if waiting { rgb(ACCENT) } else { rgba(EDGE) })
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(13.))
                             .cursor_pointer()
@@ -405,6 +409,27 @@ impl SettingsView {
         self.change(|s| s.ocr_engine = Some(engine), cx);
     }
 
+    fn run_background<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        apply: impl FnOnce(&mut Self, T) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let (sender, receiver) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = sender.send_blocking(work());
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(result) = receiver.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    apply(this, result);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn download_paddle(&mut self, cx: &mut Context<Self>) {
         if matches!(self.paddle_status, PaddleStatus::Downloading) {
             return;
@@ -414,22 +439,16 @@ impl SettingsView {
         };
         self.paddle_status = PaddleStatus::Downloading;
         cx.notify();
-        let (sender, receiver) = async_channel::bounded(1);
-        std::thread::spawn(move || {
-            let _ = sender.send_blocking(package.install());
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(result) = receiver.recv().await {
-                let _ = this.update(cx, |this, cx| {
-                    this.paddle_status = match result {
-                        Ok(()) => PaddleStatus::Installed,
-                        Err(error) => PaddleStatus::Error(error),
-                    };
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.run_background(
+            move || package.install(),
+            |this, result| {
+                this.paddle_status = match result {
+                    Ok(()) => PaddleStatus::Installed,
+                    Err(error) => PaddleStatus::Error(error),
+                };
+            },
+            cx,
+        );
     }
 
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
@@ -455,24 +474,45 @@ impl SettingsView {
         }
         self.update_status = UpdateStatus::Checking;
         cx.notify();
-        let (sender, receiver) = async_channel::bounded(1);
-        std::thread::spawn(move || {
-            let _ = sender.send_blocking(crate::update::check_latest());
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(result) = receiver.recv().await {
-                let _ = this.update(cx, |this, cx| {
-                    this.saved = settings::load();
-                    this.update_status = match result {
-                        Ok(crate::update::CheckResult::UpToDate) => UpdateStatus::UpToDate,
-                        Ok(crate::update::CheckResult::UpdateAvailable(release)) => UpdateStatus::Available(release),
-                        Err(error) => UpdateStatus::Error(error),
-                    };
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.run_background(
+            crate::update::check_latest,
+            |this, result| {
+                this.saved = settings::load();
+                this.update_status = match result {
+                    Ok(crate::update::CheckResult::UpToDate) => UpdateStatus::UpToDate,
+                    Ok(crate::update::CheckResult::UpdateAvailable(release)) => UpdateStatus::Available(release),
+                    Err(error) => UpdateStatus::Error(error),
+                };
+            },
+            cx,
+        );
+    }
+
+    fn stepper(
+        &self,
+        label: &'static str,
+        ids: (&'static str, &'static str),
+        value: String,
+        can_step: (bool, bool),
+        step: (SettingsEdit, SettingsEdit),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        Self::row(label).child(
+            div()
+                .flex()
+                .items_center()
+                .child(
+                    Self::small_button(ids.0)
+                        .child(icon_svg("minus.svg", 14., if can_step.0 { TEXT } else { QUIET }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.change(step.0, cx))),
+                )
+                .child(div().w(px(36.)).text_center().font_family(MONO_FONT).child(value))
+                .child(
+                    Self::small_button(ids.1)
+                        .child(icon_svg("plus.svg", 14., if can_step.1 { TEXT } else { QUIET }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.change(step.1, cx))),
+                ),
+        )
     }
 }
 
@@ -491,24 +531,14 @@ impl Render for SettingsView {
         let delay = s.delay;
         let shortcuts = Self::section("Shortcut")
             .child(self.capture_row())
-            .child(
-                Self::row("Delay before capture").child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(
-                            Self::small_button("delay-down")
-                                .child(icon_svg("minus.svg", 14., if delay > 0 { TEXT } else { QUIET }))
-                                .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.delay = s.delay.saturating_sub(1), cx))),
-                        )
-                        .child(div().w(px(36.)).text_center().font_family(MONO_FONT).child(format!("{delay} s")))
-                        .child(
-                            Self::small_button("delay-up")
-                                .child(icon_svg("plus.svg", 14., if delay < 10 { TEXT } else { QUIET }))
-                                .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.delay = (s.delay + 1).min(10), cx))),
-                        ),
-                ),
-            )
+            .child(self.stepper(
+                "Delay before capture",
+                ("delay-down", "delay-up"),
+                format!("{delay} s"),
+                (delay > 0, delay < 10),
+                (|s| s.delay = s.delay.saturating_sub(1), |s| s.delay = (s.delay + 1).min(10)),
+                cx,
+            ))
             .child(self.quick_rows(Trigger::Copy, window, cx))
             .child(self.quick_rows(Trigger::Save, window, cx))
             .child(
@@ -550,28 +580,14 @@ impl Render for SettingsView {
                         ),
                 ),
             )
-            .child(
-                Self::row("JPEG quality").child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(
-                            Self::small_button("quality-down")
-                                .child(icon_svg("minus.svg", 14., if quality > 10 { TEXT } else { QUIET }))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.change(|s| s.quality = s.quality.saturating_sub(5).max(10), cx)
-                                })),
-                        )
-                        .child(div().w(px(36.)).text_center().font_family(MONO_FONT).child(quality.to_string()))
-                        .child(
-                            Self::small_button("quality-up")
-                                .child(icon_svg("plus.svg", 14., if quality < 100 { TEXT } else { QUIET }))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.change(|s| s.quality = (s.quality + 5).min(100), cx)
-                                })),
-                        ),
-                ),
-            );
+            .child(self.stepper(
+                "JPEG quality",
+                ("quality-down", "quality-up"),
+                quality.to_string(),
+                (quality > 10, quality < 100),
+                (|s| s.quality = s.quality.saturating_sub(5).max(10), |s| s.quality = (s.quality + 5).min(100)),
+                cx,
+            ));
 
         let notifications = s.notifications;
         let after = Self::section("After capture")
@@ -831,7 +847,7 @@ impl Render for SettingsView {
 
 /// Runs the settings window until it is closed.
 pub fn run() {
-    crate::editor_ui::run_windowed(|cx: &mut App| {
+    crate::ui::run_windowed(|cx: &mut App| {
         #[cfg(target_os = "macos")]
         {
             crate::unix::apply_mac_activation_policy(settings::load().dock_icon);
@@ -882,621 +898,3 @@ pub fn run() {
     });
 }
 
-// ---- capture shortcut ---------------------------------------------------------------------------
-
-/// The capture-shortcut field the settings and welcome windows share: the saved shortcut as key
-/// caps. Clicking them records, and the first full combination pressed is checked and saved at
-/// once, like the quick-shortcut fields; Enter or a click elsewhere stops recording, Escape
-/// cancels it. Both windows run while the tray has released its keys, so the current shortcut
-/// can be pressed too, and the tray registers the saved one when the window closes.
-pub struct CaptureShortcut {
-    keys: FocusHandle,
-    problem: Option<String>,
-}
-
-impl CaptureShortcut {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        CaptureShortcut { keys: cx.focus_handle(), problem: None }
-    }
-
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let stroke = &event.keystroke;
-        cx.stop_propagation();
-        match stroke.key.as_str() {
-            // Nothing waits to be saved: a combination is saved as soon as it is pressed.
-            "escape" | "enter" if !stroke.modifiers.modified() => {
-                self.problem = None;
-                window.blur();
-            }
-            "shift" | "control" | "alt" | "platform" | "function" => return,
-            _ => self.save(accelerator(event), window),
-        }
-        cx.notify();
-    }
-
-    fn save(&mut self, keys: Result<String, String>, window: &mut Window) {
-        match keys.and_then(|keys| save_main_shortcut(&keys)) {
-            Ok(()) => {
-                self.problem = None;
-                window.blur();
-            }
-            Err(problem) => self.problem = Some(problem),
-        }
-    }
-}
-
-impl Render for CaptureShortcut {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let waiting = self.keys.is_focused(window);
-        let saved = settings::load();
-        let main = main_accelerator(&saved);
-        let keys: Vec<SharedString> = if waiting {
-            vec!["Press keys…".into()]
-        } else {
-            main_label(&saved).split('+').map(|k| SharedString::from(k.to_owned())).collect()
-        };
-        let mut caps = div()
-            .id("capture-keys")
-            .track_focus(&self.keys)
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .cursor_pointer()
-            .rounded(px(8.))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.problem = None;
-                this.keys.focus(window);
-                cx.notify();
-            }))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                if this.keys.is_focused(window) {
-                    this.problem = None;
-                    window.blur();
-                    cx.notify();
-                }
-            }))
-            .on_key_down(cx.listener(Self::key));
-        for (i, key) in keys.into_iter().enumerate() {
-            if i > 0 {
-                caps = caps.child(div().text_size(px(12.)).text_color(rgb(QUIET)).child("+"));
-            }
-            caps = caps.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(30.))
-                    .min_w(px(32.))
-                    .px(px(10.))
-                    .justify_center()
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(if waiting { rgb(crate::editor_ui::ACCENT).into() } else { rgba(EDGE) })
-                    .bg(rgb(if waiting { 0x3a1a26 } else { RAISED }))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(13.))
-                    .child(key),
-            );
-        }
-        // The way back to the default, offered once the shortcut is another. It sits on the
-        // line below, with any problem, because the welcome window has no room beside the caps.
-        let reset = main_accelerator(&Settings::default())
-            .filter(|default| !waiting && !main.as_deref().is_some_and(|main| same_accelerator(main, default)));
-        div()
-            .flex()
-            .flex_col()
-            .child(div().flex().items_center().justify_between().min_h(px(40.)).child("Capture shortcut").child(caps))
-            .when(self.problem.is_some() || reset.is_some(), |column| {
-                column.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .pb(px(4.))
-                        .text_size(px(12.))
-                        .child(div().text_color(rgb(0xff8a8a)).children(self.problem.clone()))
-                        .children(reset.map(|default| {
-                            div()
-                                .id("capture-reset")
-                                .flex_none()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(6.))
-                                .text_color(rgb(SUBTLE))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(HOVER)))
-                                .active(|s| s.bg(rgba(PRESSED)))
-                                .child(format!("Reset to {}", hotkey_label(&default)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.save(Ok(default.clone()), window);
-                                    cx.notify();
-                                }))
-                        })),
-                )
-            })
-    }
-}
-
-/// Checks `keys` and saves it as the capture shortcut. The tray has released its keys, so
-/// registering the candidate for a moment tells whether the system or another app holds it.
-/// The check against the quick shortcuts runs inside the write, on the file as it is then:
-/// another Settings window may have changed them since this one read it.
-fn save_main_shortcut(keys: &str) -> Result<(), String> {
-    let owner = if cfg!(windows) { "Windows" } else { "the system" };
-    let taken = || format!("{} is taken by {owner} or another app.", hotkey_label(keys));
-    #[cfg(windows)]
-    let set_main = {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey};
-        let key = to_virtual_key(keys).ok_or_else(taken)?;
-        let hwnd = std::ptr::null_mut(); // With no window, the registration belongs to this thread.
-        unsafe {
-            if RegisterHotKey(hwnd, 1, key.0 | MOD_NOREPEAT, key.1) == 0 {
-                return Err(taken());
-            }
-            UnregisterHotKey(hwnd, 1);
-        }
-        move |s: &mut Settings| s.shortcut = Some(key)
-    };
-    #[cfg(not(windows))]
-    let set_main = {
-        // global-hotkey can report success if its X11 worker could not connect and already exited.
-        #[cfg(target_os = "linux")]
-        x11rb::connect(None).map_err(|_| "Could not connect to X11 to check the shortcut.".to_owned())?;
-        let hotkey: global_hotkey::hotkey::HotKey = keys.parse().map_err(|_| taken())?;
-        let manager = global_hotkey::GlobalHotKeyManager::new()
-            .map_err(|_| "Could not check the global shortcut.".to_owned())?;
-        manager.register(hotkey).map_err(|_| taken())?;
-        let _ = manager.unregister(hotkey);
-        |s: &mut Settings| s.hotkey = Some(keys.to_owned())
-    };
-    let saved = settings::update(|s| {
-        let mut candidate = s.clone();
-        set_main(&mut candidate);
-        match main_shortcut_problem(&candidate) {
-            Some(problem) => Err(problem),
-            None => {
-                *s = candidate;
-                Ok(())
-            }
-        }
-    });
-    saved.map_err(|error| format!("Could not save the shortcut: {error}"))?
-}
-
-/// Why `candidate`, the settings with a new main shortcut, can't be kept. The quick shortcuts
-/// without keys of their own derive from the main one, so they are derived again here, as the
-/// tray will when it registers them: each enabled Own one must still get keys (a main shortcut
-/// with two or three modifiers leaves too few spare ones), and no two enabled shortcuts may be
-/// the same.
-fn main_shortcut_problem(candidate: &Settings) -> Option<String> {
-    let mut taken = Vec::from_iter(main_accelerator(candidate));
-    for (trigger, quick, name) in [
-        (Trigger::Copy, candidate.quick_copy, "Quick copy"),
-        (Trigger::Save, candidate.quick_save, "Quick save"),
-    ] {
-        if quick != Quick::Own {
-            continue;
-        }
-        let Some(keys) = quick_accelerator(candidate, trigger) else {
-            return Some(format!(
-                "{name} would have no shortcut left. Give it its own keys first, or pick a main shortcut with fewer modifiers."
-            ));
-        };
-        match taken.iter().position(|other| same_accelerator(other, &keys)) {
-            Some(0) => return Some("That shortcut is already taken here.".into()),
-            Some(_) => return Some(format!("Quick copy and quick save would both be {}.", hotkey_label(&keys))),
-            None => taken.push(keys),
-        }
-    }
-    None
-}
-
-// ---- shortcuts ----------------------------------------------------------------------------------
-//
-// Shortcuts are `global-hotkey` accelerators ("shift+super+KeyS"). macOS and Linux register them
-// directly; Windows stores its main shortcut as (modifiers, virtual key) for RegisterHotKey and
-// converts with `to_virtual_key` / `from_virtual_key`, so the quick-copy shortcut can be one
-// string on every platform.
-
-/// A GPUI key-down event as a `global-hotkey` accelerator, or why it can't be one.
-/// Uses `event.physical_key` when present so top-row digits keep their unshifted `Digit0`..`Digit9`
-/// code and raw `Shift` state across layouts (GPUI otherwise folds Shift+1 into `!` or drops Shift
-/// on AZERTY/Czech).
-pub fn accelerator(event: &gpui::KeyDownEvent) -> Result<String, String> {
-    let (code, m): (String, &gpui::Modifiers) = if let Some((code, modifiers)) = &event.physical_key {
-        ((*code).into(), modifiers)
-    } else {
-        let code = match event.keystroke.key.as_str() {
-            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphabetic()) => format!("Key{}", k.to_ascii_uppercase()),
-            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_digit()) => format!("Digit{k}"),
-            k if k.starts_with('f') && k[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => k.to_ascii_uppercase(),
-            "space" => "Space".into(),
-            // With a modifier only (bare_ok below leaves it out); the old Windows shortcut dialog
-            // allowed Ctrl+Backspace, so saved shortcuts can hold it.
-            "backspace" => "Backspace".into(),
-            "delete" => "Delete".into(),
-            "insert" => "Insert".into(),
-            "home" => "Home".into(),
-            "end" => "End".into(),
-            "pageup" => "PageUp".into(),
-            "pagedown" => "PageDown".into(),
-            "up" => "ArrowUp".into(),
-            "down" => "ArrowDown".into(),
-            "left" => "ArrowLeft".into(),
-            "right" => "ArrowRight".into(),
-            "printscreen" | "print" => "PrintScreen".into(),
-            _ => return Err("That key can't be a global shortcut.".into()),
-        };
-        (code, &event.keystroke.modifiers)
-    };
-    let mut parts = Vec::new();
-    for (on, name) in [(m.control, "ctrl"), (m.alt, "alt"), (m.shift, "shift"), (m.platform, "super")] {
-        if on {
-            parts.push(name);
-        }
-    }
-    // Keys nothing types with. Windows also allows the navigation keys (people pick Delete);
-    // macOS and Linux desktops use them too much.
-    let bare_ok = code.starts_with('F')
-        || code == "PrintScreen"
-        || code == "Insert"
-        || (cfg!(windows) && matches!(code.as_str(), "Delete" | "Home" | "End" | "PageUp" | "PageDown"));
-    if parts.is_empty() && !bare_ok {
-        return Err("Add a modifier key: that key is needed for typing.".into());
-    }
-    parts.push(&code);
-    Ok(parts.join("+"))
-}
-
-/// A shortcut as shown in menus and the settings window: "Shift+Cmd+1" on macOS,
-/// "Shift+Super+S" on Linux, "Shift+Win+S" on Windows.
-pub fn hotkey_label(accelerator: &str) -> String {
-    let parts: Vec<String> = accelerator
-        .split('+')
-        .map(|part| match part.to_ascii_lowercase().as_str() {
-            "super" | "cmd" | "command" => if cfg!(target_os = "macos") {
-                "Cmd"
-            } else if cfg!(windows) {
-                "Win"
-            } else {
-                "Super"
-            }
-            .into(),
-            "ctrl" | "control" => "Ctrl".into(),
-            "alt" | "option" => if cfg!(target_os = "macos") { "Option" } else { "Alt" }.into(),
-            "shift" => "Shift".into(),
-            key => key_label(key),
-        })
-        .collect();
-    parts.join("+")
-}
-
-fn key_label(code: &str) -> String {
-    let code = code.trim_start_matches("key").trim_start_matches("Key");
-    let code = code.strip_prefix("Digit").or_else(|| code.strip_prefix("digit")).unwrap_or(code);
-    let mut chars = code.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
-}
-
-/// The main capture shortcut as an accelerator.
-pub fn main_accelerator(saved: &Settings) -> Option<String> {
-    #[cfg(windows)]
-    return from_virtual_key(saved.shortcut.unwrap_or(crate::win::DEFAULT_KEY));
-    #[cfg(not(windows))]
-    Some(saved.hotkey.clone().unwrap_or_else(|| crate::unix::DEFAULT_HOTKEY.to_owned()))
-}
-
-/// The main capture shortcut as the settings window shows it. On Windows a saved key that
-/// `from_virtual_key` has no name for (set in the settings file by hand) shows under Windows'
-/// own name for it, as in the tray menu, so the key caps are never blank.
-fn main_label(saved: &Settings) -> String {
-    let named = main_accelerator(saved).map(|keys| hotkey_label(&keys));
-    #[cfg(windows)]
-    return named.unwrap_or_else(|| crate::win::shortcut_name(saved.shortcut.unwrap_or(crate::win::DEFAULT_KEY)));
-    #[cfg(not(windows))]
-    named.unwrap_or_default()
-}
-
-fn same_accelerator(left: &str, right: &str) -> bool {
-    #[cfg(windows)]
-    return to_virtual_key(left).is_some_and(|key| Some(key) == to_virtual_key(right));
-    #[cfg(not(windows))]
-    {
-        use global_hotkey::hotkey::HotKey;
-        left.parse::<HotKey>().ok().is_some_and(|key| right.parse::<HotKey>().ok() == Some(key))
-    }
-}
-
-/// Why `keys` can't be the shortcut for quick `trigger`: it is the main shortcut, or the other
-/// quick shortcut while that one has keys of its own. (A new main shortcut is checked by
-/// `main_shortcut_problem`, which also re-derives the quick ones.)
-fn shortcut_conflict(saved: &Settings, trigger: Trigger, keys: &str) -> Option<&'static str> {
-    if main_accelerator(saved).is_some_and(|main| same_accelerator(keys, &main)) {
-        return Some("That's the main capture shortcut.");
-    }
-    let taken = [(Trigger::Copy, saved.quick_copy), (Trigger::Save, saved.quick_save)]
-        .into_iter()
-        .filter(|&(other, mode)| other != trigger && mode == Quick::Own)
-        .any(|(other, _)| quick_accelerator(saved, other).is_some_and(|other| same_accelerator(keys, &other)));
-    taken.then_some("That shortcut is already taken here.")
-}
-
-#[cfg(test)]
-#[test]
-fn reordered_quick_shortcuts_conflict_only_when_enabled() {
-    let mut saved = Settings {
-        shortcut: Some((2, 0x77)),
-        hotkey: Some("ctrl+F8".into()),
-        quick_copy: Quick::Own,
-        ..Settings::default()
-    };
-    assert_eq!(quick_accelerator(&saved, Trigger::Copy).as_deref(), Some("shift+ctrl+F8"));
-    assert!(shortcut_conflict(&saved, Trigger::Save, "ctrl+shift+f8").is_some());
-    assert!(shortcut_conflict(&saved, Trigger::Save, "ctrl+shift+F9").is_none());
-    assert!(shortcut_conflict(&saved, Trigger::Save, "ctrl+F8").is_some());
-    saved.quick_copy = Quick::Off;
-    assert!(shortcut_conflict(&saved, Trigger::Save, "ctrl+shift+f8").is_none());
-}
-
-/// Test settings whose main shortcut is `keys`, given both ways (Windows reads the virtual key,
-/// macOS and Linux the accelerator), so the tests run on every platform.
-#[cfg(test)]
-fn with_main(saved: &Settings, vk: (u32, u32), keys: &str) -> Settings {
-    Settings { shortcut: Some(vk), hotkey: Some(keys.into()), ..saved.clone() }
-}
-
-#[cfg(test)]
-#[test]
-fn a_new_main_shortcut_is_checked_with_the_quick_shortcuts_it_derives() {
-    // Main Ctrl+F8, quick copy derived from it, quick save on Shift+Alt+F9 of its own.
-    let saved = Settings {
-        quick_copy: Quick::Own,
-        quick_save: Quick::Own,
-        save_shortcut: Some("shift+alt+F9".into()),
-        ..with_main(&Settings::default(), (2, 0x77), "ctrl+F8")
-    };
-    assert!(main_shortcut_problem(&saved).is_none());
-    // Alt+F9 as main would derive Shift+Alt+F9 for quick copy: quick save's keys.
-    let problem = main_shortcut_problem(&with_main(&saved, (1, 0x78), "alt+F9"));
-    // macOS names the Alt key Option
-    let alt = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
-    assert_eq!(problem.as_deref(), Some(format!("Quick copy and quick save would both be Shift+{alt}+F9.").as_str()));
-    // The main shortcut can't take a quick shortcut's own keys.
-    let problem = main_shortcut_problem(&with_main(&saved, (5, 0x78), "alt+shift+F9"));
-    assert_eq!(problem.as_deref(), Some("That shortcut is already taken here."));
-    // Quick copy's old derived keys can become main: it derives new ones that are free.
-    let promoted = with_main(&saved, (6, 0x77), "ctrl+shift+F8");
-    assert!(main_shortcut_problem(&promoted).is_none());
-    assert_eq!(quick_accelerator(&promoted, Trigger::Copy).as_deref(), Some("alt+ctrl+shift+F8"));
-}
-
-#[cfg(test)]
-#[test]
-fn a_new_main_shortcut_must_leave_keys_for_own_quick_shortcuts() {
-    // Quick save derives the second spare modifier, so a main shortcut with two leaves it none.
-    let saved = Settings { quick_save: Quick::Own, ..with_main(&Settings::default(), (2, 0x77), "ctrl+F8") };
-    assert!(main_shortcut_problem(&saved).is_none());
-    let problem = main_shortcut_problem(&with_main(&saved, (3, 0x78), "ctrl+alt+F9"));
-    assert!(problem.is_some_and(|p| p.starts_with("Quick save would have no shortcut left.")));
-    // Keys of its own keep it working, and quick copy only runs out with all three taken.
-    let own = Settings { save_shortcut: Some("ctrl+alt+F10".into()), quick_copy: Quick::Own, ..saved };
-    assert!(main_shortcut_problem(&with_main(&own, (3, 0x78), "ctrl+alt+F9")).is_none());
-    let problem = main_shortcut_problem(&with_main(&own, (7, 0x78), "ctrl+alt+shift+F9"));
-    assert!(problem.is_some_and(|p| p.starts_with("Quick copy would have no shortcut left.")));
-}
-
-#[cfg(test)]
-#[test]
-fn modified_backspace_can_be_a_shortcut() {
-    let event = |control| gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke {
-            modifiers: gpui::Modifiers { control, ..Default::default() },
-            key: "backspace".into(),
-            key_char: None,
-        },
-        is_held: false,
-        physical_key: None,
-    };
-    assert_eq!(accelerator(&event(true)).as_deref(), Ok("ctrl+Backspace"));
-    assert!(accelerator(&event(false)).is_err());
-    assert_eq!(hotkey_label("ctrl+Backspace"), "Ctrl+Backspace");
-    #[cfg(windows)]
-    {
-        assert_eq!(to_virtual_key("ctrl+Backspace"), Some((2, 0x08)));
-        assert_eq!(from_virtual_key((2, 0x08)).as_deref(), Some("ctrl+Backspace"));
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn shifted_digits_record_as_global_shortcuts_across_layouts() {
-    let key_down = |folded_key: &str, folded_mods: gpui::Modifiers, physical_key| gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke { modifiers: folded_mods, key: folded_key.into(), key_char: None },
-        is_held: false,
-        physical_key,
-    };
-    let cmd = gpui::Modifiers { platform: true, ..Default::default() };
-    let cmd_shift = gpui::Modifiers { platform: true, shift: true, ..Default::default() };
-    let ctrl_shift = gpui::Modifiers { control: true, shift: true, ..Default::default() };
-
-    // macOS US Cmd+Shift+0..9: GPUI strips shift and reports shifted symbols (!, @, #, ...).
-    for (symbol, digit) in [
-        (")", "Digit0"), ("!", "Digit1"), ("@", "Digit2"), ("#", "Digit3"), ("$", "Digit4"),
-        ("%", "Digit5"), ("^", "Digit6"), ("&", "Digit7"), ("*", "Digit8"), ("(", "Digit9"),
-    ] {
-        let event = key_down(symbol, cmd, Some((digit, cmd_shift)));
-        let expected = format!("shift+super+{digit}");
-        assert_eq!(accelerator(&event).as_deref(), Ok(expected.as_str()));
-        #[cfg(not(windows))]
-        assert!(expected.parse::<global_hotkey::hotkey::HotKey>().is_ok());
-        #[cfg(windows)]
-        assert!(to_virtual_key(&expected).is_some());
-    }
-    assert!(same_accelerator("shift+super+Digit1", "super+shift+Digit1"));
-
-    // Non-US layouts (Spanish ·, German §, Norwegian /) and AZERTY where Shift+1 produces "1"
-    // with shift stripped and unshifted 1 produces "&".
-    assert_eq!(accelerator(&key_down("·", cmd, Some(("Digit3", cmd_shift)))).as_deref(), Ok("shift+super+Digit3"));
-    assert_eq!(accelerator(&key_down("§", cmd, Some(("Digit3", cmd_shift)))).as_deref(), Ok("shift+super+Digit3"));
-    assert_eq!(accelerator(&key_down("/", cmd, Some(("Digit7", cmd_shift)))).as_deref(), Ok("shift+super+Digit7"));
-    assert_eq!(accelerator(&key_down("1", cmd, Some(("Digit1", cmd_shift)))).as_deref(), Ok("shift+super+Digit1"));
-    assert_eq!(accelerator(&key_down("&", cmd, Some(("Digit1", cmd)))).as_deref(), Ok("super+Digit1"));
-
-    // Windows / Linux Ctrl+Shift+1..9 follow the same path.
-    let ctrl = gpui::Modifiers { control: true, ..Default::default() };
-    assert_eq!(accelerator(&key_down("!", ctrl, Some(("Digit1", ctrl_shift)))).as_deref(), Ok("ctrl+shift+Digit1"));
-
-    // Bare digits still require a modifier, and non-digit symbols without a physical digit stay rejected.
-    let none = gpui::Modifiers::default();
-    assert_eq!(
-        accelerator(&key_down("1", none, Some(("Digit1", none)))).unwrap_err(),
-        "Add a modifier key: that key is needed for typing.",
-    );
-    assert_eq!(
-        accelerator(&key_down("!", cmd, None)).unwrap_err(),
-        "That key can't be a global shortcut.",
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn quick_save_needs_a_custom_key_when_only_one_default_is_available() {
-    let mut saved = Settings {
-        shortcut: Some((3, 0x77)),
-        hotkey: Some("ctrl+alt+F8".into()),
-        ..Settings::default()
-    };
-    assert_eq!(quick_accelerator(&saved, Trigger::Copy).as_deref(), Some("shift+ctrl+alt+F8"));
-    assert!(quick_accelerator(&saved, Trigger::Save).is_none());
-    saved.save_shortcut = Some("ctrl+alt+F9".into());
-    assert_eq!(quick_accelerator(&saved, Trigger::Save).as_deref(), Some("ctrl+alt+F9"));
-}
-
-/// A quick shortcut: the saved one, or the main shortcut plus a modifier it doesn't already use
-/// (the macOS and Linux defaults already hold Shift): the first of Shift, Alt and Ctrl for quick
-/// copy, the second for quick save, so the two defaults never collide.
-pub fn quick_accelerator(saved: &Settings, trigger: Trigger) -> Option<String> {
-    let (own, nth) = match trigger {
-        Trigger::Save => (&saved.save_shortcut, 1),
-        _ => (&saved.copy_shortcut, 0),
-    };
-    if let Some(keys) = own {
-        return Some(keys.clone());
-    }
-    let main = main_accelerator(saved)?;
-    let uses = |modifier: &str| main.split('+').any(|part| part.eq_ignore_ascii_case(modifier));
-    let extra = ["shift", "alt", "ctrl"].into_iter().filter(|m| !uses(m)).nth(nth)?;
-    Some(format!("{extra}+{main}"))
-}
-
-/// Virtual-key codes for the keys `accelerator` accepts, by accelerator name.
-#[cfg(windows)]
-fn virtual_keys() -> impl Iterator<Item = (String, u32)> {
-    let named = [
-        ("Backspace", 0x08), ("Space", 0x20), ("PageUp", 0x21), ("PageDown", 0x22), ("End", 0x23), ("Home", 0x24),
-        ("ArrowLeft", 0x25), ("ArrowUp", 0x26), ("ArrowRight", 0x27), ("ArrowDown", 0x28),
-        ("PrintScreen", 0x2c), ("Insert", 0x2d), ("Delete", 0x2e),
-    ];
-    named
-        .into_iter()
-        .map(|(name, vk)| (name.to_owned(), vk))
-        .chain((b'A'..=b'Z').map(|c| (format!("Key{}", c as char), u32::from(c))))
-        .chain((b'0'..=b'9').map(|c| (format!("Digit{}", c as char), u32::from(c))))
-        .chain((1..=24).map(|n| (format!("F{n}"), 0x6f + n)))
-}
-
-/// Windows RegisterHotKey modifier flags, in accelerator order.
-#[cfg(windows)]
-const MODIFIERS: [(&str, u32); 4] = [("ctrl", 0x2), ("alt", 0x1), ("shift", 0x4), ("super", 0x8)];
-
-/// An accelerator as RegisterHotKey's (modifiers, virtual key).
-#[cfg(windows)]
-pub fn to_virtual_key(accelerator: &str) -> Option<(u32, u32)> {
-    let mut mods = 0;
-    let mut key = None;
-    for part in accelerator.split('+') {
-        match MODIFIERS.iter().find(|(name, _)| part.eq_ignore_ascii_case(name)) {
-            Some((_, flag)) => mods |= flag,
-            None => key = virtual_keys().find(|(name, _)| name.eq_ignore_ascii_case(part)).map(|(_, vk)| vk),
-        }
-    }
-    Some((mods, key?))
-}
-
-/// RegisterHotKey's (modifiers, virtual key) as an accelerator, if the key is one it names.
-#[cfg(windows)]
-pub fn from_virtual_key((mods, vk): (u32, u32)) -> Option<String> {
-    let key = virtual_keys().find(|(_, code)| *code == vk)?.0;
-    let mut parts: Vec<String> = MODIFIERS.iter().filter(|(_, flag)| mods & flag != 0).map(|(name, _)| (*name).to_owned()).collect();
-    parts.push(key);
-    Some(parts.join("+"))
-}
-
-// ---- switch -------------------------------------------------------------------------------------
-
-/// The app's motion curve: a quick ease-out that overshoots a little and settles, the CSS
-/// `cubic-bezier(0.175, 0.885, 0.32, 1.1)`. Solves the curve's x for `x` with Newton steps.
-fn ease(x: f32) -> f32 {
-    let (x1, y1, x2, y2) = (0.175, 0.885, 0.32, 1.1);
-    let curve = |a: f32, b: f32, t: f32| 3. * a * (1. - t) * (1. - t) * t + 3. * b * (1. - t) * t * t + t * t * t;
-    let mut t = x;
-    for _ in 0..8 {
-        let slope = 3. * x1 * (1. - t) * (1. - t) + 6. * (x2 - x1) * (1. - t) * t + 3. * (1. - x2) * t * t;
-        if slope.abs() < 1e-6 {
-            break;
-        }
-        t = (t - (curve(x1, x2, t) - x) / slope).clamp(0., 1.);
-    }
-    curve(y1, y2, t)
-}
-
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0., 1.);
-    let channel = |shift: u32| {
-        let (a, b) = ((a >> shift & 0xff) as f32, (b >> shift & 0xff) as f32);
-        ((a + (b - a) * t).round() as u32) << shift
-    };
-    channel(16) | channel(8) | channel(0)
-}
-
-/// A switch track at `t` (0 off, 1 on; a little past either end while it overshoots).
-fn track(t: f32) -> gpui::Div {
-    div()
-        .relative()
-        .flex_none()
-        .w(px(32.))
-        .h(px(18.))
-        .rounded_full()
-        .bg(rgb(mix(0x3b3b40, crate::editor_ui::ACCENT, t)))
-        .child(
-            div()
-                .absolute()
-                .top(px(2.))
-                .left(px(2. + 14. * t))
-                .size(px(14.))
-                .rounded_full()
-                .bg(rgb(mix(SUBTLE, 0x202023, t))),
-        )
-}
-
-/// A switch, showing `on`. `flip` is set when this switch has just been changed (a number that
-/// is new for each change): the knob then slides over in 150 ms instead of jumping. Switches
-/// drawn for the first time, or redrawn for other reasons, just show their state.
-pub(crate) fn switch(id: &'static str, on: bool, flip: Option<usize>) -> gpui::AnyElement {
-    let to = if on { 1. } else { 0. };
-    match flip {
-        Some(n) => track(1. - to)
-            .with_animation(
-                gpui::ElementId::NamedInteger(id.into(), n as u64),
-                // The curve is applied here, not with `with_easing`: it overshoots past 1, and
-                // gpui asserts (in debug builds) that an eased value stays within 0..=1.
-                gpui::Animation::new(std::time::Duration::from_millis(150)),
-                move |_, t| track((1. - to) + (2. * to - 1.) * ease(t)),
-            )
-            .into_any_element(),
-        None => track(to).into_any_element(),
-    }
-}

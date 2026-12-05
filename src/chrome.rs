@@ -157,6 +157,43 @@ pub fn button_spans(buttons: Buttons) -> [(f32, f32); Action::ALL.len()] {
     })
 }
 
+/// Placed action bar and its button hit-rects, in one coordinate space (physical pixels on
+/// Windows, X11, and Wayland; points at `scale = 1.0` on macOS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarLayout {
+    pub origin: (i32, i32),
+    pub size: (i32, i32),
+    pub buttons: [[i32; 4]; Action::ALL.len()],
+}
+
+impl BarLayout {
+    /// Places the action bar relative to `selection` inside `area` at `scale`.
+    pub fn place(selection: [i32; 4], area: [i32; 4], buttons: Buttons, scale: f32) -> Self {
+        let (w, h) = bar_size(buttons);
+        let size = (((w * scale).ceil() as i32).min(area[2] - area[0]), (h * scale).ceil() as i32);
+        let origin = place_bar(selection, size, (8. * scale).round() as i32, area);
+        Self::at(origin, size, buttons, scale)
+    }
+
+    /// Computes button hit-rects for a bar already placed at `origin` with `size`.
+    pub fn at(origin: (i32, i32), size: (i32, i32), buttons: Buttons, scale: f32) -> Self {
+        let top = origin.1 + (BAR_PAD * scale).round() as i32;
+        let bh = (BUTTON_H * scale).round() as i32;
+        let buttons = button_spans(buttons).map(|(bx, bw)| {
+            let left = origin.0 + (bx * scale).round() as i32;
+            [left, top, left + (bw * scale).round() as i32, top + bh]
+        });
+        Self { origin, size, buttons }
+    }
+
+    /// Index of the action button containing `p`, if any.
+    pub fn button_at(&self, p: (i32, i32)) -> Option<usize> {
+        self.buttons
+            .iter()
+            .position(|&[x0, y0, x1, y1]| p.0 >= x0 && p.0 < x1 && p.1 >= y0 && p.1 < y1)
+    }
+}
+
 /// The action bar. `hover` lightens a button; `focus` draws the keyboard ring.
 pub fn bar(scale: f32, buttons: Buttons, hover: Option<usize>, focus: Option<usize>, pressed: Option<usize>) -> Sprite {
     let (w, h) = bar_size(buttons);
@@ -360,6 +397,13 @@ fn sprite(body: &str, w: f32, h: f32, scale: f32, margin: f32) -> Sprite {
     }
 }
 
+/// Black or white, whichever stands out on a pixel of this color: the magnifier's center
+/// marker inverts against the pixel it marks, so it shows on white pages and dark themes alike.
+pub fn marker_on(rgb: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = rgb.map(u32::from);
+    if (r * 299 + g * 587 + b * 114) / 1000 > 140 { [0, 0, 0] } else { [255, 255, 255] }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,6 +445,25 @@ mod tests {
     }
 
     #[test]
+    fn bar_layout_places_and_hit_tests_buttons() {
+        let area = [0, 0, 1920, 1080];
+        for (buttons, scale) in [(Buttons::Labeled, 1.), (Buttons::Labeled, 2.), (Buttons::IconOnly, 1.5)] {
+            let layout = BarLayout::place([200, 100, 600, 400], area, buttons, scale);
+            assert!(layout.origin.1 > 400, "places below selection when room allows");
+            for (i, &[x0, y0, x1, y1]) in layout.buttons.iter().enumerate() {
+                assert_eq!(layout.button_at(((x0 + x1) / 2, (y0 + y1) / 2)), Some(i));
+            }
+            // Outside bar returns None.
+            assert_eq!(layout.button_at((layout.origin.0 - 1, layout.origin.1)), None);
+            assert_eq!(layout.button_at((layout.origin.0, layout.origin.1 + layout.size.1 + 1)), None);
+        }
+        // Selection touching bottom edge places bar inside selection's bottom edge.
+        let bottom = BarLayout::place([200, 700, 600, 1080], area, Buttons::Labeled, 1.);
+        assert!(bottom.origin.1 + bottom.size.1 <= 1080);
+        assert!(bottom.origin.1 < 1080);
+    }
+
+    #[test]
     fn bar_renders_at_scale() {
         let sprite = bar(1.5, Buttons::Labeled, Some(1), Some(0), None);
         let (w, h) = bar_size(Buttons::Labeled);
@@ -427,11 +490,4 @@ mod tests {
             unpremultiply(&badge(1.5, "934 × 583")).save(format!("{dir}/badge.png")).unwrap();
         }
     }
-}
-
-/// Black or white, whichever stands out on a pixel of this color: the magnifier's center
-/// marker inverts against the pixel it marks, so it shows on white pages and dark themes alike.
-pub fn marker_on(rgb: [u8; 3]) -> [u8; 3] {
-    let [r, g, b] = rgb.map(u32::from);
-    if (r * 299 + g * 587 + b * 114) / 1000 > 140 { [0, 0, 0] } else { [255, 255, 255] }
 }

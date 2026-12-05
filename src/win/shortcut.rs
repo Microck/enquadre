@@ -36,9 +36,9 @@ fn register_quick(main: (u32, u32)) -> Option<String> {
         if quick != settings::Quick::Own {
             continue;
         }
-        let Some(keys) = crate::settings_ui::quick_accelerator(&saved, trigger) else { continue };
-        let label = crate::settings_ui::hotkey_label(&keys);
-        let registered = crate::settings_ui::to_virtual_key(&keys)
+        let Some(keys) = crate::shortcuts::quick_accelerator(&saved, trigger) else { continue };
+        let label = crate::shortcuts::hotkey_label(&keys);
+        let registered = crate::shortcuts::to_virtual_key(&keys)
             .is_some_and(|(mods, key)| unsafe { RegisterHotKey(tray, id, mods | MOD_NOREPEAT, key) } != 0);
         if !registered {
             problem = Some(format!("The {name} shortcut {label} is taken by Windows or another app."));
@@ -151,7 +151,7 @@ thread_local! {
 /// a key-up. So the settings and welcome windows, whose shortcut fields must be able to record
 /// it, call this once on their only window: it subclasses the window and dispatches each Print
 /// Screen key-up, with the modifiers held, as a "printscreen" key-down that
-/// `settings_ui::accelerator` understands.
+/// `shortcuts::accelerator` understands.
 pub(crate) fn forward_print_screen(window: &gpui::Window, cx: &gpui::App) {
     let (sender, receiver) = async_channel::unbounded();
     let hwnd = editor_hwnd(window);

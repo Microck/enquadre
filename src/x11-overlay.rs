@@ -2,7 +2,7 @@
 use crate::{
     chrome::{self, Action, Buttons},
     protocol::{Outcome, Rect},
-    selector::{Key, Mods, Response, Selector},
+    selector::{self, Key, Mods, Response, Selector},
     settings::QuickActions,
 };
 use x11rb::{
@@ -24,23 +24,11 @@ struct Overlay {
 
 impl Overlay {
     fn key(&mut self, sym: xkeysym::Keysym, event: KeyPressEvent) -> Response {
-        use xkeysym::Keysym;
-        let key = match sym {
-            Keysym::Escape => Key::Escape,
-            Keysym::Return | Keysym::KP_Enter => Key::Enter,
-            Keysym::c | Keysym::C
-                if event.state & (KeyButMask::CONTROL | KeyButMask::SHIFT | KeyButMask::MOD1 | KeyButMask::MOD4 | KeyButMask::MOD5)
-                    == KeyButMask::CONTROL => Key::Copy,
-            Keysym::space => Key::Space,
-            Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
-            Keysym::Left => Key::Left,
-            Keysym::Up => Key::Up,
-            Keysym::Right => Key::Right,
-            Keysym::Down => Key::Down,
-            Keysym::w | Keysym::W => Key::Snap,
-            Keysym::m | Keysym::M => Key::Magnifier,
-            Keysym::r | Keysym::R => Key::Repeat,
-            _ => return Response::Ignored,
+        let ctrl_only = event.state
+            & (KeyButMask::CONTROL | KeyButMask::SHIFT | KeyButMask::MOD1 | KeyButMask::MOD4 | KeyButMask::MOD5)
+            == KeyButMask::CONTROL;
+        let Some(key) = selector::from_keysym(sym, ctrl_only) else {
+            return Response::Ignored;
         };
         if event.response_type & 127 == KEY_RELEASE_EVENT {
             if key == Key::Space {
@@ -54,25 +42,13 @@ impl Overlay {
         )
     }
 
-    fn bar(&self) -> ((i32, i32), [(i32, i32); Action::ALL.len()], f32) {
-        let k = self.scale;
-        let (w, h) = chrome::bar_size(self.buttons);
-        let area = self.sel.bounds();
-        let (x, y) =
-            chrome::place_bar(self.sel.rect(), ((w * k).ceil() as i32, (h * k).ceil() as i32), (8. * k) as i32, area);
-        let spans = chrome::button_spans(self.buttons).map(|(bx, bw)| (x + (bx * k) as i32, (bw * k) as i32));
-        ((x, y), spans, k)
+    fn bar(&self) -> chrome::BarLayout {
+        chrome::BarLayout::place(self.sel.rect(), self.sel.bounds(), self.buttons, self.scale)
     }
 
     /// The action button under `p` (image pixels of the active screen), while the bar shows.
     fn button_at(&self, p: (i32, i32)) -> Option<usize> {
-        if !self.sel.selected {
-            return None;
-        }
-        let ((_, y), spans, k) = self.bar();
-        let bh = (chrome::BUTTON_H * k) as i32;
-        let top = y + (chrome::BAR_PAD * k) as i32;
-        spans.iter().position(|&(x, w)| p.0 >= x && p.0 < x + w && p.1 >= top && p.1 < top + bh)
+        self.sel.selected.then(|| self.bar().button_at(p)).flatten()
     }
 }
 
@@ -186,7 +162,7 @@ impl Frame<'_> {
             self.sprite(self.picture, bx, if above >= 0 { above } else { y + (6. * k) as i32 }, badge)?;
         }
         if sel.selected {
-            let ((x, y), _, _) = overlay.bar();
+            let (x, y) = overlay.bar().origin;
             self.sprite(self.picture, x, y, chrome::bar(k, overlay.buttons, sel.hot, sel.focus, sel.pressed))?;
         } else if sel.loupe {
             let (px, py) = sel.cursor;

@@ -29,6 +29,28 @@ pub enum Key {
     Repeat,
 }
 
+/// Maps an X11/Wayland keysym to a capture-screen `Key`. `ctrl_only` is true when Control is
+/// held without Shift, Alt, or Super (for Ctrl+C copy).
+#[cfg(target_os = "linux")]
+pub fn from_keysym(sym: xkeysym::Keysym, ctrl_only: bool) -> Option<Key> {
+    use xkeysym::Keysym;
+    Some(match sym {
+        Keysym::Escape => Key::Escape,
+        Keysym::Return | Keysym::KP_Enter => Key::Enter,
+        Keysym::c | Keysym::C if ctrl_only => Key::Copy,
+        Keysym::space => Key::Space,
+        Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
+        Keysym::Left => Key::Left,
+        Keysym::Up => Key::Up,
+        Keysym::Right => Key::Right,
+        Keysym::Down => Key::Down,
+        Keysym::w | Keysym::W => Key::Snap,
+        Keysym::m | Keysym::M => Key::Magnifier,
+        Keysym::r | Keysym::R => Key::Repeat,
+        _ => return None,
+    })
+}
+
 /// Modifier keys held with a `Key`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mods {
@@ -595,7 +617,6 @@ mod tests {
         assert!(s.right_pressed);
         assert_eq!(s.right_up(), Response::Cancel);
     }
-
     #[cfg(windows)]
     #[test]
     fn lost_capture_clears_right_press() {
@@ -604,5 +625,20 @@ mod tests {
         s.lost_capture();
         assert!(!s.right_pressed);
         assert_eq!(s.right_up(), Response::Ignored);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn maps_linux_keysyms_consistently() {
+        use xkeysym::Keysym;
+        assert_eq!(from_keysym(Keysym::Escape, false), Some(Key::Escape));
+        assert_eq!(from_keysym(Keysym::KP_Enter, false), Some(Key::Enter));
+        assert_eq!(from_keysym(Keysym::ISO_Left_Tab, false), Some(Key::Tab));
+        assert_eq!(from_keysym(Keysym::c, true), Some(Key::Copy));
+        assert_eq!(from_keysym(Keysym::C, false), None);
+        assert_eq!(from_keysym(Keysym::W, false), Some(Key::Snap));
+        assert_eq!(from_keysym(Keysym::m, false), Some(Key::Magnifier));
+        assert_eq!(from_keysym(Keysym::r, false), Some(Key::Repeat));
+        assert_eq!(from_keysym(Keysym::a, false), None);
     }
 }

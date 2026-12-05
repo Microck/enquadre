@@ -4,15 +4,12 @@
 //! the current key can be pressed here too. Every change is saved at once; closing the window
 //! in any way keeps the defaults.
 
-use crate::editor_ui::{ACCENT, BG, BUTTON_BOTTOM, BUTTON_HOVER, BUTTON_PRESSED, BUTTON_TOP, EDGE, HOVER, PRESSED, QUIET, TEXT, UI_FONT, icon_svg};
+use crate::ui::{ACCENT, BG, CaptureShortcut, EDGE, HOVER, PRESSED, QUIET, TEXT, UI_FONT, icon_svg, primary_fill, switch};
 #[cfg(target_os = "linux")]
-use crate::editor_ui::{MONO_FONT, RAISED};
-use crate::settings_ui::{CaptureShortcut, switch};
+use crate::ui::{MONO_FONT, RAISED};
 use crate::settings;
 use gpui::prelude::*;
-use gpui::{
-    App, Bounds, Context, Entity, FontWeight, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba, size,
-};
+use gpui::{App, Bounds, Context, Entity, FontWeight, Window, div, px, rgb, rgba, size};
 
 const WIDTH: f32 = 400.;
 
@@ -90,11 +87,7 @@ fn button(id: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
         .font_weight(FontWeight::MEDIUM)
         .text_size(px(13.))
         .cursor_pointer()
-        .when(primary, |b| {
-            b.bg(linear_gradient(180., linear_color_stop(rgb(BUTTON_TOP), 0.), linear_color_stop(rgb(BUTTON_BOTTOM), 1.)))
-                .hover(|s| s.bg(rgb(BUTTON_HOVER)))
-                .active(|s| s.bg(rgb(BUTTON_PRESSED)))
-        })
+        .when(primary, primary_fill)
         .when(!primary, |b| b.hover(|s| s.bg(rgba(HOVER))).active(|s| s.bg(rgba(PRESSED))))
 }
 
@@ -248,7 +241,7 @@ pub fn run() {
     let height = if shortcuts == Shortcuts::Command { height + 70. } else { height };
     #[cfg(target_os = "macos")]
     let height = height + 70.;
-    crate::editor_ui::run_windowed(move |cx: &mut App| {
+    crate::ui::run_windowed(move |cx: &mut App| {
         #[cfg(target_os = "macos")]
         {
             crate::unix::apply_mac_activation_policy(crate::settings::load().dock_icon);

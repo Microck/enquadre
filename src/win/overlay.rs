@@ -79,22 +79,18 @@ impl Overlay {
         dpi.0.max(96) as f32 / 96.
     }
 
-    /// Action button rects, in overlay coordinates.
-    pub(super) fn buttons(&self) -> [RECT; Action::ALL.len()] {
-        let scale = self.bar_scale;
-        let top = self.actions.top + (chrome::BAR_PAD * scale).round() as i32;
-        chrome::button_spans(self.buttons).map(|(x, w)| {
-            let left = self.actions.left + (x * scale).round() as i32;
-            rect(left, top, (w * scale).round() as i32, (chrome::BUTTON_H * scale).round() as i32)
-        })
-    }
-
     /// The action button under `p`, while the bar shows.
-    pub(super) fn button_at(&self, p: Point) -> Option<usize> {
+    pub(super) fn button_at(&self, Point(x, y): Point) -> Option<usize> {
         if !self.sel.selected {
             return None;
         }
-        self.buttons().iter().position(|&r| contains(r, p))
+        chrome::BarLayout::at(
+            (self.actions.left, self.actions.top),
+            (self.actions.right - self.actions.left, self.actions.bottom - self.actions.top),
+            self.buttons,
+            self.bar_scale,
+        )
+        .button_at((x, y))
     }
 
     pub(super) fn selection(&self) -> RECT {
@@ -144,16 +140,14 @@ impl Overlay {
         let work = monitor_work_area(self.screen_at(end)).unwrap_or(self.desktop);
         let scale = self.scale_at(end);
         self.bar_scale = scale;
-        let (w, h) = chrome::bar_size(self.buttons);
-        let size = (((w * scale).ceil() as i32).min(work.right - work.left), (h * scale).ceil() as i32);
         let area = [
             work.left - self.desktop.left,
             work.top - self.desktop.top,
             work.right - self.desktop.left,
             work.bottom - self.desktop.top,
         ];
-        let (x, y) = chrome::place_bar(to_rect(r), size, (8. * scale).round() as i32, area);
-        self.actions = rect(x, y, size.0, size.1);
+        let layout = chrome::BarLayout::place(to_rect(r), area, self.buttons, scale);
+        self.actions = rect(layout.origin.0, layout.origin.1, layout.size.0, layout.size.1);
     }
 }
 
