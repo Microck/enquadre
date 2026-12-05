@@ -65,7 +65,7 @@ for _ in 0..<(600 * 400) { handoff.append(contentsOf: [80, 130, 180, 255]) }
 try input.fileHandleForWriting.write(contentsOf: handoff)
 try input.fileHandleForWriting.close()
 Thread.sleep(forTimeInterval: 2)
-try require(NSRunningApplication(processIdentifier: process.processIdentifier)?.activationPolicy == .regular, "shown editor has no Dock icon")
+try require(NSRunningApplication(processIdentifier: process.processIdentifier)?.activationPolicy == .accessory, "shown editor acquired a Dock icon with default settings")
 let window = try windows().first.map { $0 } ?? { throw NSError(domain: "no editor window", code: 1) }()
 let bounds = CGRect(dictionaryRepresentation: window[kCGWindowBounds as String] as! CFDictionary)!
 let center = CGPoint(x: bounds.midX, y: bounds.midY + 25)

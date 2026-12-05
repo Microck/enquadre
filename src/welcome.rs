@@ -249,11 +249,17 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let height = height + 70.;
     crate::editor_ui::run_windowed(move |cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        {
+            crate::unix::apply_mac_activation_policy(crate::settings::load().dock_icon);
+            crate::unix::observe_dock_icon_changes(crate::unix::sync_mac_child_dock_policy);
+        }
         let bounds = Bounds::centered(None, size(px(WIDTH), px(height)), cx);
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions { title: Some("Enquadre".into()), ..Default::default() }),
             is_resizable: false,
+            is_minimizable: !cfg!(target_os = "macos") || crate::settings::load().dock_icon,
             ..Default::default()
         };
         let _ = cx.open_window(options, |window, cx| {

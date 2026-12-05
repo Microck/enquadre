@@ -48,6 +48,8 @@ pub struct Settings {
     pub after: Option<String>,
     /// Show Windows tray notifications after a capture completes.
     pub notifications: bool,
+    /// macOS: show Enquadre in the Dock in addition to the menu bar.
+    pub dock_icon: bool,
     /// Wayland: the last region used and its output's name, for R (each capture there is a
     /// fresh process, so it can't stay in memory).
     pub region: Option<(String, [i32; 4])>,
@@ -143,6 +145,7 @@ impl Default for Settings {
             region: None,
             after: None,
             notifications: false,
+            dock_icon: false,
             quick_copy: Quick::Off,
             copy_shortcut: None,
             quick_save: Quick::Off,
@@ -218,6 +221,7 @@ fn parse(text: &str) -> Settings {
             "cursor" => settings.cursor = value == "on",
             "icon-only" => settings.icon_only = value == "on",
             "notifications" => settings.notifications = value == "on",
+            "dock-icon" => settings.dock_icon = value == "on",
             "quality" => {
                 if let Ok(q) = value.parse::<u8>() {
                     settings.quality = q.clamp(1, 100);
@@ -289,6 +293,7 @@ fn format(settings: &Settings) -> String {
     text += &format!("cursor {}\n", if settings.cursor { "on" } else { "off" });
     text += &format!("icon-only {}\n", if settings.icon_only { "on" } else { "off" });
     text += &format!("notifications {}\n", if settings.notifications { "on" } else { "off" });
+    text += &format!("dock-icon {}\n", if settings.dock_icon { "on" } else { "off" });
     text += &format!("quality {}\n", settings.quality);
     text += &format!("quick-copy {}\n", quick_name(settings.quick_copy));
     if let Some(keys) = &settings.copy_shortcut {
@@ -349,6 +354,7 @@ mod tests {
             region: Some(("DP-1".into(), [1, 2, 300, 400])),
             after: Some("curl -F file=@{file} https://example.com".into()),
             notifications: true,
+            dock_icon: true,
             quick_copy: Quick::Own,
             copy_shortcut: Some("shift+KeyC".into()),
             quick_save: Quick::Main,
@@ -384,6 +390,27 @@ mod tests {
         let formatted = format(&enabled);
         assert!(formatted.contains("notifications on\n"));
         assert!(parse(&formatted).notifications);
+    }
+
+    #[test]
+    fn dock_icon_defaults_to_off_when_missing() {
+        assert!(!Settings::default().dock_icon);
+        assert!(!parse("").dock_icon);
+        assert!(!parse("snap on\nquick-copy off\n").dock_icon);
+        assert!(format(&Settings::default()).contains("dock-icon off\n"));
+    }
+
+    #[test]
+    fn dock_icon_parses_on_and_off() {
+        assert!(parse("dock-icon on").dock_icon);
+        assert!(!parse("dock-icon off").dock_icon);
+        assert!(!parse("dock-icon on\ndock-icon off").dock_icon);
+        assert!(!parse("dock-icon yes").dock_icon);
+
+        let enabled = Settings { dock_icon: true, ..Settings::default() };
+        let formatted = format(&enabled);
+        assert!(formatted.contains("dock-icon on\n"));
+        assert!(parse(&formatted).dock_icon);
     }
 }
 
