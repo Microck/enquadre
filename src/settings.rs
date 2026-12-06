@@ -48,6 +48,8 @@ pub struct Settings {
     pub delay: u8,
     /// A command run after every copy or save (`after::run`).
     pub after: Option<String>,
+    /// Play a shutter sound on capture confirmation and a done sound after copy or save.
+    pub sound: bool,
     /// Show Windows tray notifications after a capture completes.
     pub notifications: bool,
     /// macOS: show Enquadre in the Dock in addition to the menu bar.
@@ -187,6 +189,7 @@ impl Default for Settings {
             editor: None,
             region: None,
             after: None,
+            sound: false,
             notifications: false,
             dock_icon: false,
             quick_copy: Quick::Off,
@@ -263,6 +266,7 @@ fn parse(text: &str) -> Settings {
             "magnifier" => settings.magnifier = value == "on",
             "cursor" => settings.cursor = value == "on",
             "icon-only" => settings.icon_only = value == "on",
+            "sound" => settings.sound = value == "on",
             "notifications" => settings.notifications = value == "on",
             "dock-icon" => settings.dock_icon = value == "on",
             "quality" => {
@@ -336,6 +340,7 @@ fn format(settings: &Settings) -> String {
     text += &format!("magnifier {}\n", if settings.magnifier { "on" } else { "off" });
     text += &format!("cursor {}\n", if settings.cursor { "on" } else { "off" });
     text += &format!("icon-only {}\n", if settings.icon_only { "on" } else { "off" });
+    text += &format!("sound {}\n", if settings.sound { "on" } else { "off" });
     text += &format!("notifications {}\n", if settings.notifications { "on" } else { "off" });
     text += &format!("dock-icon {}\n", if settings.dock_icon { "on" } else { "off" });
     text += &format!("quality {}\n", settings.quality);
@@ -399,6 +404,7 @@ mod tests {
             editor: Some("tool=4 color=ff3b30".into()),
             region: Some(("DP-1".into(), [1, 2, 300, 400])),
             after: Some("curl -F file=@{file} https://example.com".into()),
+            sound: true,
             notifications: true,
             dock_icon: true,
             quick_copy: Quick::Own,
@@ -415,6 +421,27 @@ mod tests {
         };
         assert_eq!(parse(&format(&settings)), settings);
         assert_eq!(parse("garbage\nsnap on"), Settings::default());
+    }
+
+    #[test]
+    fn sound_defaults_to_off_when_missing() {
+        assert!(!Settings::default().sound);
+        assert!(!parse("").sound);
+        assert!(!parse("snap on\nquick-copy off\n").sound);
+        assert!(format(&Settings::default()).contains("sound off\n"));
+    }
+
+    #[test]
+    fn sound_parses_on_and_off() {
+        assert!(parse("sound on").sound);
+        assert!(!parse("sound off").sound);
+        assert!(!parse("sound on\nsound off").sound);
+        assert!(!parse("sound yes").sound);
+
+        let enabled = Settings { sound: true, ..Settings::default() };
+        let formatted = format(&enabled);
+        assert!(formatted.contains("sound on\n"));
+        assert!(parse(&formatted).sound);
     }
 
     #[test]

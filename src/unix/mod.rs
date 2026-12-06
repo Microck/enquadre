@@ -132,6 +132,7 @@ pub fn run(launch: Launch) {
             let position = cursor();
             std::thread::spawn(move || {
                 capture::capture_native(trigger, position, guard, || {
+                    crate::sound::flush();
                     crate::debug::shutdown();
                     if let Some(mtm) = objc2::MainThreadMarker::new() {
                         NSApplication::sharedApplication(mtm).terminate(None);

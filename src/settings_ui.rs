@@ -27,7 +27,7 @@ const PAD: f32 = 14.;
 const WIDTH: f32 = 2. * COLUMN + GUTTER + 2. * PAD;
 // Fits both columns, including two Own quick-shortcut fields on the left and the PaddleOCR
 // download/status row under Text recognition on the right.
-const HEIGHT: f32 = 592.;
+const HEIGHT: f32 = 620.;
 
 enum UpdateStatus {
     Idle,
@@ -80,16 +80,22 @@ impl SettingsView {
     fn change(&mut self, edit: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let changed = settings::update(|saved| {
             let before_dock = saved.dock_icon;
+            let before_sound = saved.sound;
             edit(saved);
-            saved.dock_icon != before_dock
+            (saved.dock_icon != before_dock, !before_sound && saved.sound)
         });
         self.saved = settings::load();
-        #[cfg(target_os = "macos")]
-        if matches!(changed, Ok(true)) {
-            crate::unix::notify_dock_icon_changed();
+        if let Ok((dock_changed, sound_enabled)) = changed {
+            if sound_enabled {
+                crate::sound::play_now(crate::sound::Cue::Done);
+            }
+            #[cfg(target_os = "macos")]
+            if dock_changed {
+                crate::unix::notify_dock_icon_changed();
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = dock_changed;
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = changed;
         cx.notify();
     }
 
@@ -597,7 +603,7 @@ impl Render for SettingsView {
                     .flex_col()
                     .gap(px(6.))
                     .px(px(10.))
-                    .when(cfg!(windows), |d| d.pb(px(4.)))
+                    .pb(px(4.))
                     .child(
                         div()
                             .id("command")
@@ -645,6 +651,13 @@ impl Render for SettingsView {
                             .child(self.command_problem.unwrap_or("Runs after every copy or save. {file} is the image; a link it prints is copied.")),
                     ),
             )
+            .child(self.toggle(
+                "sound",
+                "Capture sounds",
+                s.sound,
+                |s| s.sound = !s.sound,
+                cx,
+            ))
             .when(cfg!(windows), |section| {
                 section.child(self.toggle(
                     "notifications",

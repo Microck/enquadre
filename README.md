@@ -96,6 +96,6 @@ use `--profile dist` for release sizing. windows needs the msvc toolchain and wi
 
 ## credits and license
 
-editor layout inspired by [edit.here](https://github.com/opencoredev/edit.here) (mit). icons from [hugeicons](https://hugeicons.com) free icons (mit); inter and [ioskeley mono](https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0) fonts under the sil open font license.
+editor layout inspired by [edit.here](https://github.com/opencoredev/edit.here) (mit). icons from [hugeicons](https://hugeicons.com) free icons (mit); capture sounds from [cuelume](https://github.com/danielwh2/cuelume) (mit); inter and [ioskeley mono](https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0) fonts under the sil open font license.
 
 copyright (c) 2026 Microck. licensed under the [GNU Affero General Public License, version 3 only](LICENSE). third-party components keep their own licenses.

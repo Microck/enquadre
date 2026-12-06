@@ -83,7 +83,7 @@ flatpak build-init --arch="$arch" flatpak-app "$app_id" "$runtime" "$runtime" "$
 install -Dm755 "$stage/Enquadre" flatpak-app/files/bin/Enquadre
 cp -a "$stage/share/." flatpak-app/files/share/
 install -Dm644 "$stage/LICENSE" "flatpak-app/files/share/licenses/$app_id/LICENSE"
-flatpak build-finish --command=Enquadre --share=ipc --socket=wayland --socket=fallback-x11 --device=dri \
+flatpak build-finish --command=Enquadre --share=ipc --socket=wayland --socket=fallback-x11 --socket=pulseaudio --device=dri \
   --talk-name=org.kde.StatusNotifierWatcher --talk-name=org.freedesktop.Notifications \
   --talk-name=org.freedesktop.FileManager1 --filesystem=xdg-pictures \
   --filesystem=xdg-config/autostart:create flatpak-app

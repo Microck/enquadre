@@ -567,22 +567,24 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
     if !matches!(app.outcome, Some(Some(Outcome::Edit(..)))) {
         drop(editor.take());
     }
-    match app.outcome.take().flatten() {
-        None => {}
-        Some(Outcome::Copy(image)) => super::unix::copy_and_hold(super::unix::Clip::Image(image)),
-        Some(Outcome::Save(image)) => {
-            if settings::load().ask_save {
-                super::unix::hand_to("--save", image, (0, 0));
-            } else {
-                super::unix::direct_save(image);
+    if let Some(outcome) = app.outcome.take().flatten() {
+        crate::sound::play(crate::sound::Cue::Shutter);
+        match outcome {
+            Outcome::Copy(image) => super::unix::copy_and_hold(super::unix::Clip::Image(image)),
+            Outcome::Save(image) => {
+                if settings::load().ask_save {
+                    super::unix::hand_to("--save", image, (0, 0));
+                } else {
+                    super::unix::direct_save(image);
+                }
             }
-        }
-        Some(Outcome::Edit(image, anchor)) => {
-            if let Some(editor) = editor {
-                editor.send(image, anchor);
+            Outcome::Edit(image, anchor) => {
+                if let Some(editor) = editor {
+                    editor.send(image, anchor);
+                }
             }
+            Outcome::Quick(image, quick) => super::unix::quick_finish(image, quick),
         }
-        Some(Outcome::Quick(image, quick)) => super::unix::quick_finish(image, quick),
     }
     Ok(())
 }

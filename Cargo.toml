@@ -88,7 +88,7 @@ xcap = "0.9"
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit"] }
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSColorSpace", "NSCursor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSPanel", "NSRunningApplication", "NSResponder", "NSScreen", "NSTrackingArea", "NSView", "NSWindow", "objc2-core-graphics", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSColorSpace", "NSCursor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSPanel", "NSRunningApplication", "NSResponder", "NSScreen", "NSSound", "NSTrackingArea", "NSView", "NSWindow", "objc2-core-graphics", "objc2-quartz-core"] }
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "CFData"] }
 objc2-core-graphics = { version = "0.3", features = ["CGColor", "CGColorSpace", "CGDataProvider", "CGImage", "CGWindow"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }

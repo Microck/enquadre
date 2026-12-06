@@ -55,7 +55,7 @@ fn main() {
             // Only editor processes need the graphics and text stacks. The tray loads WinHTTP
             // on its first network request. Let the Windows loader resolve these on first use.
             println!("cargo:rustc-link-lib=delayimp");
-            for dll in ["d3d11", "dcomp", "dwrite", "dxgi", "icuuc", "winhttp"] {
+            for dll in ["d3d11", "dcomp", "dwrite", "dxgi", "icuuc", "winhttp", "winmm"] {
                 println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}.dll");
             }
         }

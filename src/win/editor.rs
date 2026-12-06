@@ -138,6 +138,7 @@ pub(super) fn open_editor(image: RgbaImage, name: String, anchor: POINT, cx: &mu
         if let editor_ui::Output::Save { format, ask: false } = output {
             return match save_to_folder_result(&image, format) {
                 Ok(path) => {
+                    crate::sound::play(crate::sound::Cue::Done);
                     after_capture(image, Some(path));
                     true
                 }
@@ -160,7 +161,13 @@ pub(super) fn open_editor(image: RgbaImage, name: String, anchor: POINT, cx: &mu
         let hooks = editor_ui::Hooks {
             output: on_output,
             paste: std::rc::Rc::new(|_| pixels::paste(null_mut())),
-            copy_text: std::rc::Rc::new(move |text, _| pixels::copy_text(owner, &text)),
+            copy_text: std::rc::Rc::new(move |text, _| {
+                let copied = pixels::copy_text(owner, &text);
+                if copied {
+                    crate::sound::play(crate::sound::Cue::Done);
+                }
+                copied
+            }),
             store_prefs: std::rc::Rc::new(|line| {
                 let _ = settings::update(|saved| saved.editor = Some(line));
             }),
@@ -272,6 +279,7 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<Handoff>) {
                                 editor_ui::Output::Copy => copy(owner, &image).then_some(None),
                             };
                             if let Some(saved) = done {
+                                crate::sound::play(crate::sound::Cue::Done);
                                 after_capture(image, saved);
                             }
                         }

@@ -54,6 +54,7 @@ pub(super) fn on_copy(clip: Clip, quick: bool) {
         return;
     }
     if let Some(image) = image {
+        crate::sound::play(crate::sound::Cue::Done);
         if quick {
             notify(&format!("Copied {} × {}", image.width(), image.height()));
         }

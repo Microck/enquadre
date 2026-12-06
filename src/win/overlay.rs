@@ -421,12 +421,14 @@ fn quick_action(hwnd: HWND) {
     }) else {
         return;
     };
+    crate::sound::play(crate::sound::Cue::Shutter);
     let copied = quick.copy && copy(hwnd, &image);
     let saved = if quick.save { quick_save(hwnd, &image) } else { None };
     if !copied && saved.is_none() {
         return;
     }
     close(hwnd, true);
+    crate::sound::play(crate::sound::Cue::Done);
     let name = |path: &PathBuf| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     match &saved {
         Some(path) if copied => notify_saved(&format!("Copied and saved {}", name(path)), path),
@@ -449,6 +451,7 @@ pub(super) fn selection_action(hwnd: HWND, action: Action) {
         let mut app = app.borrow_mut();
         app.last_region = app.overlay.as_ref().map(|o| (o.desktop, o.selection()));
     });
+    crate::sound::play(crate::sound::Cue::Shutter);
     if action == Action::Edit {
         let previous = APP.with(|app| app.borrow().previous);
         if send_to_editor(image, crate::protocol::CAPTURE, anchor, previous) {
@@ -475,6 +478,7 @@ pub(super) fn selection_action(hwnd: HWND, action: Action) {
         };
         if let Some((message, saved)) = done {
             close(hwnd, true);
+            crate::sound::play(crate::sound::Cue::Done);
             match &saved {
                 Some(path) => notify_saved(&message, path),
                 None => notify(&message),

@@ -199,6 +199,9 @@ fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor
     if !matches!(outcome, Outcome::Edit(..)) {
         drop(editor.take());
     }
+    if !matches!(outcome, Outcome::Cancel) {
+        crate::sound::play(crate::sound::Cue::Shutter);
+    }
     match outcome {
         Outcome::Cancel => {}
         Outcome::Copy(image, _) => on_copy(Clip::Image(image), false),
@@ -320,6 +323,7 @@ fn quick_save(image: &RgbaImage) -> Result<PathBuf, String> {
 pub(crate) fn direct_save(image: RgbaImage) {
     match save_to_folder(&image, Format::Png) {
         Ok(path) => {
+            crate::sound::play(crate::sound::Cue::Done);
             notify(&format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
             if reports_to_tray() {
                 report(Report::Saved(path.to_string_lossy().into_owned()));
@@ -377,6 +381,7 @@ pub(crate) fn quick_finish(image: RgbaImage, quick: settings::QuickActions) {
         return deliver_copy(Clip::Image(image), true);
     }
     if let Some(path) = saved {
+        crate::sound::play(crate::sound::Cue::Done);
         if reports_to_tray() {
             report(Report::Saved(path.to_string_lossy().into_owned()));
         } else {

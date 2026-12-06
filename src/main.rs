@@ -20,6 +20,7 @@ mod selector;
 mod settings;
 mod settings_ui;
 mod shortcuts;
+mod sound;
 mod ui;
 mod update;
 mod welcome;
@@ -128,6 +129,7 @@ fn main() {
         None if role == "settings" => settings_ui::run(),
         None => welcome::run(),
     }
+    sound::flush();
 }
 
 /// macOS and Linux: the same roles as Windows plus the capture screen as its own GPUI process
@@ -190,4 +192,5 @@ fn main() {
             editor_ui::preview(image, protocol::file_name(std::path::Path::new(&input)), output.into());
         }
     }
+    sound::flush();
 }

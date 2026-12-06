@@ -125,6 +125,7 @@ fn hooks() -> editor_ui::Hooks {
             }
             editor_ui::Output::Save { format, ask: false } => match save_to_folder(&image, format) {
                 Ok(path) => {
+                    crate::sound::play(crate::sound::Cue::Done);
                     if reports_to_tray() {
                         report(Report::Saved(path.to_string_lossy().into_owned()));
                     } else {
@@ -160,7 +161,13 @@ fn hooks() -> editor_ui::Hooks {
 /// else to GPUI's clipboard and, for images, running the after-capture command off the UI thread.
 fn copy_from_child(clip: Clip, cx: &mut gpui::App) -> bool {
     if reports_to_tray() {
+        let is_text = matches!(clip, Clip::Text(_));
         copy_and_hold(clip);
+        // Image copies report to the tray's `on_copy`, which plays Done once it lands on the
+        // clipboard; text copies (OCR) use `apply_clip`, so play Done here.
+        if is_text {
+            crate::sound::play(crate::sound::Cue::Done);
+        }
         return true;
     }
     let (item, image) = match clip {
@@ -176,6 +183,7 @@ fn copy_from_child(clip: Clip, cx: &mut gpui::App) -> bool {
     };
     let generation = STANDALONE_AFTER.next_generation();
     cx.write_to_clipboard(item);
+    crate::sound::play(crate::sound::Cue::Done);
     if let Some(image) = image {
         standalone_after_capture(cx, Some(generation), move |command| {
             crate::after::run_on_image(command, &image)
@@ -200,6 +208,7 @@ fn save_with_dialog(
         let saved = match answer.await {
             Ok(Ok(Some(path))) => match render::save(&image, &path, format, settings::load().quality) {
                 Ok(()) => {
+                    crate::sound::play(crate::sound::Cue::Done);
                     settings::saved(&path);
                     if reports_to_tray() {
                         report(Report::Saved(path.to_string_lossy().into_owned()));
@@ -445,6 +454,7 @@ pub(super) fn run_save() {
                     |link| copy_and_hold(Clip::Text(link.to_owned())),
                 );
             }
+            crate::sound::flush();
             crate::debug::shutdown();
             std::process::exit(0)
         });
