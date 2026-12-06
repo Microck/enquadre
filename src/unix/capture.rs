@@ -204,7 +204,9 @@ fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor
     }
     match outcome {
         Outcome::Cancel => {}
-        Outcome::Copy(image, _) => on_copy(Clip::Image(image), false),
+        Outcome::Copy(image, _) => {
+            on_copy(Clip::Image(image), false);
+        }
         Outcome::Quick(image, _, quick) => quick_finish(image, quick),
         Outcome::Save(image, _) => {
             if settings::load().ask_save {
@@ -266,6 +268,20 @@ pub(super) fn after_capture(
     }
 }
 
+/// A notification confirming a copy or save. On Linux it follows the notifications setting, as
+/// the tray balloons do on Windows; errors go through `notify` and always show.
+pub(crate) fn notify_done(message: &str) {
+    if confirms(&settings::load()) {
+        notify(message);
+    }
+}
+
+/// Whether copies and saves are confirmed with a notification. macOS keeps them on, since it has
+/// no setting for them.
+fn confirms(settings: &settings::Settings) -> bool {
+    !cfg!(target_os = "linux") || settings.notifications
+}
+
 /// A short system notification: Notification Center on macOS, the desktop's notification
 /// daemon (notify-send) on Linux. Best effort: without one, the message goes to stderr only.
 pub(crate) fn notify(message: &str) {
@@ -323,11 +339,9 @@ fn quick_save(image: &RgbaImage) -> Result<PathBuf, String> {
 pub(crate) fn direct_save(image: RgbaImage) {
     match save_to_folder(&image, Format::Png) {
         Ok(path) => {
-            crate::sound::play(crate::sound::Cue::Done);
-            notify(&format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
-            if reports_to_tray() {
-                report(Report::Saved(path.to_string_lossy().into_owned()));
-            } else {
+            notify_done(&format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
+            report_saved(&path);
+            if !reports_to_tray() {
                 after_capture(
                     |command| crate::after::run(command, &path),
                     |link| copy_and_hold(Clip::Text(link.to_owned())),
@@ -336,6 +350,15 @@ pub(crate) fn direct_save(image: RgbaImage) {
         }
         Err(error) => notify(&format!("Could not save the capture. {error}")),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn copy_and_save_confirmations_follow_the_notifications_setting_on_linux() {
+    let off = settings::Settings { notifications: false, ..settings::Settings::default() };
+    let on = settings::Settings { notifications: true, ..settings::Settings::default() };
+    assert!(confirms(&on));
+    assert_eq!(confirms(&off), !cfg!(target_os = "linux"));
 }
 
 #[cfg(test)]
@@ -375,16 +398,15 @@ pub(crate) fn quick_finish(image: RgbaImage, quick: settings::QuickActions) {
         None
     };
     if let Some(path) = &saved {
-        notify(&format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
+        notify_done(&format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
     }
     if quick.copy {
-        return deliver_copy(Clip::Image(image), true);
+        deliver_copy(Clip::Image(image), true);
+        return;
     }
     if let Some(path) = saved {
-        crate::sound::play(crate::sound::Cue::Done);
-        if reports_to_tray() {
-            report(Report::Saved(path.to_string_lossy().into_owned()));
-        } else {
+        report_saved(&path);
+        if !reports_to_tray() {
             after_capture(|command| crate::after::run(command, &path), |link| copy_and_hold(Clip::Text(link.to_owned())));
         }
     }

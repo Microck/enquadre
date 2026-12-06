@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On Linux, the Copied and Saved notifications follow the Notifications setting, which is off by default, as on Windows. Errors still show.
+
 ### 0.1.14
 
 - On macOS, enquadre now hides its Dock icon by default and lives in the menu bar. Turn on Show Dock icon in Settings or the menu bar menu to keep it in the Dock.

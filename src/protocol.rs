@@ -144,11 +144,14 @@ pub enum Report {
     QuickCopy(RgbaImage),
     /// The capture screen has closed; another capture may start even if the editor stays open.
     SelectionFinished,
+    /// A capture region was confirmed (plays the shutter cue on the tray's sound worker so
+    /// the following copy or save completion stays ordered after it).
+    Shutter,
     /// The selection that was used, for R on the next capture.
     Region(Rect),
-    /// Put this text on the clipboard (from text recognition).
+    /// Put this text on the clipboard (from text recognition; never used for after-capture links).
     Text(String),
-    /// An image was saved here (for the after-capture command).
+    /// An image was saved here (plays Done on the tray and runs the after-capture command).
     Saved(String),
 }
 
@@ -160,6 +163,7 @@ impl Report {
                 put_image(out, image)?;
             }
             Report::SelectionFinished => out.write_all(b"F")?,
+            Report::Shutter => out.write_all(b"S")?,
             Report::Region(rect) => {
                 let mut bytes = vec![b'R'];
                 rect.iter().for_each(|&v| put_i32(&mut bytes, v));
@@ -182,6 +186,7 @@ impl Report {
             b'C' => get_image(input).ok().map(Report::Copy),
             b'Q' => get_image(input).ok().map(Report::QuickCopy),
             b'F' => Some(Report::SelectionFinished),
+            b'S' => Some(Report::Shutter),
             b'R' => {
                 let mut rect = [0; 4];
                 for v in &mut rect {
@@ -210,6 +215,7 @@ mod tests {
         Report::Saved("/tmp/a b.png".into()).write(&mut bytes).unwrap();
         Report::QuickCopy(image.clone()).write(&mut bytes).unwrap();
         Report::SelectionFinished.write(&mut bytes).unwrap();
+        Report::Shutter.write(&mut bytes).unwrap();
         let mut input = bytes.as_slice();
         let handoff = Handoff::read(&mut input).unwrap();
         assert_eq!((handoff.anchor, handoff.previous, handoff.name.as_str(), handoff.image), ((5, -6), 42, "shot.png", image.clone()));
@@ -218,6 +224,7 @@ mod tests {
         assert!(matches!(Report::read(&mut input), Some(Report::Saved(p)) if p == "/tmp/a b.png"));
         assert!(matches!(Report::read(&mut input), Some(Report::QuickCopy(c)) if c == image));
         assert!(matches!(Report::read(&mut input), Some(Report::SelectionFinished)));
+        assert!(matches!(Report::read(&mut input), Some(Report::Shutter)));
         assert!(Report::read(&mut input).is_none());
     }
 

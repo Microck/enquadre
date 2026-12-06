@@ -568,7 +568,7 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
         drop(editor.take());
     }
     if let Some(outcome) = app.outcome.take().flatten() {
-        crate::sound::play(crate::sound::Cue::Shutter);
+        super::unix::play_shutter();
         match outcome {
             Outcome::Copy(image) => super::unix::copy_and_hold(super::unix::Clip::Image(image)),
             Outcome::Save(image) => {

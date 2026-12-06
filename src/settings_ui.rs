@@ -25,9 +25,9 @@ const COLUMN: f32 = 420.;
 const GUTTER: f32 = 24.;
 const PAD: f32 = 14.;
 const WIDTH: f32 = 2. * COLUMN + GUTTER + 2. * PAD;
-// Fits both columns, including two Own quick-shortcut fields on the left and the PaddleOCR
-// download/status row under Text recognition on the right.
-const HEIGHT: f32 = 620.;
+// Fits both columns, including two Own quick-shortcut fields on the left and Capture sounds,
+// Notifications (or Dock icon on macOS), and the PaddleOCR status row on the right.
+const HEIGHT: f32 = 660.;
 
 enum UpdateStatus {
     Idle,
@@ -658,10 +658,10 @@ impl Render for SettingsView {
                 |s| s.sound = !s.sound,
                 cx,
             ))
-            .when(cfg!(windows), |section| {
+            .when(cfg!(any(windows, target_os = "linux")), |section| {
                 section.child(self.toggle(
                     "notifications",
-                    "Tray notifications",
+                    if cfg!(windows) { "Tray notifications" } else { "Notifications" },
                     notifications,
                     |s| s.notifications = !s.notifications,
                     cx,

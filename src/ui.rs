@@ -86,6 +86,13 @@ pub(crate) fn run(start: impl FnOnce(&mut App) + 'static) {
                 .expect("bundled fonts are valid");
         }
         start(cx);
+        // On macOS, GPUI quits through `NSApplication terminate:`, which exits without
+        // returning from `Application::run`. Flush here so queued audio drains before exit.
+        cx.on_app_quit(|_| {
+            crate::sound::flush();
+            async {}
+        })
+        .detach();
     });
 }
 

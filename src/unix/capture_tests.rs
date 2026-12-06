@@ -98,7 +98,9 @@ fn dedicated_report_pipe_ignores_child_stdout_output() {
         init_report_writer();
         assert!(reports_to_tray());
         report(Report::SelectionFinished);
-        report(Report::Text("ok".into()));
+        play_shutter();
+        assert!(clipboard::deliver_copy(Clip::Text("ok".into()), false));
+        report_saved(Path::new("/tmp/shot.png"));
         return;
     }
     let (mut reader, writer) = std::io::pipe().unwrap();
@@ -117,7 +119,9 @@ fn dedicated_report_pipe_ignores_child_stdout_output() {
     drop(writer);
 
     assert!(matches!(Report::read(&mut reader), Some(Report::SelectionFinished)));
+    assert!(matches!(Report::read(&mut reader), Some(Report::Shutter)));
     assert!(matches!(Report::read(&mut reader), Some(Report::Text(ref t)) if t == "ok"));
+    assert!(matches!(Report::read(&mut reader), Some(Report::Saved(ref p)) if p == "/tmp/shot.png"));
     assert!(Report::read(&mut reader).is_none());
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
@@ -303,6 +307,31 @@ fn standalone_after_reports_command_error_without_delivering_link() {
     assert_eq!(after.take_if_current(generation, &pending_link), None);
     assert_eq!(after.finish_all(), None);
     assert_eq!(*errors.lock().unwrap(), vec!["upload failed".to_owned()]);
+}
+
+#[test]
+fn deliver_copy_returns_false_when_report_pipe_is_closed() {
+    if std::env::var_os("ENQUADRE_TEST_BROKEN_REPORT_PIPE").is_some() {
+        init_report_writer();
+        assert!(reports_to_tray());
+        assert!(!clipboard::deliver_copy(Clip::Text("ocr".into()), false));
+        return;
+    }
+    let (reader, writer) = std::io::pipe().unwrap();
+    // Close the read end before the child writes so send_report fails with EPIPE.
+    drop(reader);
+    let report_fd = writer.as_raw_fd();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "unix::capture_tests::deliver_copy_returns_false_when_report_pipe_is_closed",
+        ])
+        .env("ENQUADRE_TEST_BROKEN_REPORT_PIPE", "1");
+    unsafe { inherit_report_fd(&mut command, report_fd) };
+    let mut child = command.spawn().unwrap();
+    drop(writer);
+    assert!(child.wait().unwrap().success());
 }
 
 #[cfg(target_os = "linux")]

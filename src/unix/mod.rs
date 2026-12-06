@@ -48,7 +48,7 @@ mod tray;
 #[cfg(test)]
 mod capture_tests;
 
-pub(crate) use capture::{direct_save, notify, quick_finish};
+pub(crate) use capture::{direct_save, notify, notify_done, quick_finish};
 #[cfg(target_os = "linux")]
 pub(crate) use capture::selection_finished;
 pub(crate) use clipboard::{Clip, copy_and_hold};
@@ -415,8 +415,26 @@ pub(crate) fn reports_to_tray() -> bool {
     REPORT_WRITER.get().is_some()
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn report(message: Report) {
     let _ = send_report(message);
+}
+
+/// Plays the shutter cue, routing through the tray when this process reports to it so one
+/// sound worker orders the shutter and any following copy or save cue.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn play_shutter() {
+    if !reports_to_tray() || send_report(Report::Shutter).is_err() {
+        crate::sound::play(crate::sound::Cue::Shutter);
+    }
+}
+
+/// Reports a saved file to the tray (which plays Done and runs any after-capture command),
+/// falling back to local playback when running standalone or if the report pipe is closed.
+pub(super) fn report_saved(path: &Path) {
+    if !reports_to_tray() || send_report(Report::Saved(path.to_string_lossy().into_owned())).is_err() {
+        crate::sound::play(crate::sound::Cue::Done);
+    }
 }
 
 fn send_report(message: Report) -> std::io::Result<()> {
@@ -488,13 +506,29 @@ fn listen(
             while let Some(message) = Report::read(&mut reports) {
                 match message {
                     Report::SelectionFinished => release_capture(id),
-                    Report::Copy(image) => on_copy(Clip::Image(image), false),
-                    Report::QuickCopy(image) => on_copy(Clip::Image(image), true),
-                    Report::Text(text) => apply_clip(Clip::Text(text)),
-                    Report::Saved(path) => after_capture(
-                        |command| crate::after::run(command, Path::new(&path)),
-                        |link| apply_clip(Clip::Text(link.to_owned())),
-                    ),
+                    Report::Shutter => crate::sound::play(crate::sound::Cue::Shutter),
+                    Report::Copy(image) => {
+                        on_copy(Clip::Image(image), false);
+                    }
+                    Report::QuickCopy(image) => {
+                        on_copy(Clip::Image(image), true);
+                    }
+                    // `Report::Text` is only sent for editor OCR copies; after-capture links call
+                    // `apply_clip` directly so they never trigger a second completion cue.
+                    Report::Text(text) => {
+                        if apply_clip(Clip::Text(text)) {
+                            crate::sound::play(crate::sound::Cue::Done);
+                        }
+                    }
+                    Report::Saved(path) => {
+                        crate::sound::play(crate::sound::Cue::Done);
+                        after_capture(
+                            |command| crate::after::run(command, Path::new(&path)),
+                            |link| {
+                                apply_clip(Clip::Text(link.to_owned()));
+                            },
+                        );
+                    }
                     Report::Region(rect) => {
                         if let Some(name) = &monitor {
                             state().lock().unwrap().last.insert(name.clone(), rect);

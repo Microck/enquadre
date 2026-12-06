@@ -50,7 +50,7 @@ pub struct Settings {
     pub after: Option<String>,
     /// Play a shutter sound on capture confirmation and a done sound after copy or save.
     pub sound: bool,
-    /// Show Windows tray notifications after a capture completes.
+    /// Confirm copies and saves with a notification (Windows tray, Linux desktop). Errors always show.
     pub notifications: bool,
     /// macOS: show Enquadre in the Dock in addition to the menu bar.
     pub dock_icon: bool,

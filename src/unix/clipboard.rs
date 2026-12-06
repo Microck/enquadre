@@ -36,33 +36,38 @@ pub(super) fn set_clip(clip: Clip) -> Result<(), arboard::Error> {
     Ok(())
 }
 
-pub(super) fn apply_clip(clip: Clip) {
+pub(super) fn apply_clip(clip: Clip) -> bool {
     if let Err(error) = set_clip(clip) {
         notify(&format!("Could not copy to the clipboard. {error}"));
+        return false;
     }
+    true
 }
 
 /// The owner's copy: sets it, then runs the after-capture command on an image (a link it prints
 /// replaces the image).
-pub(super) fn on_copy(clip: Clip, quick: bool) {
+pub(super) fn on_copy(clip: Clip, quick: bool) -> bool {
     let image = match &clip {
         Clip::Image(image) => Some(image.clone()),
         Clip::Text(_) => None,
     };
     if let Err(error) = set_clip(clip) {
         notify(&format!("Could not copy to the clipboard. {error}"));
-        return;
+        return false;
     }
     if let Some(image) = image {
         crate::sound::play(crate::sound::Cue::Done);
         if quick {
-            notify(&format!("Copied {} × {}", image.width(), image.height()));
+            notify_done(&format!("Copied {} × {}", image.width(), image.height()));
         }
         after_capture(
             |command| crate::after::run_on_image(command, &image),
-            |link| apply_clip(Clip::Text(link.to_owned())),
+            |link| {
+                apply_clip(Clip::Text(link.to_owned()));
+            },
         );
     }
+    true
 }
 
 /// Copies from a process about to exit (the Wayland capture screen, the save dialog): through
@@ -72,7 +77,7 @@ pub(crate) fn copy_and_hold(clip: Clip) {
     deliver_copy(clip, false);
 }
 
-pub(super) fn deliver_copy(clip: Clip, quick: bool) {
+pub(super) fn deliver_copy(clip: Clip, quick: bool) -> bool {
     if reports_to_tray() {
         let message = match clip {
             Clip::Image(image) if quick => Report::QuickCopy(image),
@@ -81,13 +86,15 @@ pub(super) fn deliver_copy(clip: Clip, quick: bool) {
         };
         if let Err(error) = send_report(message) {
             notify(&format!("Could not copy to the tray's clipboard. {error}"));
+            return false;
         }
-        return;
+        return true;
     }
-    on_copy(clip, quick);
+    let copied = on_copy(clip, quick);
     if !state().lock().unwrap().tray {
         hold_clipboard();
     }
+    copied
 }
 
 /// Linux: keeps the last copy available until another app owns the clipboard. macOS keeps
