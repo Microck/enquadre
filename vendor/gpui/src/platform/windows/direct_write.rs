@@ -45,7 +45,10 @@ struct DirectWriteComponent {
     builder: IDWriteFontSetBuilder1,
     text_renderer: Arc<TextRendererWrapper>,
 
-    gpu_state: GPUState,
+    devices: DirectXDevices,
+    // Ordinary glyphs use DirectWrite's CPU alpha rasterizer. Allocate the extra shaders
+    // and blend resources only when a color glyph actually needs GPU composition.
+    gpu_state: OnceCell<GPUState>,
 }
 
 struct GPUState {
@@ -90,15 +93,14 @@ impl DirectWriteComponent {
             let locale = String::from_utf16_lossy(&locale_vec);
             let text_renderer = Arc::new(TextRendererWrapper::new(&locale));
 
-            let gpu_state = GPUState::new(directx_devices)?;
-
             Ok(DirectWriteComponent {
                 locale,
                 factory,
                 in_memory_loader,
                 builder,
                 text_renderer,
-                gpu_state,
+                devices: directx_devices.clone(),
+                gpu_state: OnceCell::new(),
             })
         }
     }
@@ -845,6 +847,9 @@ impl DirectWriteState {
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<Vec<u8>> {
+        let gpu_state = self.components.gpu_state.get_or_try_init(|| {
+            GPUState::new(&self.components.devices)
+        })?;
         let bitmap_size = glyph_bounds.size;
         let subpixel_shift = params
             .subpixel_variant
@@ -939,7 +944,7 @@ impl DirectWriteState {
                     };
                     let bounds = bounds(point(color_bounds.left, color_bounds.top), color_size);
                     glyph_layers.push(GlyphLayerTexture::new(
-                        &self.components.gpu_state,
+                        gpu_state,
                         run_color,
                         bounds,
                         &alpha_data,
@@ -955,7 +960,6 @@ impl DirectWriteState {
             }
         }
 
-        let gpu_state = &self.components.gpu_state;
         let params_buffer = {
             let desc = D3D11_BUFFER_DESC {
                 ByteWidth: std::mem::size_of::<GlyphLayerTextureParams>() as u32,
@@ -1210,9 +1214,13 @@ impl DirectWriteState {
     }
 
     fn handle_gpu_lost(&mut self, directx_devices: &DirectXDevices) {
+        self.components.devices = directx_devices.clone();
+        if self.components.gpu_state.take().is_none() {
+            return;
+        }
         try_to_recover_from_device_lost(
             || GPUState::new(directx_devices).context("Recreating GPU state for DirectWrite"),
-            |gpu_state| self.components.gpu_state = gpu_state,
+            |gpu_state| self.components.gpu_state = OnceCell::with_value(gpu_state),
             || {
                 log::error!(
                     "Failed to recreate GPU state for DirectWrite after multiple attempts."

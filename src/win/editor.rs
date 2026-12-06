@@ -23,8 +23,8 @@ pub(super) fn queue_editor(command: EditorCommand) -> bool {
     })
 }
 
-/// Starts an editor process that waits for an image on stdin, and lets it take the foreground
-/// when its window opens (the tray owns the foreground while the capture screen is up).
+/// Starts a child app. A waiting editor receives foreground permission at image handoff;
+/// file and settings windows need permission immediately.
 pub(super) fn spawn_editor(arg: &std::ffi::OsStr) -> Option<std::process::Child> {
     let exe = std::env::current_exe().ok()?;
     let child = std::process::Command::new(exe)
@@ -32,8 +32,10 @@ pub(super) fn spawn_editor(arg: &std::ffi::OsStr) -> Option<std::process::Child>
         .stdin(std::process::Stdio::piped())
         .spawn()
         .ok()?;
-    unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
+    if arg != "--editor" {
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
+        }
     }
     Some(child)
 }
@@ -44,15 +46,19 @@ pub(super) fn spawn_editor(arg: &std::ffi::OsStr) -> Option<std::process::Child>
 pub(super) fn prestart_editor() {
     if APP.with(|app| app.borrow().editor.is_none()) {
         crate::debug::mark("win.prestart_editor");
-        let child = spawn_editor("--editor".as_ref());
-        APP.with(|app| app.borrow_mut().editor = child);
+        // Process creation can stall on a cold executable. Keep it off the overlay's message
+        // thread. Dropping the handle discards the child once launch completes, closing its stdin.
+        let launch = std::thread::spawn(|| spawn_editor("--editor".as_ref()));
+        APP.with(|app| app.borrow_mut().editor = Some(launch));
     }
 }
 
 /// Hands `image` to the prestarted editor, or a new one.
 pub(super) fn send_to_editor(image: RgbaImage, name: &str, anchor: POINT, previous: HWND) -> bool {
     let (w, h) = image.dimensions();
-    let prestarted = APP.with(|app| app.borrow_mut().editor.take());
+    let prestarted = APP
+        .with(|app| app.borrow_mut().editor.take())
+        .and_then(|pending| pending.join().ok().flatten());
     let was_prestarted = prestarted.is_some();
     let child = prestarted.or_else(|| spawn_editor("--editor".as_ref()));
     let Some(mut child) = child else {

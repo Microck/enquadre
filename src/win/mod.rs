@@ -73,8 +73,8 @@ struct App {
     /// Editor process only: the window to give focus back to when the editor closes.
     editor_previous: Option<HWND>,
     editor_commands: Option<async_channel::Sender<EditorCommand>>,
-    /// Tray process only: an editor process started with the capture screen, waiting on stdin.
-    editor: Option<std::process::Child>,
+    /// Tray process only: the editor launch result, waiting for a selection or cancellation.
+    editor: Option<std::thread::JoinHandle<Option<std::process::Child>>>,
     /// The last selection used, with the desktop it was on, for R on the next capture.
     last_region: Option<(RECT, RECT)>,
     shortcut: Option<(u32, u32)>,

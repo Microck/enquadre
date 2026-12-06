@@ -3,18 +3,18 @@ use std::{borrow::Cow, sync::OnceLock};
 // The editor's font system and the annotation rasterizer borrow the same bytes.
 static SEMIBOLD: OnceLock<Vec<u8>> = OnceLock::new();
 
-fn inflate(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn inflate(bytes: &[u8]) -> Vec<u8> {
     let (length, deflate) = bytes.split_at(4);
-    let mut font = vec![0; u32::from_le_bytes(length.try_into().unwrap()) as usize];
+    let mut asset = vec![0; u32::from_le_bytes(length.try_into().unwrap()) as usize];
     let written = miniz_oxide::inflate::decompress_slice_iter_to_slice(
-        &mut font,
+        &mut asset,
         std::iter::once(deflate),
         false,
         false,
     )
-    .expect("valid bundled font data");
-    debug_assert_eq!(written, font.len());
-    font
+    .expect("valid bundled asset data");
+    debug_assert_eq!(written, asset.len());
+    asset
 }
 
 fn medium() -> Vec<u8> {
