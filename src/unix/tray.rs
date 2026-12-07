@@ -249,6 +249,10 @@ fn activate(item: Item) {
             }
         }
         Item::Quit => {
+            if state().lock().unwrap().updating {
+                notify("Enquadre is finishing an update.");
+                return;
+            }
             crate::debug::shutdown();
             std::process::exit(0);
         }

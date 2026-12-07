@@ -228,7 +228,7 @@ pub(super) fn start_update_install(release: crate::update::Release, reply_id: Op
             app.balloon_shown_at = Some(std::time::Instant::now());
         });
     }
-    std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         let outcome = crate::update::install_update(&release);
         let posted = if let Ok(mut queue) = UPDATE_INSTALLS.lock() {
             queue.push_back((release, reply_id.clone(), outcome));
@@ -248,6 +248,10 @@ pub(super) fn start_update_install(release: crate::update::Release, reply_id: Op
             );
         }
     });
+    let previous = APP.with(|app| app.borrow_mut().update_worker.replace(worker));
+    if let Some(previous) = previous {
+        let _ = previous.join();
+    }
     true
 }
 
@@ -491,7 +495,8 @@ pub(super) fn tray_menu(hwnd: HWND) {
             AppendMenuW(popup, flags, UPDATE, text16(&label).as_ptr());
         }
         AppendMenuW(popup, MF_SEPARATOR, 0, null());
-        AppendMenuW(popup, MF_STRING, QUIT, w!("Quit"));
+        let quit_flags = if updating { MF_STRING | MF_GRAYED } else { MF_STRING };
+        AppendMenuW(popup, quit_flags, QUIT, w!("Quit"));
         // Bold marks what a left click on the icon does.
         SetMenuDefaultItem(popup, CAPTURE as u32, 0);
         let mut point = POINT::default();
@@ -575,7 +580,9 @@ pub(super) fn tray_menu(hwnd: HWND) {
                 begin_countdown(settings::load().quick_actions(settings::Trigger::Main), (n - DELAY) as u8);
             }
             QUIT => {
-                DestroyWindow(hwnd);
+                if !APP.with(|app| app.borrow().updating) {
+                    DestroyWindow(hwnd);
+                }
             }
             _ => {}
         }
@@ -673,6 +680,11 @@ pub(super) fn run_tray() {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        // Wait for any active update worker so quitting cannot interrupt a portable swap mid-rename.
+        let worker = APP.with(|app| app.borrow_mut().update_worker.take());
+        if let Some(worker) = worker {
+            let _ = worker.join();
         }
         let icon = APP.with(|app| app.borrow().icon);
         if !icon.is_null() {

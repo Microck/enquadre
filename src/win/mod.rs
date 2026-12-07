@@ -99,6 +99,8 @@ struct App {
     updating: bool,
     /// Keeps the cross-process update lock held after spawning the updated build until exit.
     completed_update: Option<crate::update::InstalledUpdate>,
+    /// Active background update worker, joined before tray exit so file swaps never truncate.
+    update_worker: Option<std::thread::JoinHandle<()>>,
 }
 
 fn text16(text: &str) -> Vec<u16> {

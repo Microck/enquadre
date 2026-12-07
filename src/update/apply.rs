@@ -102,20 +102,65 @@ fn tray_lock_file() -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn tray_socket_file() -> PathBuf {
-    let preferred = crate::settings::file().with_file_name("tray.sock");
-    // macOS limits AF_UNIX sun_path to 104 bytes; fall back to the per-user temp dir if needed.
-    if preferred.as_os_str().len() <= 95 {
-        preferred
-    } else {
-        std::env::temp_dir().join("enquadre-tray.sock")
+fn current_euid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
     }
+    unsafe { geteuid() }
+}
+
+#[cfg(not(windows))]
+fn is_private_owned_dir(dir: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(dir)
+        .is_ok_and(|meta| meta.file_type().is_dir() && meta.uid() == uid && (meta.mode() & 0o077) == 0)
+}
+
+#[cfg(not(windows))]
+fn ensure_private_socket_dir(dir: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let uid = current_euid();
+    if fs::symlink_metadata(dir).is_err() {
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        if builder.create(dir).is_err() {
+            return None;
+        }
+    }
+    is_private_owned_dir(dir, uid).then(|| dir.to_path_buf())
+}
+
+#[cfg(not(windows))]
+fn tray_socket_file() -> Option<PathBuf> {
+    let preferred = crate::settings::file().with_file_name("tray.sock");
+    // macOS limits AF_UNIX sun_path to 104 bytes.
+    if preferred.as_os_str().len() <= 95 {
+        return Some(preferred);
+    }
+    let uid = current_euid();
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        && is_private_owned_dir(&runtime_dir, uid)
+    {
+        let sock = runtime_dir.join("enquadre-tray.sock");
+        if sock.as_os_str().len() <= 95 {
+            return Some(sock);
+        }
+    }
+    // Never use a shared world-writable directory directly; require a private 0700 per-user dir.
+    let private_dir = ensure_private_socket_dir(&std::env::temp_dir().join(format!("enquadre-{uid}")))?;
+    let sock = private_dir.join("tray.sock");
+    (sock.as_os_str().len() <= 95).then_some(sock)
 }
 
 /// Removes the tray IPC socket right before the tray spawns the updated build and exits.
 #[cfg(not(windows))]
 pub fn remove_tray_socket() {
-    let _ = fs::remove_file(tray_socket_file());
+    if let Some(sock) = tray_socket_file() {
+        let _ = fs::remove_file(sock);
+    }
 }
 
 #[cfg(not(windows))]
@@ -157,7 +202,9 @@ impl TrayUpdateRequest {
 /// tray or launched standalone) delegates updates to the live tray process.
 #[cfg(not(windows))]
 pub fn start_tray_ipc(on_request: impl Fn(TrayUpdateRequest) + Send + Sync + 'static) {
-    let _ = start_tray_ipc_at(tray_socket_file(), on_request);
+    if let Some(sock) = tray_socket_file() {
+        let _ = start_tray_ipc_at(sock, on_request);
+    }
 }
 
 #[cfg(not(windows))]
@@ -207,12 +254,31 @@ fn start_tray_ipc_at(
 /// Forwards an update request from `--settings` to the live Unix tray if one is running.
 #[cfg(not(windows))]
 pub fn request_tray_update(release: &Release) -> TrayDispatch {
-    request_tray_update_at(&tray_socket_file(), &tray_lock_file(), release, Duration::from_secs(1))
+    let sock = tray_socket_file();
+    request_tray_update_at(sock.as_deref(), &tray_lock_file(), release, Duration::from_secs(1))
+}
+
+#[cfg(not(windows))]
+fn verify_owned_socket(sock: &Path) -> Result<bool, String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let meta = match fs::symlink_metadata(sock) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(format!("Could not inspect Enquadre tray socket: {err}")),
+    };
+    if !meta.file_type().is_socket() || meta.uid() != current_euid() || (meta.mode() & 0o077) != 0 {
+        return Err(
+            "The Enquadre tray socket has unexpected ownership or permissions. Update from the tray menu instead."
+                .to_owned(),
+        );
+    }
+    Ok(true)
 }
 
 #[cfg(not(windows))]
 fn request_tray_update_at(
-    sock: &Path,
+    sock: Option<&Path>,
     tray_lock: &Path,
     release: &Release,
     wait_budget: Duration,
@@ -221,23 +287,37 @@ fn request_tray_update_at(
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
 
+    // Only talk to a tray IPC socket when our own tray.lock proves a tray instance is active.
+    if !is_lock_held(tray_lock) {
+        return TrayDispatch::NoTray;
+    }
+    let Some(sock) = sock else {
+        return TrayDispatch::Error(
+            "The running Enquadre tray could not be reached. Update from the tray menu instead."
+                .to_owned(),
+        );
+    };
+
     let deadline = Instant::now() + wait_budget;
     let mut stream = loop {
-        match UnixStream::connect(sock) {
-            Ok(stream) => break stream,
-            Err(_) => {
-                if !is_lock_held(tray_lock) {
-                    return TrayDispatch::NoTray;
-                }
-                if Instant::now() >= deadline {
-                    return TrayDispatch::Error(
-                        "The running Enquadre tray could not be reached. Update from the tray menu instead."
-                            .to_owned(),
-                    );
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
+        match verify_owned_socket(sock) {
+            Ok(true) => match UnixStream::connect(sock) {
+                Ok(stream) => break stream,
+                Err(_) => {}
+            },
+            Ok(false) => {}
+            Err(message) => return TrayDispatch::Error(message),
         }
+        if !is_lock_held(tray_lock) {
+            return TrayDispatch::NoTray;
+        }
+        if Instant::now() >= deadline {
+            return TrayDispatch::Error(
+                "The running Enquadre tray could not be reached. Update from the tray menu instead."
+                    .to_owned(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
     };
 
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -1188,6 +1268,15 @@ fn install_linux_appimage(
 }
 
 #[cfg(target_os = "linux")]
+fn system_tar() -> Result<&'static Path, String> {
+    ["/usr/bin/tar", "/bin/tar"]
+        .into_iter()
+        .map(Path::new)
+        .find(|p| p.is_file())
+        .ok_or_else(|| "System tar (/usr/bin/tar or /bin/tar) was not found.".to_owned())
+}
+
+#[cfg(target_os = "linux")]
 fn install_linux_tarball(
     version: &super::Version,
     arch: &str,
@@ -1212,7 +1301,10 @@ fn install_linux_tarball(
     let extract = stage.path().join("extract");
     fs::create_dir(&extract).map_err(|e| format!("Could not create extraction folder: {e}"))?;
 
-    let status = Command::new("tar")
+    let tar = system_tar()?;
+    let status = Command::new(tar)
+        // Restrict PATH so tar's xz decompressor also resolves only from trusted system dirs.
+        .env("PATH", "/usr/bin:/bin")
         .args(["-xJf"])
         .arg(&archive)
         .args(["--no-same-owner", "--no-same-permissions", "-C"])
@@ -1438,9 +1530,9 @@ mod tests {
             manifest: None,
         };
 
-        // Neither socket nor held tray.lock -> standalone install is permitted.
+        // Without held tray.lock -> standalone install is permitted even if a stale socket exists.
         assert_eq!(
-            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(50)),
+            request_tray_update_at(Some(&sock), &tray_lock, &release, Duration::from_millis(50)),
             TrayDispatch::NoTray
         );
 
@@ -1453,7 +1545,7 @@ mod tests {
             .unwrap();
         held.try_lock().unwrap();
         assert!(matches!(
-            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(120)),
+            request_tray_update_at(Some(&sock), &tray_lock, &release, Duration::from_millis(120)),
             TrayDispatch::Error(_)
         ));
 
@@ -1472,14 +1564,30 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(200)),
+            request_tray_update_at(Some(&sock), &tray_lock, &release, Duration::from_millis(200)),
             TrayDispatch::Completed
         );
         assert_eq!(
-            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(200)),
+            request_tray_update_at(Some(&sock), &tray_lock, &release, Duration::from_millis(200)),
             TrayDispatch::Error("An update is already in progress.".to_owned())
         );
+
+        // Overly permissive socket permissions must be rejected.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&sock, fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        assert!(matches!(
+            request_tray_update_at(Some(&sock), &tray_lock, &release, Duration::from_millis(100)),
+            TrayDispatch::Error(_)
+        ));
+
+        // Dropping tray.lock causes client to ignore even a listening socket.
         drop(held);
+        assert_eq!(
+            request_tray_update_at(Some(&sock), &tray_lock, &release, Duration::from_millis(50)),
+            TrayDispatch::NoTray
+        );
     }
 
     #[cfg(unix)]
