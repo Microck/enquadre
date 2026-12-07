@@ -40,20 +40,9 @@ pub(crate) const DOT: u32 = 0x55555d8c; // stage dot grid
 pub(crate) const UI_FONT: &str = "Inter";
 pub(crate) const MONO_FONT: &str = "Ioskeley Mono";
 
-macro_rules! bundled {
-    ($dir:literal: $($name:literal),* $(,)?) => {
-        &[$(($name, include_bytes!(concat!("../assets/", $dir, "/", $name)) as &[u8])),*]
-    };
-}
+include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
-const ICONS: &[(&str, &[u8])] = bundled!["icons":
-    "arrow.svg", "backward.svg", "black.svg", "blur.svg", "chevron.svg", "close.svg", "copy.svg",
-    "crop.svg", "delete.svg", "download.svg", "eyedropper.svg", "flip.svg", "forward.svg", "frame.svg",
-    "github.svg", "highlight.svg", "image.svg", "keyboard.svg", "logo.svg",
-    "maximize.svg", "minus.svg", "pen.svg", "pixels.svg", "plus.svg", "rectangle.svg",
-    "redact.svg", "redo.svg", "reset.svg", "rotate.svg", "select.svg", "spotlight.svg", "scan-text.svg", "star.svg", "step.svg", "text.svg",
-    "tick.svg", "transparency.svg", "undo.svg",
-];
+static ICON_BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
 /// Serves the bundled SVG icons to `svg().path(..)`.
 pub struct Assets;
@@ -63,12 +52,27 @@ impl AssetSource for Assets {
         Ok(ICONS
             .iter()
             .find(|(name, _)| *name == path)
-            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+            .map(|(_, range)| {
+                let bytes = ICON_BYTES.get_or_init(|| {
+                    crate::fonts::inflate(include_bytes!(concat!(env!("OUT_DIR"), "/icons.deflate")))
+                });
+                Cow::Borrowed(&bytes[range.clone()])
+            }))
     }
 
     fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
         Ok(ICONS.iter().map(|(name, _)| (*name).into()).collect())
     }
+}
+
+#[test]
+fn bundled_icons_match_source_files() {
+    for (name, _) in ICONS {
+        let source = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons").join(name))
+            .expect("source icon exists");
+        assert_eq!(Assets.load(name).unwrap().unwrap().as_ref(), source, "{name}");
+    }
+    assert!(Assets.load("missing.svg").unwrap().is_none());
 }
 
 /// Register the bundled fonts before the first window. Inflate them while the UI platform starts.
