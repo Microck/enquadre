@@ -47,12 +47,16 @@ pub fn generate(out: &Path) {
         let path = outline(label, "Inter", 14, &fonts);
         writeln!(rust, "const {name}: (&str, f32) = ({path:?}, {width:?});").unwrap();
     }
-    for (name, size) in [("BADGE_GLYPHS", 12), ("COUNTDOWN_GLYPHS", 18)] {
-        let glyphs: Vec<_> = "0123456789-,×"
+    for (name, size, chars) in [
+        ("BADGE_GLYPHS", 12, "0123456789-,×#ABCDEF"),
+        ("COUNTDOWN_GLYPHS", 18, "0123456789-,×"),
+    ] {
+        let glyphs: Vec<_> = chars
             .chars()
             .map(|c| outline(&c.to_string(), "Ioskeley Mono", size, &fonts))
             .collect();
-        writeln!(rust, "const {name}: [&str; 13] = {glyphs:?};").unwrap();
+        let count = glyphs.len();
+        writeln!(rust, "const {name}: [&str; {count}] = {glyphs:?};").unwrap();
     }
     std::fs::write(out.join("capture-type.rs"), rust).unwrap();
 }

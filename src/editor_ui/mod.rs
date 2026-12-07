@@ -71,10 +71,12 @@ enum Tool {
     Crop,
     Frame,
     Spotlight,
+    ColorPicker,
 }
 
-/// (tool, icon, label, number key, letter key). Keys follow edit.here; Spotlight is Enquadre's.
-const TOOLS: [(Tool, &str, &str, &str, &str); 11] = [
+/// (tool, icon, label, number key, letter key). Keys follow edit.here; Spotlight, Step and
+/// Color picker are Enquadre's.
+const TOOLS: [(Tool, &str, &str, &str, &str); 12] = [
     (Tool::Select, "select.svg", "Select and move", "1", "V"),
     (Tool::Pen, "pen.svg", "Pen", "2", "P"),
     (Tool::Highlight, "highlight.svg", "Highlight", "3", "H"),
@@ -86,6 +88,7 @@ const TOOLS: [(Tool, &str, &str, &str, &str); 11] = [
     (Tool::Frame, "frame.svg", "Frame and background", "9", "B"),
     (Tool::Spotlight, "spotlight.svg", "Spotlight", "", "S"),
     (Tool::Step, "step.svg", "Numbered step", "", "N"),
+    (Tool::ColorPicker, "eyedropper.svg", "Color picker", "", "I"),
 ];
 
 const ASPECTS: [(&str, Option<f32>); 5] = [
@@ -131,6 +134,8 @@ pub(super) enum Control {
     FitAll,
     Repository,
     SaveAs,
+    PickerCopy,
+    PickerSample,
 }
 
 impl Control {
@@ -164,7 +169,9 @@ impl Control {
     const FIT_ALL: usize = Self::COPY_TEXT + 1;
     const REPOSITORY: usize = Self::FIT_ALL + 1;
     const SAVE_AS: usize = Self::REPOSITORY + 1;
-    pub(super) const COUNT: usize = Self::SAVE_AS + 1;
+    const PICKER_COPY: usize = Self::SAVE_AS + 1;
+    const PICKER_SAMPLE: usize = Self::PICKER_COPY + 1;
+    pub(super) const COUNT: usize = Self::PICKER_SAMPLE + 1;
 
     pub(super) fn index(self) -> usize {
         let slot = match self {
@@ -210,6 +217,8 @@ impl Control {
             Self::FitAll => Self::FIT_ALL,
             Self::Repository => Self::REPOSITORY,
             Self::SaveAs => Self::SAVE_AS,
+            Self::PickerCopy => Self::PICKER_COPY,
+            Self::PickerSample => Self::PICKER_SAMPLE,
         };
         debug_assert!(slot < Self::COUNT);
         slot
@@ -332,6 +341,8 @@ enum Drag {
     /// Crop: moving, with the pointer's offset from the crop origin.
     CropMove(Pt),
     Slider(Probe),
+    /// Color picker: scrubbing across pixels before releasing to commit.
+    Sample,
 }
 
 pub struct EditorView {
@@ -367,13 +378,23 @@ pub struct EditorView {
     /// stays aligned under the button even during a live window resize.
     ocr_button_inset: Rc<Cell<Option<f32>>>,
     picker: Option<(f32, f32, f32)>,
+    /// Editable hex field inside the custom color picker.
+    hex_focus: FocusHandle,
+    hex_input: String,
+    hex_select_all: bool,
+    /// When sampling was launched from the custom color picker, return to this tool on pick/Esc.
+    sampling_return: Option<Tool>,
+    /// Live pointer position, output pixel coordinate, and RGB color under the Color picker tool.
+    hover_sample: Option<(Point<Pixels>, (u32, u32), u32)>,
+    /// Last color picked with the Color picker tool, shown in its tray.
+    picked_color: Option<u32>,
     format_menu: bool,
     shortcuts: bool,
     ocr_prompt: Option<OcrPrompt>,
     ocr_status: Option<&'static str>,
-    /// Copy shows a short confirmation ("Copied", "Copied text") briefly; the counter ignores
-    /// timers from earlier copies.
-    copied: Option<(usize, &'static str)>,
+    /// Copy shows a short confirmation ("Copied", "Copied text", "Copied #RRGGBB") briefly; the
+    /// counter ignores timers from earlier copies.
+    copied: Option<(usize, SharedString)>,
     copies: usize,
     /// Pending OCR may write only if no newer clipboard request occurred.
     copy_request: usize,
@@ -427,6 +448,12 @@ impl EditorView {
             probes: Rc::new(std::array::from_fn(|_| Cell::default())),
             ocr_button_inset: Rc::new(Cell::new(None)),
             picker: None,
+            hex_focus: cx.focus_handle(),
+            hex_input: String::new(),
+            hex_select_all: false,
+            sampling_return: None,
+            hover_sample: None,
+            picked_color: None,
             format_menu: false,
             shortcuts: false,
             ocr_prompt: None,
@@ -523,16 +550,16 @@ impl EditorView {
         window.remove_window();
     }
 
-    /// Shows `label` in the Copy button for a moment.
-    fn confirm(&mut self, label: &'static str, cx: &mut Context<Self>) {
+    /// Shows `label` in the Copy button or header notice for a moment.
+    fn confirm(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.copies += 1;
         let copy = self.copies;
-        self.copied = Some((copy, label));
+        self.copied = Some((copy, label.into()));
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(1600)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.copied.map(|(n, _)| n) == Some(copy) {
+                if this.copied.as_ref().map(|(n, _)| *n) == Some(copy) {
                     this.copied = None;
                     cx.notify();
                 }
@@ -563,7 +590,7 @@ impl EditorView {
             match key {
                 "tool" => {
                     if let Some(&(tool, ..)) = index.and_then(|i| TOOLS.get(i))
-                        && !matches!(tool, Tool::Crop | Tool::Frame)
+                        && !matches!(tool, Tool::Crop | Tool::Frame | Tool::ColorPicker)
                     {
                         self.tool = tool;
                     }
@@ -714,9 +741,11 @@ impl EditorView {
             self.model.edit().frame.enabled = true;
             self.model.commit();
         }
-        if matches!(tool, Tool::Crop | Tool::Frame) {
+        if matches!(tool, Tool::Crop | Tool::Frame | Tool::ColorPicker) {
             self.selected = None;
         }
+        self.sampling_return = None;
+        self.hover_sample = None;
         self.picker = None;
         self.tool = tool;
         self.store_prefs();
@@ -797,6 +826,7 @@ impl Render for EditorView {
 
         let centered = |top: f32| div().absolute().top(px(top)).left_0().w_full().flex().justify_center();
         let overlays = self.overlays(bounds);
+        let loupe = self.loupe_overlay(viewport);
 
         let view = div()
             .id("editor")
@@ -831,6 +861,8 @@ impl Render for EditorView {
                     this.drag_to(event.position, bounds, window, cx);
                 } else if !matches!(this.drag, Drag::None) {
                     this.release(window, cx);
+                } else if this.tool == Tool::ColorPicker {
+                    this.hover_color(event.position, bounds, cx);
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.release(window, cx)))
@@ -848,10 +880,11 @@ impl Render for EditorView {
             .child(dots)
             .child(picture)
             .children(overlays)
+            .children(loupe)
             .child(self.header(cx))
             .child(centered(HEADER + 4.).child(self.dock(cx)))
             .child(centered(HEADER + 52.).child(self.tray(cx)))
-            .when_some(self.picker, |s, hsv| s.child(centered(HEADER + 96.).child(self.picker_panel(hsv, cx))))
+            .when_some(self.picker, |s, hsv| s.child(centered(HEADER + 96.).child(self.picker_panel(hsv, window, cx))))
             .when(self.format_menu, |s| {
                 s.child(div().absolute().top(px(HEADER - 6.)).right(px(150.)).child(self.format_menu(cx)))
             })
@@ -961,6 +994,8 @@ mod tests {
             Control::FitAll,
             Control::Repository,
             Control::SaveAs,
+            Control::PickerCopy,
+            Control::PickerSample,
         ];
         all.extend((0..TOOLS.len()).map(Control::Tool));
         all.extend((0..2).map(Control::Slider));
@@ -975,6 +1010,34 @@ mod tests {
             assert!(seen.insert(slot), "{control:?} collided on slot {slot}");
         }
         assert_eq!(seen.len(), Control::COUNT);
+    }
+
+    #[test]
+    fn hex_parser_handles_three_and_six_digit_inputs() {
+        assert_eq!(actions::parse_hex("#ff3b30"), Some(0xff3b30));
+        assert_eq!(actions::parse_hex("0A84FF"), Some(0x0a84ff));
+        assert_eq!(actions::parse_hex("  #1c1c1e "), Some(0x1c1c1e));
+        assert_eq!(actions::parse_hex("#f0a"), Some(0xff00aa));
+        assert_eq!(actions::parse_hex("0cf"), Some(0x00ccff));
+        assert_eq!(actions::parse_hex(""), None);
+        assert_eq!(actions::parse_hex("#12345"), None);
+        assert_eq!(actions::parse_hex("#1234567"), None);
+        assert_eq!(actions::parse_hex("#zzzzzz"), None);
+        // Live 6-digit parser must not fire on 3-digit prefixes while typing a full hex code.
+        assert_eq!(actions::parse_hex_6("#f0a"), None);
+        assert_eq!(actions::parse_hex_6("#f0a1b2"), Some(0xf0a1b2));
+    }
+
+    #[test]
+    fn pixel_rgb_reads_bgra_blends_alpha_and_rejects_out_of_bounds() {
+        // 2x1 straight BGRA: opaque crimson (#e07a95 -> BGRA [0x95, 0x7a, 0xe0, 0xff]),
+        // and fully transparent pixel (should blend to editor BG 0x171719).
+        let bytes = [0x95, 0x7a, 0xe0, 0xff, 0x00, 0xff, 0x00, 0x00];
+        assert_eq!(canvas::pixel_rgb(&bytes, 2, 1, 0, 0), Some([0xe0, 0x7a, 0x95]));
+        assert_eq!(canvas::pixel_rgb(&bytes, 2, 1, 1, 0), Some([0x17, 0x17, 0x19]));
+        assert_eq!(canvas::pixel_rgb(&bytes, 2, 1, -1, 0), None);
+        assert_eq!(canvas::pixel_rgb(&bytes, 2, 1, 2, 0), None);
+        assert_eq!(canvas::pixel_rgb(&bytes, 2, 1, 0, 1), None);
     }
 }
 

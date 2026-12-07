@@ -1,14 +1,15 @@
 //! Floating editor panels: color picker, zoom pill, star card, OCR popup, and shortcuts sheet.
 
-use super::actions::Action;
+use super::actions::{Action, parse_hex};
 use super::canvas::{hsv_to_rgb, ocr_panel_left};
 use super::*;
 use crate::ui::{
-    ACCENT, EDGE, HOVER, MONO_FONT, MUTED, PRESSED, QUIET, SUBTLE, TEXT, icon_svg, panel, platform_keys, primary_fill,
+    ACCENT, EDGE, FOCUS, HOVER, MONO_FONT, MUTED, PRESSED, QUIET, RAISED, SUBTLE, TEXT, icon_svg, panel, platform_keys,
+    primary_fill,
 };
 
 impl EditorView {
-    pub(super) fn picker_panel(&self, (h, s, v): (f32, f32, f32), cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn picker_panel(&self, (h, s, v): (f32, f32, f32), window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let probes = self.probes.clone();
         let probes2 = self.probes.clone();
         let hue = hsv_to_rgb((h, 1., 1.));
@@ -29,6 +30,7 @@ impl EditorView {
             .child(canvas(move |b, _, _| probes[Probe::Hue as usize].set(b), |_, _, _, _| {}).absolute().size_full())
             .child(div().absolute().top(px(-2.)).left(px(200. * h - 4.)).w(px(8.)).h(px(16.)).rounded(px(3.)).border_2().border_color(rgb(TEXT)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                this.focus.focus(window);
                 this.slide(Probe::Hue, e.position, true);
                 cx.stop_propagation();
                 this.changed(window, cx);
@@ -61,26 +63,118 @@ impl EditorView {
                     .bg(rgb(color)),
             )
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                this.focus.focus(window);
                 this.slide(Probe::Shade, e.position, true);
                 cx.stop_propagation();
                 this.changed(window, cx);
             }));
+        let focused = self.hex_focus.is_focused(window);
+        let hex_text = if focused {
+            self.hex_input.clone()
+        } else {
+            crate::chrome::format_hex(render::rgb(color))
+        };
+        let invalid = focused && !self.hex_input.is_empty() && parse_hex(&self.hex_input).is_none();
+        let hex_border = if invalid {
+            rgb(0xff8a8a).into()
+        } else if focused {
+            rgba(FOCUS)
+        } else {
+            rgba(EDGE)
+        };
+        let hex_field = div()
+            .id("picker-hex")
+            .track_focus(&self.hex_focus)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .h(px(28.))
+            .px(px(8.))
+            .rounded(px(6.))
+            .bg(rgb(RAISED))
+            .border_1()
+            .border_color(hex_border)
+            .font_family(MONO_FONT)
+            .text_size(px(12.))
+            .text_color(rgb(if focused { TEXT } else { SUBTLE }))
+            .cursor_text()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                let was_focused = this.hex_focus.is_focused(window);
+                if !was_focused {
+                    this.hex_input = crate::chrome::format_hex(render::rgb(this.current_color()));
+                    this.hex_select_all = true;
+                    this.hex_focus.focus(window);
+                } else {
+                    this.hex_select_all = false;
+                }
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(Self::hex_key))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .when(focused && self.hex_select_all && !hex_text.is_empty(), |s| {
+                                s.px(px(2.)).rounded(px(3.)).bg(rgba(0xe07a9540))
+                            })
+                            .child(hex_text),
+                    )
+                    .when(focused && !self.hex_select_all, |s| {
+                        s.child(div().w(px(1.5)).h(px(13.)).ml(px(1.)).bg(rgb(TEXT)))
+                    }),
+            );
         panel()
             .id("picker")
             .flex_col()
             .items_start()
             .gap(px(10.))
             .p(px(10.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(shade)
             .child(hue_bar)
             .child(
                 div()
+                    .w(px(200.))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.))
-                    .child(div().size(px(16.)).rounded(px(4.)).bg(rgb(color)))
-                    .child(div().font_family(MONO_FONT).text_color(rgb(SUBTLE)).child(format!("#{color:06X}"))),
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .size(px(20.))
+                            .flex_none()
+                            .rounded(px(5.))
+                            .bg(rgb(color))
+                            .border_1()
+                            .border_color(rgba(0xfafafa26)),
+                    )
+                    .child(hex_field)
+                    .child(
+                        self.icon_button(
+                            Control::PickerCopy,
+                            "copy.svg",
+                            Action::CopyColor(color),
+                            ("Copy hex", None),
+                            true,
+                            cx,
+                        )
+                        .size(px(28.)),
+                    )
+                    .child(
+                        self.icon_button(
+                            Control::PickerSample,
+                            "eyedropper.svg",
+                            Action::SampleColor,
+                            ("Pick from image", Some("I")),
+                            true,
+                            cx,
+                        )
+                        .size(px(28.)),
+                    ),
             )
     }
 
@@ -242,6 +336,7 @@ impl EditorView {
                 ("Select and move", "1 · V"), ("Pen", "2 · P"), ("Highlight", "3 · H"),
                 ("Arrow", "4 · A"), ("Rectangle", "5 · U"), ("Text", "6 · X"),
                 ("Redact", "7 · R"), ("Crop", "8 · C"), ("Frame", "9 · B"), ("Spotlight", "S"), ("Numbered step", "N"),
+                ("Color picker", "I"),
             ]),
             ("Edit", &[
                 ("Undo / redo", "Ctrl+Z · Ctrl+Y"), ("Copy image", "Ctrl+C"), ("Copy text (OCR)", "Ctrl+Shift+C"), ("Save / Save as", "Ctrl+S · Ctrl+Shift+S"),

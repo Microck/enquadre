@@ -77,6 +77,24 @@ pub(crate) fn copy_and_hold(clip: Clip) {
     deliver_copy(clip, false);
 }
 
+/// Copies a sampled `#RRGGBB` color from the capture screen, plays the done cue, confirms via
+/// notification when enabled, and holds the Linux clipboard if this is a standalone process.
+pub(crate) fn copy_color(hex: String) {
+    if reports_to_tray() {
+        if deliver_copy(Clip::Text(hex.clone()), false) {
+            notify_done(&format!("Copied {hex}"));
+        }
+        return;
+    }
+    if apply_clip(Clip::Text(hex.clone())) {
+        crate::sound::play(crate::sound::Cue::Done);
+        notify_done(&format!("Copied {hex}"));
+        if !state().lock().unwrap().tray {
+            hold_clipboard();
+        }
+    }
+}
+
 pub(super) fn deliver_copy(clip: Clip, quick: bool) -> bool {
     if reports_to_tray() {
         let message = match clip {

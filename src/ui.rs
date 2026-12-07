@@ -48,7 +48,7 @@ macro_rules! bundled {
 
 const ICONS: &[(&str, &[u8])] = bundled!["icons":
     "arrow.svg", "backward.svg", "black.svg", "blur.svg", "chevron.svg", "close.svg", "copy.svg",
-    "crop.svg", "delete.svg", "download.svg", "flip.svg", "forward.svg", "frame.svg",
+    "crop.svg", "delete.svg", "download.svg", "eyedropper.svg", "flip.svg", "forward.svg", "frame.svg",
     "github.svg", "highlight.svg", "image.svg", "keyboard.svg", "logo.svg",
     "maximize.svg", "minus.svg", "pen.svg", "pixels.svg", "plus.svg", "rectangle.svg",
     "redact.svg", "redo.svg", "reset.svg", "rotate.svg", "select.svg", "spotlight.svg", "scan-text.svg", "star.svg", "step.svg", "text.svg",

@@ -27,7 +27,8 @@ impl Overlay {
         let ctrl_only = event.state
             & (KeyButMask::CONTROL | KeyButMask::SHIFT | KeyButMask::MOD1 | KeyButMask::MOD4 | KeyButMask::MOD5)
             == KeyButMask::CONTROL;
-        let Some(key) = selector::from_keysym(sym, ctrl_only) else {
+        let plain = (event.state & (KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4)).bits() == 0;
+        let Some(key) = selector::from_keysym(sym, ctrl_only, plain) else {
             return Response::Ignored;
         };
         if event.response_type & 127 == KEY_RELEASE_EVENT {
@@ -169,8 +170,9 @@ impl Frame<'_> {
             let cell = (8. * k).round().max(2.) as i32;
             let side = 15 * cell;
             let gap = (20. * k) as i32;
+            let label = (48. * k) as i32;
             let x = if px + gap + side <= self.width.into() { px + gap } else { px - gap - side };
-            let y = if py + gap + side + (30. * k) as i32 <= self.height.into() { py + gap } else { py - gap - side };
+            let y = if py + gap + side + label <= self.height.into() { py + gap } else { py - gap - side - label };
             let one = 1 << 16;
             let transform = Transform {
                 matrix11: one / cell,
@@ -200,13 +202,13 @@ impl Frame<'_> {
             let py_sample = py.clamp(0, i32::from(self.height) - 1);
             let pixel = read_pixels(c, self.argb, [px_sample, py_sample, px_sample + 1, py_sample + 1])?;
             let [r, g, b, _] = pixel.get_pixel(0, 0).0;
-            let [r, g, b] = chrome::marker_on([r, g, b]);
+            let [mr, mg, mb] = chrome::marker_on([r, g, b]);
             self.outline(
                 [x + 7 * cell, y + 7 * cell, x + 8 * cell, y + 8 * cell],
-                u32::from_be_bytes([0, r, g, b]),
+                u32::from_be_bytes([0, mr, mg, mb]),
                 line,
             )?;
-            self.sprite(self.picture, x, y + side + (4. * k) as i32, chrome::badge(k, &format!("{px}, {py}")))?;
+            self.sprite(self.picture, x, y + side + (4. * k) as i32, chrome::loupe_badge(k, px, py, [r, g, b]))?;
         }
         c.copy_area(self.frame, self.window, self.gc, 0, 0, 0, 0, self.width, self.height)?;
         c.flush()?;
@@ -474,6 +476,13 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
     loop {
         match response {
             Response::Cancel => return Ok(Outcome::Cancel),
+            Response::PickColor((px, py)) => {
+                let x = px.clamp(0, i32::from(buffers.width) - 1);
+                let y = py.clamp(0, i32::from(buffers.height) - 1);
+                let pixel = read_pixels(c, buffers.argb, [x, y, x + 1, y + 1])?;
+                let [r, g, b, _] = pixel.get_pixel(0, 0).0;
+                return Ok(Outcome::Color(chrome::format_hex([r, g, b])));
+            }
             Response::Quick | Response::Done(_) => {
                 crate::trace("selection-finished");
                 let r = overlay.sel.rect();

@@ -282,6 +282,11 @@ fn focus_ring(x: f32, y: f32, w: f32, h: f32) -> String {
     )
 }
 
+/// Formats an RGB triple as uppercase `#RRGGBB`.
+pub fn format_hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
 /// The "W × H" badge shown above a selection or snapped window.
 pub fn badge(scale: f32, text: &str) -> Sprite {
     let size = 12.;
@@ -289,6 +294,23 @@ pub fn badge(scale: f32, text: &str) -> Sprite {
     let h = 24.;
     let body = number_paths(text, 8., 16.5, size, SUBTLE, &BADGE_GLYPHS);
     // No shadow: the sprite has no margin for one, so it would be blurred and then clipped.
+    sprite(&panel(w, h, 7., false, &body), w, h, scale, 0.)
+}
+
+/// The magnifier badge under the capture loupe: swatch + `#RRGGBB` on the first line, pointer
+/// coordinates on the second. Fixed 120 px width (matching the 15x15 loupe) unless coordinates
+/// exceed it so Windows `loupe_rect` invalidation covers the whole sprite.
+pub fn loupe_badge(scale: f32, x: i32, y: i32, color: [u8; 3]) -> Sprite {
+    let size = 12.;
+    let hex = format_hex(color);
+    let coords = format!("{x}, {y}");
+    let w = (mono_width(&coords, size) + 16.).max(120.);
+    let h = 42.;
+    let mut body = format!(
+        r##"<rect x="8" y="7" width="10" height="10" rx="2.5" fill="{hex}" stroke="#fafafa33" stroke-width="1"/>"##
+    );
+    body += &number_paths(&hex, 24., 16.5, size, TEXT, &BADGE_GLYPHS);
+    body += &number_paths(&coords, 8., 34., size, SUBTLE, &BADGE_GLYPHS);
     sprite(&panel(w, h, 7., false, &body), w, h, scale, 0.)
 }
 
@@ -302,8 +324,8 @@ pub fn countdown(scale: f32, seconds: u8) -> Sprite {
     sprite(&panel(w, h, 12., true, &body), w, h, scale, SHADOW)
 }
 
-/// Text here is a physical coordinate, a selection size, or the countdown in seconds.
-fn number_paths(text: &str, origin: f32, baseline: f32, size: f32, color: &str, glyphs: &[&str; 13]) -> String {
+/// Text here is a physical coordinate, a selection size, a hex color, or the countdown in seconds.
+fn number_paths(text: &str, origin: f32, baseline: f32, size: f32, color: &str, glyphs: &[&str]) -> String {
     use std::fmt::Write;
     let mut body = String::new();
     for (position, ch) in text.chars().enumerate() {
@@ -312,8 +334,10 @@ fn number_paths(text: &str, origin: f32, baseline: f32, size: f32, color: &str, 
             '-' => 10,
             ',' => 11,
             '×' => 12,
+            '#' => 13,
+            'A'..='F' => 14 + (ch as usize - 'A' as usize),
             ' ' => continue,
-            _ => unreachable!("numeric capture label"),
+            _ => unreachable!("capture label character: {ch:?}"),
         };
         let x = origin + position as f32 * (0.6 * size);
         write!(body, r#"<path transform="translate({x} {baseline})" fill="{color}" d="{}"/>"#, glyphs[index]).unwrap();
@@ -488,6 +512,25 @@ mod tests {
             unpremultiply(&sprite).save(format!("{dir}/bar.png")).unwrap();
             unpremultiply(&bar(1.5, Buttons::IconOnly, None, Some(0), None)).save(format!("{dir}/bar-icons.png")).unwrap();
             unpremultiply(&badge(1.5, "934 × 583")).save(format!("{dir}/badge.png")).unwrap();
+            unpremultiply(&loupe_badge(2., 1240, 680, [0x3b, 0x82, 0xf6])).save(format!("{dir}/loupe-badge.png")).unwrap();
         }
+    }
+
+    #[test]
+    fn loupe_badge_formats_hex_and_renders_swatch() {
+        assert_eq!(format_hex([0xe0, 0x7a, 0x95]), "#E07A95");
+        assert_eq!(format_hex([0x00, 0x0f, 0xff]), "#000FFF");
+        let s = loupe_badge(1., 1240, 680, [0x22, 0xcc, 0x44]);
+        assert_eq!((s.width, s.height), (120, 42));
+        // Swatch interior around (13, 12) should contain the vivid green sample color.
+        let i = ((12 * s.width + 13) * 4) as usize;
+        assert!(s.rgba[i + 1] > 180 && s.rgba[i] < 60 && s.rgba[i + 2] < 90);
+        // Hex glyphs (#22CC44) put bright TEXT pixels on the upper row.
+        assert!(
+            (0..22).any(|y| (24..90).any(|x| {
+                let p = &s.rgba[((y * s.width + x) * 4) as usize..][..4];
+                p[0] > 220 && p[1] > 220 && p[2] > 220
+            }))
+        );
     }
 }

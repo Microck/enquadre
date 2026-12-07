@@ -673,7 +673,7 @@ impl Open {
             return;
         }
         let size = CELL * f64::from(SPAN);
-        let (label, gap) = (30., 20.);
+        let (label, gap) = (48., 20.);
         let (px, py) = (f64::from(cx) / self.scale, f64::from(cy) / self.scale);
         // Below-right of the pointer, flipped near the edges.
         let x = if px + gap + size <= self.size.0 { px + gap } else { px - gap - size };
@@ -697,7 +697,7 @@ impl Open {
         let marker = CGColor::new_generic_rgb(f64::from(r) / 255., f64::from(g) / 255., f64::from(b) / 255., 1.);
         l.loupe_center.setBorderColor(Some(&marker));
         l.loupe.setHidden(false);
-        let text = chrome::badge(self.scale as f32, &format!("{cx}, {cy}"));
+        let text = chrome::loupe_badge(self.scale as f32, cx, cy, [p[0], p[1], p[2]]);
         self.place_sprite(&l.loupe_label, &text, x, y + size + 4.);
     }
 
@@ -727,9 +727,17 @@ fn pointer(event: &NSEvent, phase: Phase) {
 }
 
 fn key(event: &NSEvent) {
+    let flags = event.modifierFlags();
     let key = match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
+        8 if flags.contains(NSEventModifierFlags::Command)
+            && !flags.contains(NSEventModifierFlags::Shift)
+            && !flags.contains(NSEventModifierFlags::Option)
+            && !flags.contains(NSEventModifierFlags::Control) => Key::Copy,
+        8 if !flags.contains(NSEventModifierFlags::Command)
+            && !flags.contains(NSEventModifierFlags::Option)
+            && !flags.contains(NSEventModifierFlags::Control) => Key::PickColor,
         KEY_SPACE => Key::Space,
         48 => Key::Tab,
         123 => Key::Left,
@@ -741,7 +749,6 @@ fn key(event: &NSEvent) {
         15 => Key::Repeat,    // R
         _ => return,
     };
-    let flags = event.modifierFlags();
     let mods = Mods { shift: flags.contains(NSEventModifierFlags::Shift), ctrl: flags.contains(NSEventModifierFlags::Control) };
     if let Some(response) = with_open(|open| open.sel.key(key, mods)) {
         respond(response);
@@ -763,6 +770,11 @@ fn respond(response: Response) {
             }
         }),
         Response::Quick => close(|open| Outcome::Quick(open.crop(), open.sel.rect(), open.quick)),
+        Response::PickColor((x, y)) => close(|open| {
+            let p = read_rgba(&open.screenshot, [x, y, x + 1, y + 1], None)
+                .map_or([0; 4], |one| one.get_pixel(0, 0).0);
+            Outcome::Color(chrome::format_hex([p[0], p[1], p[2]]))
+        }),
         Response::Cancel => close(|_| Outcome::Cancel),
     }
 }
