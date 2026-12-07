@@ -1,42 +1,306 @@
-# Benchmarks enquadre against other screenshot tools on a GitHub-hosted Windows VM, on demand.
-# bench/windows.ps1 does the measuring; bench/latency is its shortcut-to-capture-screen timer.
+# Native cross-platform benchmark CI gate for Enquadre.
+#
+# - Builds release-shaped ARM64 artifacts on GitHub-hosted runners in parallel.
+# - Measures Windows natively on Yoga (self-hosted, serialized per host) in parallel with
+#   macOS then Linux strictly serially in OSMates VMs on the shared MacBook.
+# - Compares Enquadre against the committed full-roster competitor baseline in
+#   bench/vm-ci/baseline.json.gz and fails visibly on any missing receipt, environment/hash
+#   mismatch, or lost metric lead across all 26 enforced cells.
 name: bench
 
 on:
   workflow_dispatch:
-    inputs:
-      smoke:
-        description: Only check that the VM can be measured (desktop session, screen capture)
-        type: boolean
-        default: true
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'packaging/**'
+      - 'bench/vm-ci/**'
+      - '.github/workflows/bench.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'packaging/**'
+      - 'bench/vm-ci/**'
+      - '.github/workflows/bench.yml'
 
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  ENQUADRE_UPDATE_PUBKEY: ${{ vars.ENQUADRE_UPDATE_PUBKEY }}
+
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 90
+  evaluator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Test benchmark gate and committed baseline
+        run: python3 -m unittest discover -s bench/vm-ci -p 'test_*.py' -v
+
+  build-windows-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: evaluator
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.evaluator.outputs.version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --profile dist --locked --target aarch64-pc-windows-msvc
+      - name: Package installer and record installed inventory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = "enquadre-$env:VERSION-windows-arm64"
+          $exe = (Resolve-Path target/aarch64-pc-windows-msvc/dist/Enquadre.exe).Path
+          New-Item -ItemType Directory -Force bench-dist | Out-Null
+          Copy-Item $exe bench-dist/Enquadre.exe
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
+          $env:PATH += ";${env:ProgramFiles(x86)}\NSIS"
+          $setup = (Join-Path (Resolve-Path bench-dist).Path "$prefix-Setup.exe")
+          makensis -V3 "-DVERSION=$env:VERSION" "-DARCH=arm64" "-DEXE=$exe" "-DLICENSE=$((Resolve-Path LICENSE).Path)" `
+            "-DICON=$((Resolve-Path assets/logo/enquadre.ico).Path)" "-DOUTPUT=$setup" `
+            packaging/windows/installer.nsi
+          $installDir = Join-Path $env:RUNNER_TEMP 'enquadre-installed'
+          New-Item -ItemType Directory -Force $installDir | Out-Null
+          $proc = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$installDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Silent NSIS install failed ($($proc.ExitCode))" }
+          $exeHash = (Get-FileHash -LiteralPath $exe).Hash.ToLower()
+          $installedExeHash = (Get-FileHash -LiteralPath (Join-Path $installDir 'Enquadre.exe')).Hash.ToLower()
+          if ($exeHash -ne $installedExeHash) { throw 'Installed Enquadre.exe hash differs from built binary' }
+          $files = @(Get-ChildItem -LiteralPath $installDir -Recurse -File | Sort-Object FullName | ForEach-Object {
+            [ordered]@{
+              path   = $_.FullName.Substring($installDir.Length + 1).Replace('\', '/')
+              bytes  = [int64]$_.Length
+              sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLower()
+            }
+          })
+          $files | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath bench-dist/installed-inventory.json
+          [ordered]@{
+            commit         = $env:GITHUB_SHA
+            version        = $env:VERSION
+            package_file   = "$prefix-Setup.exe"
+            package_sha256 = (Get-FileHash -LiteralPath $setup).Hash.ToLower()
+            exe_sha256     = $exeHash
+          } | ConvertTo-Json | Set-Content -LiteralPath bench-dist/metadata.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bench-windows-arm64
+          path: bench-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: evaluator
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.evaluator.outputs.version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --profile dist --locked --target aarch64-apple-darwin
+      - run: pipx install dmgbuild==1.6.7
+      - name: Bundle DMG and record metadata
+        run: |
+          packaging/macos/bundle.sh "$VERSION" arm64
+          mkdir -p bench-dist
+          dmg="enquadre-$VERSION-macos-arm64.dmg"
+          cp "dist/macos/$dmg" "bench-dist/$dmg"
+          pkg_sha=$(shasum -a 256 "bench-dist/$dmg" | awk '{print $1}')
+          mkdir -p "$RUNNER_TEMP/mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "bench-dist/$dmg"
+          exe_sha=$(shasum -a 256 "$RUNNER_TEMP/mnt/Enquadre.app/Contents/MacOS/Enquadre" | awk '{print $1}')
+          hdiutil detach "$RUNNER_TEMP/mnt"
+          python3 - "$GITHUB_SHA" "$VERSION" "$dmg" "$pkg_sha" "$exe_sha" <<'PY'
+          import json, sys
+          data = dict(zip(["commit", "version", "package_file", "package_sha256", "exe_sha256"], sys.argv[1:]))
+          open("bench-dist/metadata.json", "w").write(json.dumps(data, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bench-macos-arm64
+          path: bench-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-linux-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: evaluator
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.evaluator.outputs.version }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
-      - name: Build the latency timer
-        run: cargo build --release --manifest-path bench/latency/Cargo.toml
-      - name: Desktop session and screen capture
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libwayland-dev libdbus-1-dev libpipewire-0.3-dev libgbm-dev libegl-dev libfontconfig-dev \
+            libfreetype-dev libvulkan-dev libxdo-dev libssl-dev clang xz-utils
+      - name: Patch xattr 0.2.3
+        run: |
+          cargo fetch --locked
+          src=$(ls -d ~/.cargo/registry/src/*/xattr-0.2.3 | head -1)
+          cp -r "$src" "$RUNNER_TEMP/xattr-0.2.3"
+          sed -i 's/::libc::ENOATTR;/::libc::ENODATA;/' "$RUNNER_TEMP/xattr-0.2.3/src/sys/mod.rs"
+          echo "XATTR=--config patch.crates-io.xattr.path=\"$RUNNER_TEMP/xattr-0.2.3\"" >> "$GITHUB_ENV"
+      - run: cargo build --profile dist $XATTR
+      - name: Package tar.xz and record metadata
+        run: |
+          set -euo pipefail
+          app_id=dev.micr.enquadre
+          name="enquadre-$VERSION-linux-arm64"
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          stage="$temp/$name"
+          install -Dm755 target/dist/Enquadre "$stage/Enquadre"
+          install -Dm644 LICENSE "$stage/LICENSE"
+          install -Dm644 "packaging/linux/$app_id.desktop" "$stage/share/applications/$app_id.desktop"
+          install -Dm644 "packaging/linux/$app_id.metainfo.xml" "$stage/share/metainfo/$app_id.metainfo.xml"
+          install -Dm644 assets/logo/enquadre-256.png "$stage/share/icons/hicolor/256x256/apps/$app_id.png"
+          mkdir -p bench-dist
+          tar -cf - -C "$temp" "$name" | xz -T1 --arm64 --lzma2=preset=9e,dict=16MiB > "bench-dist/$name.tar.xz"
+          pkg_sha=$(sha256sum "bench-dist/$name.tar.xz" | awk '{print $1}')
+          exe_sha=$(sha256sum "$stage/Enquadre" | awk '{print $1}')
+          python3 - "$GITHUB_SHA" "$VERSION" "$name.tar.xz" "$pkg_sha" "$exe_sha" <<'PY'
+          import json, sys
+          data = dict(zip(["commit", "version", "package_file", "package_sha256", "exe_sha256"], sys.argv[1:]))
+          open("bench-dist/metadata.json", "w").write(json.dumps(data, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bench-linux-arm64
+          path: bench-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  bench-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: [evaluator, build-windows-arm64]
+    runs-on: [self-hosted, Windows, ARM64, yoga-bench]
+    concurrency:
+      group: bench-yoga
+      cancel-in-progress: false
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bench-windows-arm64
+          path: bench-artifact
+      - name: Run native Yoga Windows benchmark
         shell: pwsh
         run: |
-          query user 2>&1
-          Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate | Format-List
-          $ProgressPreference = 'SilentlyContinue'
-          New-Item -ItemType Directory tools | Out-Null
-          Invoke-WebRequest https://github.com/Microck/enquadre/releases/download/v0.1.0/enquadre-0.1.0-windows-x64-portable.zip -OutFile e.zip
-          Expand-Archive e.zip tools/enquadre
-          $settings = Join-Path $env:RUNNER_TEMP settings; New-Item -ItemType Directory $settings | Out-Null
-          Set-Content (Join-Path $settings settings.txt) 'onboarded on'
-          $env:ENQUADRE_SETTINGS_DIR = $settings
-          Start-Process tools/enquadre/Enquadre.exe
-          Start-Sleep 15
-          Get-Process Enquadre | Select-Object Id, SessionId, WorkingSet64 | Format-Table
-          bench/latency/target/release/enquadre-bench-latency.exe ctrl+snapshot 5 1500
+          & bench/vm-ci/run-yoga.ps1 `
+            -ArtifactDir bench-artifact `
+            -OutputDir bench-out `
+            -ExpectedCommit $env:GITHUB_SHA
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: bench-receipt-windows
+          path: bench-out/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  bench-unix:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: [evaluator, build-macos-arm64, build-linux-arm64]
+    runs-on: [self-hosted, macOS, ARM64, osmates-bench]
+    concurrency:
+      group: bench-osmates
+      cancel-in-progress: false
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bench-macos-arm64
+          path: bench-artifact-macos
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bench-linux-arm64
+          path: bench-artifact-linux
+      - name: Run serial OSMates macOS then Linux benchmarks
+        run: |
+          bash bench/vm-ci/run-osmates.sh \
+            bench-artifact-macos \
+            bench-artifact-linux \
+            bench-out \
+            "$GITHUB_SHA"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: bench-receipt-unix
+          path: bench-out/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  gate:
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [evaluator, bench-windows, bench-unix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          name: bench-receipt-windows
+          path: receipts
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          name: bench-receipt-unix
+          path: receipts
+      - name: Evaluate cross-platform benchmark gate
+        run: |
+          python3 bench/vm-ci/summarize.py \
+            --baseline bench/vm-ci/baseline.json.gz \
+            --receipts-dir receipts \
+            --commit "$GITHUB_SHA" \
+            --candidate-out candidate.json \
+            --report-out gate-report.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: bench-gate-report
+          path: |
+            candidate.json
+            gate-report.json
+          retention-days: 30
