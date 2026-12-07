@@ -115,8 +115,16 @@ try {
         }
     }
     Unregister-ScheduledTask -TaskName $trialTask -Confirm:$false -ErrorAction SilentlyContinue
-    Start-ScheduledTask -TaskName $recoverTask -ErrorAction SilentlyContinue
-    $recoverExit = Wait-Task $recoverTask
+    $recoverExit = -1
+    try {
+        Start-ScheduledTask -TaskName $recoverTask -ErrorAction SilentlyContinue
+        $recoverExit = Wait-Task $recoverTask
+    } finally {
+        if ((Get-ScheduledTask -TaskName $recoverTask -ErrorAction SilentlyContinue).State -eq 'Running') {
+            Stop-ScheduledTask -TaskName $recoverTask -ErrorAction SilentlyContinue
+        }
+        Unregister-ScheduledTask -TaskName $recoverTask -Confirm:$false -ErrorAction SilentlyContinue
+    }
     if (Test-Path -LiteralPath (Join-Path $stage 'run-01')) {
         if (Test-Path -LiteralPath (Join-Path $stage 'restore.txt')) {
             Copy-Item -LiteralPath (Join-Path $stage 'restore.txt') -Destination (Join-Path $stage 'run-01/desktop-restored-full.txt') -Force
@@ -132,7 +140,6 @@ try {
             Copy-Item -LiteralPath $p -Destination (Join-Path $OutputDir $log) -Force
         }
     }
-    Unregister-ScheduledTask -TaskName $recoverTask -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     $timings.cleanup_end = [DateTime]::UtcNow.ToString('o')
     $timings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir 'windows-timings.json')
