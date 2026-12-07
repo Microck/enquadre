@@ -156,7 +156,12 @@ enum Item {
 }
 
 fn update_label(macos: bool) -> String {
-    match &state().lock().unwrap().available_update {
+    let guard = state().lock().unwrap();
+    if guard.updating {
+        return if macos { "Updating…".into() } else { "Updating...".into() };
+    }
+    match &guard.available_update {
+        Some(release) if release.can_install() => format!("Update to v{}", release.version),
         Some(release) if macos => format!("Update Available (v{})…", release.version),
         Some(release) => format!("Update available (v{})...", release.version),
         None if macos => "Check for Updates".into(),
@@ -193,9 +198,39 @@ fn activate(item: Item) {
         // The tray refreshes its checkmarks when the window closes (see `listen`).
         Item::Settings => open_shortcut_editor("--settings"),
         Item::Update => {
-            let existing = state().lock().unwrap().available_update.clone();
-            if let Some(release) = existing {
-                crate::update::open_release_page(&release.url);
+            let (existing, updating) = {
+                let guard = state().lock().unwrap();
+                (guard.available_update.clone(), guard.updating)
+            };
+            if updating {
+                // Already installing on a worker thread.
+            } else if let Some(release) = existing {
+                if release.can_install() {
+                    let mut guard = state().lock().unwrap();
+                    if !guard.updating {
+                        guard.updating = true;
+                        drop(guard);
+                        refresh();
+                        notify(&format!("Updating to Enquadre v{}...", release.version));
+                        std::thread::spawn(move || {
+                            match crate::update::install_update(&release)
+                                .and_then(|outcome| crate::update::spawn_after_exit(&outcome, std::process::id()))
+                            {
+                                Ok(()) => {
+                                    crate::debug::shutdown();
+                                    std::process::exit(0);
+                                }
+                                Err(error) => {
+                                    state().lock().unwrap().updating = false;
+                                    refresh();
+                                    notify(&format!("Update failed: {error}"));
+                                }
+                            }
+                        });
+                    }
+                } else {
+                    crate::update::open_release_page(&release.url);
+                }
             } else {
                 let mut guard = state().lock().unwrap();
                 if !guard.checking_updates {
@@ -213,10 +248,17 @@ fn activate(item: Item) {
                         match outcome {
                             Ok(crate::update::CheckResult::UpdateAvailable(release)) => {
                                 refresh();
-                                notify(&format!(
-                                    "Enquadre v{} is available. Choose Update available in the tray menu to download.",
-                                    release.version
-                                ));
+                                if release.can_install() {
+                                    notify(&format!(
+                                        "Enquadre v{} is available. Choose Update to v{} from the menu.",
+                                        release.version, release.version
+                                    ));
+                                } else {
+                                    notify(&format!(
+                                        "Enquadre v{} is available. Choose Update available in the tray menu to download.",
+                                        release.version
+                                    ));
+                                }
                             }
                             Ok(crate::update::CheckResult::UpToDate) => {
                                 notify(&format!("Enquadre {} is up to date.", env!("CARGO_PKG_VERSION")));
@@ -315,8 +357,20 @@ fn single_instance() -> Option<std::fs::File> {
     let path = settings::file().with_file_name("tray.lock");
     let _ = std::fs::create_dir_all(path.parent()?);
     let file = std::fs::File::create(path).ok()?;
-    file.try_lock().ok()?;
-    Some(file)
+    if file.try_lock().is_ok() {
+        return Some(file);
+    }
+    // After an in-place update relaunch, give the exiting tray a brief window to release its lock.
+    if crate::update::waited_for_relaunch() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if file.try_lock().is_ok() {
+                return Some(file);
+            }
+        }
+    }
+    None
 }
 
 fn start_tray() -> Option<std::fs::File> {
@@ -324,6 +378,7 @@ fn start_tray() -> Option<std::fs::File> {
         crate::debug::mark("tray.already_running");
         return None;
     };
+    crate::update::cleanup_after_update();
     {
         let mut state = state().lock().unwrap();
         state.tray = true;
@@ -346,10 +401,17 @@ fn start_tray() -> Option<std::fs::File> {
     crate::update::spawn_background_check(|release| {
         state().lock().unwrap().available_update = Some(release.clone());
         refresh();
-        notify(&format!(
-            "Enquadre v{} is available. Choose Update available in the tray menu to download.",
-            release.version
-        ));
+        if release.can_install() {
+            notify(&format!(
+                "Enquadre v{} is available. Choose Update to v{} from the menu.",
+                release.version, release.version
+            ));
+        } else {
+            notify(&format!(
+                "Enquadre v{} is available. Choose Update available in the tray menu to download.",
+                release.version
+            ));
+        }
     });
     Some(lock)
 }

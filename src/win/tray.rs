@@ -124,6 +124,10 @@ static UPDATE_RESULTS: std::sync::Mutex<
     std::collections::VecDeque<(bool, Result<crate::update::CheckResult, String>)>,
 > = std::sync::Mutex::new(std::collections::VecDeque::new());
 
+static UPDATE_INSTALLS: std::sync::Mutex<
+    std::collections::VecDeque<(crate::update::Release, Result<crate::update::InstallOutcome, String>)>,
+> = std::sync::Mutex::new(std::collections::VecDeque::new());
+
 fn file_balloon_active() -> bool {
     APP.with(|app| {
         let app = app.borrow();
@@ -175,20 +179,21 @@ pub(super) fn notify_error(message: &str) {
     }
 }
 
-/// A notification about an available update; clicking it opens the release page. If a saved-file
-/// balloon is currently displayed, defers showing the update balloon until that balloon finishes
-/// so clicking the visible saved-file balloon never opens the release page by mistake.
-pub(super) fn notify_update(message: &str, url: &str) {
+/// A notification about an available update; clicking it either starts the in-place update or
+/// opens the release page. If a saved-file balloon is currently displayed, defers showing the
+/// update balloon until that balloon finishes so clicking the visible saved-file balloon never
+/// triggers an update by mistake.
+pub(super) fn notify_update(message: &str, target: NotificationTarget) {
     if file_balloon_active() {
         APP.with(|app| {
-            app.borrow_mut().pending_update_balloon = Some((message.to_owned(), url.to_owned()));
+            app.borrow_mut().pending_update_balloon = Some((message.to_owned(), target));
         });
         return;
     }
     if show_notification(message) {
         APP.with(|app| {
             let mut app = app.borrow_mut();
-            app.notified = Some(NotificationTarget::Url(url.to_owned()));
+            app.notified = Some(target);
             app.balloon_shown_at = Some(std::time::Instant::now());
         });
     }
@@ -196,8 +201,83 @@ pub(super) fn notify_update(message: &str, url: &str) {
 
 pub(super) fn flush_pending_update_balloon() {
     let pending = APP.with(|app| app.borrow_mut().pending_update_balloon.take());
-    if let Some((message, url)) = pending {
-        notify_update(&message, &url);
+    if let Some((message, target)) = pending {
+        notify_update(&message, target);
+    }
+}
+
+pub(super) fn start_update_install(release: crate::update::Release) {
+    let tray = APP.with(|app| {
+        let mut app = app.borrow_mut();
+        if app.updating {
+            None
+        } else {
+            app.updating = true;
+            Some(app.tray as usize)
+        }
+    });
+    let Some(tray_addr) = tray else { return };
+    if show_notification(&format!("Updating to Enquadre v{}...", release.version)) {
+        APP.with(|app| {
+            let mut app = app.borrow_mut();
+            app.notified = None;
+            app.balloon_shown_at = Some(std::time::Instant::now());
+        });
+    }
+    std::thread::spawn(move || {
+        let outcome = crate::update::install_update(&release);
+        if let Ok(mut queue) = UPDATE_INSTALLS.lock() {
+            queue.push_back((release, outcome));
+            if unsafe { PostMessageW(tray_addr as HWND, UPDATE_INSTALLED, 0, 0) } == 0 {
+                queue.pop_back();
+            }
+        }
+    });
+}
+
+fn finish_update_outcome(outcome: &crate::update::InstallOutcome) -> Result<(), String> {
+    let tray = APP.with(|app| app.borrow().tray);
+    if tray.is_null() {
+        return Err("Tray window is no longer available.".to_owned());
+    }
+    // Remove the tray icon before spawning Setup.exe or the relaunched process so no stale icon
+    // remains in the notification area.
+    tray_icon(tray, NIM_DELETE);
+    if let Err(err) = crate::update::spawn_after_exit(outcome, std::process::id()) {
+        tray_icon(tray, NIM_ADD);
+        return Err(err);
+    }
+    unsafe { DestroyWindow(tray) };
+    Ok(())
+}
+
+pub(super) fn drain_update_installs() {
+    loop {
+        let next = UPDATE_INSTALLS.lock().ok().and_then(|mut queue| queue.pop_front());
+        let Some((release, outcome)) = next else {
+            break;
+        };
+        match outcome.and_then(|o| finish_update_outcome(&o)) {
+            Ok(()) => return,
+            Err(error) => {
+                APP.with(|app| app.borrow_mut().updating = false);
+                notify_update(
+                    &format!("Could not update Enquadre: {error} Click to open the release page."),
+                    NotificationTarget::Url(release.url),
+                );
+            }
+        }
+    }
+}
+
+pub(super) fn finish_update_handoff() {
+    if let Some(outcome) = crate::update::take_handoff() {
+        if let Err(error) = finish_update_outcome(&outcome) {
+            end_shortcut_edit();
+            notify_error(&format!("Could not finish update: {error}"));
+        }
+    } else {
+        end_shortcut_edit();
     }
 }
 
@@ -237,10 +317,17 @@ fn handle_update_result(
     match outcome {
         Ok(crate::update::CheckResult::UpdateAvailable(release)) => {
             APP.with(|app| app.borrow_mut().available_update = Some(release.clone()));
-            notify_update(
-                &format!("Enquadre v{} is available. Click to open the download page.", release.version),
-                &release.url,
-            );
+            if release.can_install() {
+                notify_update(
+                    &format!("Enquadre v{} is available. Click to update.", release.version),
+                    NotificationTarget::Update(release),
+                );
+            } else {
+                notify_update(
+                    &format!("Enquadre v{} is available. Click to open the download page.", release.version),
+                    NotificationTarget::Url(release.url),
+                );
+            }
         }
         Ok(crate::update::CheckResult::UpToDate) if manual => {
             if show_notification(&format!("Enquadre {} is up to date.", env!("CARGO_PKG_VERSION"))) {
@@ -290,9 +377,14 @@ pub(super) fn tray_menu(hwnd: HWND) {
     const UPDATE: usize = 14;
     const DELAY: usize = 20; // 20 + seconds
     let previous = unsafe { GetForegroundWindow() };
-    let (shortcut, snap, available_update) = APP.with(|app| {
+    let (shortcut, snap, available_update, updating) = APP.with(|app| {
         let app = app.borrow();
-        (app.shortcut.map(shortcut_name), settings::load().snap, app.available_update.clone())
+        (
+            app.shortcut.map(shortcut_name),
+            settings::load().snap,
+            app.available_update.clone(),
+            app.updating,
+        )
     });
     // The shortcut sits right-aligned after the tab, where menus show accelerators.
     let capture_label = shortcut.map_or("Capture".to_owned(), |s| format!("Capture\t{s}"));
@@ -345,11 +437,18 @@ pub(super) fn tray_menu(hwnd: HWND) {
         AppendMenuW(popup, MF_STRING | check(starts_with_windows()), STARTUP, w!("Start with Windows"));
         AppendMenuW(popup, MF_STRING, SETTINGS, w!("Settings..."));
         if !crate::update::install_method().is_managed() {
-            let label = match &available_update {
-                Some(release) => format!("Update available (v{})...", release.version),
-                None => "Check for updates".to_owned(),
+            let (label, flags) = if updating {
+                ("Updating...".to_owned(), MF_STRING | MF_GRAYED)
+            } else {
+                match &available_update {
+                    Some(release) if release.can_install() => {
+                        (format!("Update to v{}", release.version), MF_STRING)
+                    }
+                    Some(release) => (format!("Update available (v{})...", release.version), MF_STRING),
+                    None => ("Check for updates".to_owned(), MF_STRING),
+                }
             };
-            AppendMenuW(popup, MF_STRING, UPDATE, text16(&label).as_ptr());
+            AppendMenuW(popup, flags, UPDATE, text16(&label).as_ptr());
         }
         AppendMenuW(popup, MF_SEPARATOR, 0, null());
         AppendMenuW(popup, MF_STRING, QUIT, w!("Quit"));
@@ -399,8 +498,14 @@ pub(super) fn tray_menu(hwnd: HWND) {
             SNAP => toggle_snap(),
             SETTINGS => open_shortcut_window("--settings"),
             UPDATE => {
-                if let Some(release) = available_update {
-                    crate::update::open_release_page(&release.url);
+                if updating {
+                    // Already installing on a worker thread.
+                } else if let Some(release) = available_update {
+                    if release.can_install() {
+                        start_update_install(release);
+                    } else {
+                        crate::update::open_release_page(&release.url);
+                    }
                 } else {
                     let start = APP.with(|app| {
                         let mut app = app.borrow_mut();
@@ -515,6 +620,7 @@ pub(super) fn run_tray() {
         }
         mutex
     };
+    crate::update::cleanup_after_update();
     let ok = {
         let _span = crate::debug::span("win.init_tray");
         init_tray()
@@ -540,12 +646,29 @@ pub(super) fn run_tray() {
 /// SETTINGS_CLOSED takes them back, with the new choices, when the last such window closes.
 pub(super) fn open_shortcut_window(arg: &str) {
     begin_shortcut_edit();
-    match spawn_editor(arg.as_ref()) {
+    let child = std::env::current_exe().ok().and_then(|exe| {
+        let mut command = std::process::Command::new(exe);
+        command.arg(arg).stdin(std::process::Stdio::piped());
+        if arg == "--settings" {
+            command.env(crate::update::TRAY_PID_ENV, std::process::id().to_string());
+        } else {
+            command.env_remove(crate::update::TRAY_PID_ENV);
+        }
+        let child = command.spawn().ok()?;
+        unsafe { AllowSetForegroundWindow(child.id()) };
+        Some(child)
+    });
+    match child {
         Some(mut child) => {
             let tray = APP.with(|app| app.borrow().tray) as usize;
             std::thread::spawn(move || {
-                let _ = child.wait();
-                unsafe { PostMessageW(tray as HWND, SETTINGS_CLOSED, 0, 0) };
+                let status = child.wait().ok();
+                let msg = if status.and_then(|s| s.code()) == Some(crate::update::UPDATE_RELAUNCH_EXIT_CODE) {
+                    UPDATE_HANDOFF
+                } else {
+                    SETTINGS_CLOSED
+                };
+                unsafe { PostMessageW(tray as HWND, msg, 0, 0) };
             });
         }
         None => {

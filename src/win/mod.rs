@@ -54,12 +54,17 @@ const COUNTDOWN: usize = 4;
 const SETTINGS_CLOSED: u32 = WM_APP + 3;
 /// An update check finished on a worker thread.
 const UPDATE_CHECKED: u32 = WM_APP + 4;
+/// An in-app update install finished on a worker thread.
+const UPDATE_INSTALLED: u32 = WM_APP + 5;
+/// Settings finished staging/installing an update and handed off relaunch to the tray.
+const UPDATE_HANDOFF: u32 = WM_APP + 6;
 thread_local! { static APP: RefCell<App> = RefCell::new(App::default()); }
 
 #[derive(Clone)]
 enum NotificationTarget {
     File(PathBuf),
     Url(String),
+    Update(crate::update::Release),
 }
 
 #[derive(Default)]
@@ -87,11 +92,13 @@ struct App {
     /// When the currently visible tray balloon was shown; cleared on hide, timeout, or click.
     balloon_shown_at: Option<std::time::Instant>,
     /// Deferred update balloon waiting for an active saved-file balloon to finish.
-    pending_update_balloon: Option<(String, String)>,
+    pending_update_balloon: Option<(String, NotificationTarget)>,
     /// Newer release found by the background or manual update check.
     available_update: Option<crate::update::Release>,
     /// True while a manual update check is in flight.
     checking_updates: bool,
+    /// True while an in-place update is downloading or installing.
+    updating: bool,
 }
 
 fn text16(text: &str) -> Vec<u16> {
@@ -490,6 +497,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     drain_update_results();
                     return 0;
                 }
+                UPDATE_INSTALLED => {
+                    drain_update_installs();
+                    return 0;
+                }
+                UPDATE_HANDOFF => {
+                    finish_update_handoff();
+                    return 0;
+                }
                 WM_TIMER if wp == DELAY_TIMER => {
                     countdown_tick(hwnd);
                     return 0;
@@ -531,6 +546,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                                 match target {
                                     NotificationTarget::File(path) => reveal(&path),
                                     NotificationTarget::Url(url) => crate::update::open_release_page(&url),
+                                    NotificationTarget::Update(release) => start_update_install(release),
                                 }
                             }
                             flush_pending_update_balloon();

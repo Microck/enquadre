@@ -34,7 +34,11 @@ enum UpdateStatus {
     Checking,
     UpToDate,
     Available(crate::update::Release),
-    Error(String),
+    Installing(crate::update::Release),
+    Error {
+        message: String,
+        release_url: Option<String>,
+    },
 }
 
 enum PaddleStatus {
@@ -475,7 +479,7 @@ impl SettingsView {
     }
 
     fn check_updates(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.update_status, UpdateStatus::Checking) {
+        if matches!(self.update_status, UpdateStatus::Checking | UpdateStatus::Installing(_)) {
             return;
         }
         self.update_status = UpdateStatus::Checking;
@@ -487,8 +491,58 @@ impl SettingsView {
                 this.update_status = match result {
                     Ok(crate::update::CheckResult::UpToDate) => UpdateStatus::UpToDate,
                     Ok(crate::update::CheckResult::UpdateAvailable(release)) => UpdateStatus::Available(release),
-                    Err(error) => UpdateStatus::Error(error),
+                    Err(message) => UpdateStatus::Error { message, release_url: None },
                 };
+            },
+            cx,
+        );
+    }
+
+    fn install_update(&mut self, release: crate::update::Release, cx: &mut Context<Self>) {
+        if matches!(self.update_status, UpdateStatus::Installing(_)) {
+            return;
+        }
+        let fallback_url = release.url.clone();
+        self.update_status = UpdateStatus::Installing(release.clone());
+        cx.notify();
+        self.run_background(
+            move || crate::update::install_update(&release),
+            move |this, result| match result {
+                Ok(outcome) => {
+                    if std::env::var_os(crate::update::TRAY_PID_ENV).is_some() {
+                        match crate::update::write_handoff(&outcome) {
+                            Ok(()) => {
+                                crate::debug::shutdown();
+                                std::process::exit(crate::update::UPDATE_RELAUNCH_EXIT_CODE);
+                            }
+                            Err(message) => {
+                                this.update_status = UpdateStatus::Error {
+                                    message,
+                                    release_url: Some(fallback_url),
+                                };
+                            }
+                        }
+                    } else {
+                        match crate::update::spawn_after_exit(&outcome, std::process::id()) {
+                            Ok(()) => {
+                                crate::debug::shutdown();
+                                std::process::exit(0);
+                            }
+                            Err(message) => {
+                                this.update_status = UpdateStatus::Error {
+                                    message,
+                                    release_url: Some(fallback_url),
+                                };
+                            }
+                        }
+                    }
+                }
+                Err(message) => {
+                    this.update_status = UpdateStatus::Error {
+                        message,
+                        release_url: Some(fallback_url),
+                    };
+                }
             },
             cx,
         );
@@ -696,43 +750,95 @@ impl Render for SettingsView {
             }
             section
         } else {
+            enum UpdateAction {
+                Check { busy: bool },
+                Install(crate::update::Release),
+                Installing,
+                OpenUrl { label: &'static str, url: String },
+            }
+
             let transport_ok = crate::update::transport_available();
-            let (status_text, status_color, download_url): (SharedString, u32, Option<String>) =
+            let (status_text, status_color, action_kind): (SharedString, u32, UpdateAction) =
                 match &self.update_status {
-                    UpdateStatus::Idle if !transport_ok => {
-                        ("Install curl to check for updates.".into(), 0xff8a8a, None)
-                    }
-                    UpdateStatus::Idle if s.check_updates => {
-                        ("Checks GitHub releases once a day.".into(), QUIET, None)
-                    }
-                    UpdateStatus::Idle => ("Automatic checks are off.".into(), QUIET, None),
-                    UpdateStatus::Checking => ("Checking for updates...".into(), SUBTLE, None),
+                    UpdateStatus::Idle if !transport_ok => (
+                        "Install curl to check for updates.".into(),
+                        0xff8a8a,
+                        UpdateAction::Check { busy: false },
+                    ),
+                    UpdateStatus::Idle if s.check_updates => (
+                        "Checks for updates once a day.".into(),
+                        QUIET,
+                        UpdateAction::Check { busy: false },
+                    ),
+                    UpdateStatus::Idle => (
+                        "Automatic checks are off.".into(),
+                        QUIET,
+                        UpdateAction::Check { busy: false },
+                    ),
+                    UpdateStatus::Checking => (
+                        "Checking for updates...".into(),
+                        SUBTLE,
+                        UpdateAction::Check { busy: true },
+                    ),
                     UpdateStatus::UpToDate => (
                         concat!("Up to date (", env!("CARGO_PKG_VERSION"), ").").into(),
                         SUBTLE,
-                        None,
+                        UpdateAction::Check { busy: false },
+                    ),
+                    UpdateStatus::Available(release) if release.can_install() => (
+                        format!("Version {} is available.", release.version).into(),
+                        TEXT,
+                        UpdateAction::Install(release.clone()),
                     ),
                     UpdateStatus::Available(release) => (
                         format!("Version {} is available.", release.version).into(),
                         TEXT,
-                        Some(release.url.clone()),
+                        UpdateAction::OpenUrl {
+                            label: "Download",
+                            url: release.url.clone(),
+                        },
                     ),
-                    UpdateStatus::Error(error) => (error.clone().into(), 0xff8a8a, None),
+                    UpdateStatus::Installing(release) => (
+                        format!("Updating to {}...", release.version).into(),
+                        SUBTLE,
+                        UpdateAction::Installing,
+                    ),
+                    UpdateStatus::Error { message, release_url: Some(url) } => (
+                        message.clone().into(),
+                        0xff8a8a,
+                        UpdateAction::OpenUrl {
+                            label: "Open release page",
+                            url: url.clone(),
+                        },
+                    ),
+                    UpdateStatus::Error { message, release_url: None } => (
+                        message.clone().into(),
+                        0xff8a8a,
+                        UpdateAction::Check { busy: false },
+                    ),
                 };
-            let action = if let Some(url) = download_url {
-                Self::small_button("download-update")
+            let action = match action_kind {
+                UpdateAction::Install(release) => Self::small_button("install-update")
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Download")
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-            } else {
-                let checking = matches!(self.update_status, UpdateStatus::Checking);
-                Self::small_button("check-updates-now")
+                    .child("Update now")
+                    .on_click(cx.listener(move |this, _, _, cx| this.install_update(release.clone(), cx))),
+                UpdateAction::Installing => Self::small_button("installing-update")
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(if checking { QUIET } else { TEXT }))
+                    .text_color(rgb(QUIET))
+                    .child("Updating..."),
+                UpdateAction::OpenUrl { label, url } => Self::small_button("download-update")
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(label)
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                UpdateAction::Check { busy } => Self::small_button("check-updates-now")
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(if busy { QUIET } else { TEXT }))
                     .child("Check now")
-                    .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
             };
             Self::section("Updates")
                 .child(self.toggle(
