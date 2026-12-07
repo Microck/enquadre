@@ -76,8 +76,9 @@ struct App {
     /// Editor process only: the window to give focus back to when the editor closes.
     editor_previous: Option<HWND>,
     editor_commands: Option<async_channel::Sender<EditorCommand>>,
-    /// Tray process only: the editor launch result, waiting for a selection or cancellation.
-    editor: Option<std::thread::JoinHandle<Option<std::process::Child>>>,
+    /// Tray process only: the hidden editor for the active capture.
+    editor: Option<PreparedEditor>,
+    parked_editor: Option<PreparedEditor>,
     /// The last selection used, with the desktop it was on, for R on the next capture.
     last_region: Option<(RECT, RECT)>,
     shortcut: Option<(u32, u32)>,
@@ -412,7 +413,9 @@ fn after_capture(image: RgbaImage, saved: Option<PathBuf>) {
             }
         }
     });
-    AFTER.lock().unwrap().push(worker);
+    let mut running = AFTER.lock().unwrap();
+    running.retain(|worker| !worker.is_finished());
+    running.push(worker);
 }
 
 fn copy(hwnd: HWND, image: &RgbaImage) -> bool {
@@ -737,7 +740,7 @@ fn open_dialog(owner: HWND) -> Option<PathBuf> {
 /// How this process was started; see `main`.
 pub enum Launch {
     Tray,
-    Stdin,
+    Stdin { reusable: bool },
     File(PathBuf),
 }
 
@@ -747,21 +750,19 @@ pub fn run(launch: Launch) {
     }
     match launch {
         Launch::Tray => run_tray(),
-        Launch::Stdin => {
+        Launch::Stdin { reusable } => {
             // Read on a plain thread from the start, so the tray's write never waits on GPUI
             // initializing.
-            let (sender, receiver) = async_channel::bounded(1);
+            let (sender, receiver) = async_channel::bounded(2);
             std::thread::spawn(move || {
-                let span = crate::debug::span("editor.handoff_read");
-                if let Some(handoff) = Handoff::read(&mut std::io::stdin().lock()) {
-                    let (w, h) = handoff.image.dimensions();
-                    span.finish_with(|| format!("{w}x{h}"));
-                    let _ = sender.send_blocking(handoff);
-                } else {
-                    span.finish_with(|| "empty".into());
+                let mut stdin = std::io::stdin().lock();
+                while let Some(input) = EditorInput::read(&mut stdin) {
+                    if sender.send_blocking(input).is_err() {
+                        break;
+                    }
                 }
             });
-            run_editor(receiver);
+            run_editor(receiver, reusable);
         }
         Launch::File(path) => {
             let image = match image::open(&path) {
@@ -773,14 +774,15 @@ pub fn run(launch: Launch) {
             };
             let mut anchor = POINT::default();
             unsafe { GetCursorPos(&mut anchor) };
-            let (sender, receiver) = async_channel::bounded(1);
-            let _ = sender.try_send(Handoff {
+            let (sender, receiver) = async_channel::bounded(2);
+            let _ = sender.try_send(EditorInput::Prepare(Handoff {
                 image,
                 name: crate::protocol::file_name(&path),
                 anchor: (anchor.x, anchor.y),
                 previous: 0,
-            });
-            run_editor(receiver);
+            }));
+            let _ = sender.try_send(EditorInput::Show);
+            run_editor(receiver, false);
         }
     }
 }

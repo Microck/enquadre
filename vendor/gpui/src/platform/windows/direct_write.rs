@@ -45,7 +45,7 @@ struct DirectWriteComponent {
     builder: IDWriteFontSetBuilder1,
     text_renderer: Arc<TextRendererWrapper>,
 
-    devices: DirectXDevices,
+    devices: Option<DirectXDevices>,
     // Ordinary glyphs use DirectWrite's CPU alpha rasterizer. Allocate the extra shaders
     // and blend resources only when a color glyph actually needs GPU composition.
     gpu_state: OnceCell<GPUState>,
@@ -78,7 +78,7 @@ struct FontIdentifier {
 }
 
 impl DirectWriteComponent {
-    pub fn new(directx_devices: &DirectXDevices) -> Result<Self> {
+    pub fn new(directx_devices: Option<&DirectXDevices>) -> Result<Self> {
         // todo: ideally this would not be a large unsafe block but smaller isolated ones for easier auditing
         unsafe {
             let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -99,7 +99,7 @@ impl DirectWriteComponent {
                 in_memory_loader,
                 builder,
                 text_renderer,
-                devices: directx_devices.clone(),
+                devices: directx_devices.cloned(),
                 gpu_state: OnceCell::new(),
             })
         }
@@ -190,7 +190,7 @@ impl GPUState {
 }
 
 impl DirectWriteTextSystem {
-    pub(crate) fn new(directx_devices: &DirectXDevices) -> Result<Self> {
+    pub(crate) fn new(directx_devices: Option<&DirectXDevices>) -> Result<Self> {
         let components = DirectWriteComponent::new(directx_devices)?;
         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
         let custom_font_collection = unsafe {
@@ -848,7 +848,11 @@ impl DirectWriteState {
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<Vec<u8>> {
         let gpu_state = self.components.gpu_state.get_or_try_init(|| {
-            GPUState::new(&self.components.devices)
+            if let Some(devices) = &self.components.devices {
+                GPUState::new(devices)
+            } else {
+                GPUState::new(&DirectXDevices::new()?)
+            }
         })?;
         let bitmap_size = glyph_bounds.size;
         let subpixel_shift = params
@@ -1214,7 +1218,7 @@ impl DirectWriteState {
     }
 
     fn handle_gpu_lost(&mut self, directx_devices: &DirectXDevices) {
-        self.components.devices = directx_devices.clone();
+        self.components.devices = Some(directx_devices.clone());
         if self.components.gpu_state.take().is_none() {
             return;
         }

@@ -124,6 +124,16 @@ impl Overlay {
         image
     }
 
+    fn editor_handoff(&self, previous: HWND) -> Handoff {
+        let anchor = self.screen_at(self.selection_end());
+        Handoff {
+            image: self.crop(),
+            name: crate::protocol::CAPTURE.to_owned(),
+            anchor: (anchor.x, anchor.y),
+            previous: previous as isize,
+        }
+    }
+
     pub(super) fn width(&self) -> u32 {
         (self.desktop.right - self.desktop.left) as u32
     }
@@ -439,28 +449,33 @@ fn quick_action(hwnd: HWND) {
 }
 
 pub(super) fn selection_action(hwnd: HWND, action: Action) {
-    let selection = APP.with(|app| {
-        let app = app.borrow();
-        let overlay = app.overlay.as_ref().filter(|overlay| overlay.sel.selected)?;
-        Some((overlay.crop(), overlay.screen_at(overlay.selection_end())))
-    });
-    let Some((image, anchor)) = selection else {
-        return;
-    };
-    APP.with(|app| {
+    let selected = APP.with(|app| {
         let mut app = app.borrow_mut();
-        app.last_region = app.overlay.as_ref().map(|o| (o.desktop, o.selection()));
+        let Some(overlay) = app.overlay.as_ref().filter(|overlay| overlay.sel.selected) else {
+            return false;
+        };
+        app.last_region = Some((overlay.desktop, overlay.selection()));
+        true
     });
+    if !selected {
+        return;
+    }
     crate::sound::play(crate::sound::Cue::Shutter);
     if action == Action::Edit {
-        let previous = APP.with(|app| app.borrow().previous);
-        if send_to_editor(image, crate::protocol::CAPTURE, anchor, previous) {
+        let handoff = APP.with(|app| {
+            let app = app.borrow();
+            let overlay = app.overlay.as_ref().unwrap();
+            let prepared = app.editor.as_ref().and_then(|editor| editor.region);
+            (prepared != Some(overlay.sel.rect())).then(|| overlay.editor_handoff(app.previous))
+        });
+        if show_capture_editor(handoff) {
             // The editor takes the foreground and gives it back to `previous` when it closes.
             close(hwnd, false);
         } else {
             alert(hwnd, "Could not open the editor.");
         }
     } else {
+        let image = APP.with(|app| app.borrow().overlay.as_ref().unwrap().crop());
         // The capture screen closes on its own; a quiet tray notification confirms it when enabled.
         let done = if action == Action::Copy {
             copy(hwnd, &image)
@@ -656,8 +671,17 @@ pub(super) fn respond(hwnd: HWND, response: Response, before: Point) {
         }),
         Response::Redraw => {
             APP.with(|app| {
-                if let Some(overlay) = app.borrow_mut().overlay.as_mut().filter(|o| o.sel.selected) {
+                let mut app = app.borrow_mut();
+                let App { overlay, editor, previous, .. } = &mut *app;
+                if let Some(overlay) = overlay.as_mut().filter(|o| o.sel.selected) {
                     overlay.place_actions();
+                    // Prepare the selected crop once while the action bar is open. If
+                    // the selection changes later, Edit sends its current crop.
+                    if !overlay.sel.dragging
+                        && let Some(editor) = editor.as_mut().filter(|editor| editor.region.is_none())
+                    {
+                        editor.prepare(overlay.editor_handoff(*previous), overlay.sel.rect());
+                    }
                 }
             });
             repaint(hwnd);

@@ -312,6 +312,9 @@ pub type OutputHandler = Rc<dyn Fn(RgbaImage, Output, &mut Window, &mut App) -> 
 pub struct Hooks {
     /// Copy or save the composed image; returns success.
     pub output: OutputHandler,
+    /// Lets the Windows capture worker hide the editor and release its document.
+    #[cfg(windows)]
+    pub close: Option<Rc<dyn Fn() -> bool>>,
     /// The clipboard's image, for Ctrl+V.
     pub paste: Rc<dyn Fn(&mut App) -> Option<RgbaImage>>,
     /// Puts recognized text on the clipboard; returns success.
@@ -636,12 +639,18 @@ impl EditorView {
         // Closing the window from its frame while the star reminder shows answers it, like No
         // thanks. Escape and the header's close button go through `close` instead.
         let this = cx.weak_entity();
+        #[cfg(windows)]
+        let close = hooks.close.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = this.update(cx, |this, _| {
                 if this.star.showing {
                     this.answer_star();
                 }
             });
+            #[cfg(windows)]
+            if close.as_ref().is_some_and(|close| close()) {
+                return false;
+            }
             true
         });
         let mut view = Self {
@@ -769,6 +778,10 @@ impl EditorView {
         if self.star.showing {
             self.answer_star();
         }
+        #[cfg(windows)]
+        if self.hooks.close.as_ref().is_some_and(|close| close()) {
+            return;
+        }
         window.remove_window();
     }
 
@@ -871,10 +884,14 @@ impl EditorView {
     // ---- document helpers ------------------------------------------------------------------
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard_frame(window);
+        cx.notify();
+    }
+
+    pub(crate) fn discard_frame(&mut self, window: &mut Window) {
         if let Some(frame) = self.frame.take() {
             let _ = window.drop_image(frame);
         }
-        cx.notify();
     }
 
     fn image_frame(&mut self) -> Arc<RenderImage> {
@@ -1356,6 +1373,8 @@ pub fn preview(image: RgbaImage, name: String, output: std::path::PathBuf) {
                 println!("text {}", text.replace('\n', " | "));
                 true
             }),
+            #[cfg(windows)]
+            close: None,
             store_prefs: Rc::new(|line| println!("prefs {line}")),
             prefs: std::env::var("ENQUADRE_PREFS").ok(),
         };

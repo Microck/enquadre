@@ -56,7 +56,7 @@ pub(crate) struct WindowsPlatformState {
     jump_list: JumpList,
     // NOTE: standard cursor handles don't need to close.
     pub(crate) current_cursor: Option<HCURSOR>,
-    directx_devices: ManuallyDrop<DirectXDevices>,
+    directx_devices: ManuallyDrop<Option<DirectXDevices>>,
 }
 
 #[derive(Default)]
@@ -71,7 +71,7 @@ struct PlatformCallbacks {
 }
 
 impl WindowsPlatformState {
-    fn new(directx_devices: DirectXDevices) -> Self {
+    fn new(directx_devices: Option<DirectXDevices>) -> Self {
         let callbacks = PlatformCallbacks::default();
         let jump_list = JumpList::new();
         let current_cursor = load_cursor(CursorStyle::Arrow);
@@ -92,7 +92,13 @@ impl WindowsPlatform {
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
-        let directx_devices = DirectXDevices::new().context("Creating DirectX devices")?;
+        // ARM64 windows use the software renderer. DirectWrite still creates a GPU device
+        // on demand when composition of a color glyph requires it.
+        let directx_devices = if cfg!(target_arch = "aarch64") {
+            None
+        } else {
+            Some(DirectXDevices::new().context("Creating DirectX devices")?)
+        };
         let (main_sender, main_receiver) = flume::unbounded::<Runnable>();
         let validation_number = if usize::BITS == 64 {
             rand::random::<u64>() as usize
@@ -101,7 +107,7 @@ impl WindowsPlatform {
         };
         let raw_window_handles = Arc::new(RwLock::new(SmallVec::new()));
         let text_system = Arc::new(
-            DirectWriteTextSystem::new(&directx_devices)
+            DirectWriteTextSystem::new(directx_devices.as_ref())
                 .context("Error creating DirectWriteTextSystem")?,
         );
         register_platform_window_class();
@@ -110,7 +116,7 @@ impl WindowsPlatform {
             raw_window_handles: Arc::downgrade(&raw_window_handles),
             validation_number,
             main_receiver: Some(main_receiver),
-            directx_devices: Some(directx_devices),
+            directx_devices,
         };
         let result = unsafe {
             CreateWindowExW(
@@ -135,7 +141,8 @@ impl WindowsPlatform {
             handle,
             validation_number,
         ));
-        let disable_direct_composition = std::env::var(DISABLE_DIRECT_COMPOSITION)
+        let disable_direct_composition = cfg!(target_arch = "aarch64")
+            || std::env::var(DISABLE_DIRECT_COMPOSITION)
             .is_ok_and(|value| value == "true" || value == "1");
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher);
@@ -249,9 +256,11 @@ impl WindowsPlatform {
                 let vsync_provider = VSyncProvider::new();
                 loop {
                     vsync_provider.wait_for_vsync();
-                    if check_device_lost(&directx_device.device) {
+                    if let Some(device) = directx_device.as_mut()
+                        && check_device_lost(&device.device)
+                    {
                         handle_gpu_device_lost(
-                            &mut directx_device,
+                            device,
                             platform_window.as_raw(),
                             validation_number,
                             &all_windows,
@@ -677,7 +686,7 @@ impl Platform for WindowsPlatform {
 impl WindowsPlatformInner {
     fn new(context: &mut PlatformWindowCreateContext) -> Result<Rc<Self>> {
         let state = RefCell::new(WindowsPlatformState::new(
-            context.directx_devices.take().unwrap(),
+            context.directx_devices.take(),
         ));
         Ok(Rc::new(Self {
             state,
@@ -790,7 +799,7 @@ impl WindowsPlatformInner {
         unsafe {
             ManuallyDrop::drop(&mut lock.directx_devices);
         }
-        lock.directx_devices = ManuallyDrop::new(directx_devices.clone());
+        lock.directx_devices = ManuallyDrop::new(Some(directx_devices.clone()));
 
         Some(0)
     }
@@ -825,7 +834,7 @@ pub(crate) struct WindowCreationInfo {
     pub(crate) main_receiver: flume::Receiver<Runnable>,
     pub(crate) platform_window_handle: HWND,
     pub(crate) disable_direct_composition: bool,
-    pub(crate) directx_devices: DirectXDevices,
+    pub(crate) directx_devices: Option<DirectXDevices>,
 }
 
 struct PlatformWindowCreateContext {

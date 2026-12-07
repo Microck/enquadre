@@ -32,7 +32,7 @@ use crate::{
     Capslock,
     platform::{
         PlatformAtlas, PlatformInputHandler, PlatformWindow,
-        linux::software::{SoftwareRenderer, Surface},
+        software::{SoftwareRenderer, Surface},
         linux::wayland::{display::WaylandDisplay, serial::SerialKind},
     },
 };

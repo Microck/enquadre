@@ -1,6 +1,6 @@
 [package]
 name = "enquadre"
-version = "0.1.15"
+version = "0.1.16"
 edition = "2024"
 description = "Lightweight screenshot tool for Windows, macOS and Linux: select, annotate, copy"
 license = "AGPL-3.0-only"

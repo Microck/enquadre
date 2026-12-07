@@ -251,6 +251,18 @@ impl WindowsWindowInner {
     }
 
     fn handle_paint_msg(&self, handle: HWND) -> Option<isize> {
+        let replayed = {
+            let mut state = self.state.borrow_mut();
+            std::mem::take(&mut state.replay_on_expose)
+                && match &mut state.renderer {
+                    super::window::WindowsRenderer::Software(renderer) => renderer.present_cached(),
+                    _ => false,
+                }
+        };
+        if replayed {
+            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+            return Some(0);
+        }
         self.draw_window(handle, false)
     }
 
@@ -1237,7 +1249,14 @@ impl WindowsWindowInner {
     }
 
     fn handle_window_visibility_changed(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
-        if wparam.0 == 1 {
+        let replay = {
+            let mut state = self.state.borrow_mut();
+            let replay = wparam.0 == 1
+                && matches!(&state.renderer, super::window::WindowsRenderer::Software(renderer) if renderer.has_frame());
+            state.replay_on_expose = replay;
+            replay
+        };
+        if wparam.0 == 1 && !replay {
             self.draw_window(handle, false);
         }
         None

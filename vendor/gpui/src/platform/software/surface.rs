@@ -1,8 +1,8 @@
-#[cfg(feature = "wayland")]
+#[cfg(all(not(target_os = "windows"), feature = "wayland"))]
 use crate::{Globals, WaylandClientStatePtr};
-#[cfg(feature = "x11")]
+#[cfg(all(not(target_os = "windows"), feature = "x11"))]
 use std::rc::Rc;
-#[cfg(feature = "wayland")]
+#[cfg(all(not(target_os = "windows"), feature = "wayland"))]
 use std::{
     fs::File,
     os::fd::{AsFd, FromRawFd},
@@ -12,12 +12,12 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-#[cfg(feature = "wayland")]
+#[cfg(all(not(target_os = "windows"), feature = "wayland"))]
 use wayland_client::{
     Connection as WaylandConnection, Dispatch, QueueHandle,
     protocol::{wl_buffer, wl_shm, wl_surface},
 };
-#[cfg(feature = "x11")]
+#[cfg(all(not(target_os = "windows"), feature = "x11"))]
 use x11rb::{
     connection::{Connection, RequestConnection},
     protocol::xproto::{self, ConnectionExt},
@@ -25,14 +25,16 @@ use x11rb::{
 };
 
 pub(crate) enum Surface {
-    #[cfg(feature = "x11")]
+    #[cfg(target_os = "windows")]
+    Windows(windows::Win32::Foundation::HWND),
+    #[cfg(all(not(target_os = "windows"), feature = "x11"))]
     X11 {
         connection: Rc<XCBConnection>,
         window: u32,
         gc: u32,
         depth: u8,
     },
-    #[cfg(feature = "wayland")]
+    #[cfg(all(not(target_os = "windows"), feature = "wayland"))]
     Wayland {
         globals: Globals,
         surface: wl_surface::WlSurface,
@@ -41,7 +43,7 @@ pub(crate) enum Surface {
 }
 
 impl Surface {
-    #[cfg(feature = "x11")]
+    #[cfg(all(not(target_os = "windows"), feature = "x11"))]
     pub(crate) fn x11(
         connection: Rc<XCBConnection>,
         window: u32,
@@ -84,7 +86,7 @@ impl Surface {
         })
     }
 
-    #[cfg(feature = "wayland")]
+    #[cfg(all(not(target_os = "windows"), feature = "wayland"))]
     pub(crate) fn wayland(globals: Globals, surface: wl_surface::WlSurface) -> Self {
         Self::Wayland {
             globals,
@@ -99,9 +101,38 @@ impl Surface {
         width: usize,
         height: usize,
     ) -> anyhow::Result<()> {
+        #[cfg(not(target_os = "windows"))]
         let bytes: &[u8] = bytemuck::cast_slice(pixels);
         match self {
-            #[cfg(feature = "x11")]
+            #[cfg(target_os = "windows")]
+            Self::Windows(window) => {
+                use windows::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, GetDC, ReleaseDC, SetDIBitsToDevice};
+                let width = i32::try_from(width)?;
+                let height = i32::try_from(height)?;
+                let bitmap = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: width,
+                        biHeight: -height,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                unsafe {
+                    let dc = GetDC(Some(*window));
+                    anyhow::ensure!(!dc.is_invalid(), "Could not get the window drawing context");
+                    let rows = SetDIBitsToDevice(
+                        dc, 0, 0, width as u32, height as u32, 0, 0, 0, height as u32,
+                        pixels.as_ptr().cast(), &bitmap, DIB_RGB_COLORS,
+                    );
+                    ReleaseDC(Some(*window), dc);
+                    anyhow::ensure!(rows != 0 && rows != -1, "Could not present the software bitmap");
+                }
+            }
+            #[cfg(all(not(target_os = "windows"), feature = "x11"))]
             Self::X11 {
                 connection,
                 window,
@@ -135,7 +166,7 @@ impl Surface {
                 }
                 connection.flush()?;
             }
-            #[cfg(feature = "wayland")]
+            #[cfg(all(not(target_os = "windows"), feature = "wayland"))]
             Self::Wayland {
                 globals,
                 surface,
@@ -178,14 +209,14 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        #[cfg(feature = "x11")]
+        #[cfg(all(not(target_os = "windows"), feature = "x11"))]
         if let Self::X11 { connection, gc, .. } = self {
             let _ = connection.free_gc(*gc);
         }
     }
 }
 
-#[cfg(feature = "wayland")]
+#[cfg(all(not(target_os = "windows"), feature = "wayland"))]
 pub(crate) struct ShmSlot {
     file: File,
     buffer: wl_buffer::WlBuffer,
@@ -194,7 +225,7 @@ pub(crate) struct ShmSlot {
     height: usize,
 }
 
-#[cfg(feature = "wayland")]
+#[cfg(all(not(target_os = "windows"), feature = "wayland"))]
 impl ShmSlot {
     fn new(globals: &Globals, width: usize, height: usize) -> anyhow::Result<Self> {
         let len = i32::try_from(
@@ -241,14 +272,14 @@ impl ShmSlot {
     }
 }
 
-#[cfg(feature = "wayland")]
+#[cfg(all(not(target_os = "windows"), feature = "wayland"))]
 impl Drop for ShmSlot {
     fn drop(&mut self) {
         self.buffer.destroy()
     }
 }
 
-#[cfg(feature = "wayland")]
+#[cfg(all(not(target_os = "windows"), feature = "wayland"))]
 impl Dispatch<wl_buffer::WlBuffer, Arc<AtomicBool>> for WaylandClientStatePtr {
     fn event(
         _: &mut Self,

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 0.1.16
+
+- On Windows, the editor prepares the selected image before you click Edit, so the screenshot appears sooner.
+- On Windows Arm64, the editor uses less memory while open and frees the screenshot when you close it.
+
 - Fixed Copy (Ctrl+C) in the Linux editor on Wayland, which left an empty clipboard instead of the image when the capture was started from a `--capture` shortcut rather than the tray.
 
 ### 0.1.15

@@ -1,4 +1,4 @@
-//! CPU rendering for native Linux windows. Scene order and color math follow Blade's shaders.
+//! CPU rendering for native windows. Scene order and color math follow Blade's shaders.
 
 mod raster;
 mod surface;
@@ -27,6 +27,7 @@ struct Texture {
     height: usize,
     bytes: Vec<u8>,
     kind: AtlasTextureKind,
+    opaque: bool,
 }
 
 impl PlatformAtlas for SoftwareAtlas {
@@ -58,6 +59,7 @@ impl PlatformAtlas for SoftwareAtlas {
         let texture = Some(Texture {
             width,
             height,
+            opaque: stride == 4 && bytes.iter().skip(3).step_by(4).all(|&alpha| alpha == 255),
             bytes: bytes.into_owned(),
             kind,
         });
@@ -145,13 +147,37 @@ impl SoftwareRenderer {
     }
 
     pub(crate) fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
+        #[cfg(target_os = "windows")]
+        if self.size != size {
+            self.pixels.clear();
+            if size.width.0 <= 1 || size.height.0 <= 1 {
+                self.pixels = Vec::new();
+            }
+        }
         self.size = size;
     }
 
+    #[cfg(target_os = "windows")]
+    pub(crate) fn has_frame(&self) -> bool {
+        !self.pixels.is_empty()
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn present_cached(&mut self) -> bool {
+        self.has_frame()
+            && self.surface.present(
+                &self.pixels,
+                self.size.width.0 as usize,
+                self.size.height.0 as usize,
+            ).is_ok()
+    }
+
+    #[cfg(not(target_os = "windows"))]
     pub(crate) fn update_transparency(&mut self, transparent: bool) {
         self.transparent = transparent;
     }
 
+    #[cfg(not(target_os = "windows"))]
     pub(crate) fn viewport_size(&self) -> Size<DevicePixels> {
         self.size
     }

@@ -2,6 +2,15 @@ mod app_menu;
 mod keyboard;
 mod keystroke;
 
+#[cfg(any(
+    target_os = "windows",
+    all(
+        any(target_os = "linux", target_os = "freebsd"),
+        any(feature = "wayland", feature = "x11")
+    )
+))]
+mod software;
+
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod linux;
 
@@ -492,6 +501,10 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_close(&self, callback: Box<dyn FnOnce()>);
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
     fn draw(&self, scene: &Scene);
+    #[cfg(target_os = "windows")]
+    fn present_cached_scene(&self) -> bool {
+        false
+    }
     fn completed_frame(&self) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
 

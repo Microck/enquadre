@@ -117,14 +117,6 @@ fn extracts_wait_pid_flag_before_double_dash() {
     );
 }
 
-/// One executable, three roles:
-/// - `Enquadre.exe`: the tray app (hotkey, capture screen, Copy/Save). Plain Win32, no GPUI, so
-///   it idles at a few MB.
-/// - `Enquadre.exe --editor`: an editor process that reads one image from stdin. The tray starts
-///   it when a capture begins so the editor is ready by the time Edit is clicked.
-/// - `Enquadre.exe <image>`: just the editor on that file.
-/// - `Enquadre.exe --settings`: the settings window (`settings_ui`), started from the tray.
-/// Editor processes exit when their window closes.
 /// Extracts `--wait-pid <pid>` (used when relaunching after an in-place update) before `--`.
 fn extract_wait_pid(args: Vec<std::ffi::OsString>) -> (Option<u32>, Vec<std::ffi::OsString>) {
     let mut wait_pid = None;
@@ -172,7 +164,8 @@ fn main() {
             Some(path) => ("file", Some(win::Launch::File(path.into()))),
             None => ("tray", Some(win::Launch::Tray)),
         },
-        Some(arg) if arg == "--editor" => ("editor", Some(win::Launch::Stdin)),
+        Some(arg) if arg == "--editor" => ("editor", Some(win::Launch::Stdin { reusable: false })),
+        Some(arg) if arg == "--capture-editor" => ("editor", Some(win::Launch::Stdin { reusable: true })),
         Some(arg) if arg == "--settings" => ("settings", None),
         Some(arg) if arg == "--welcome" => ("welcome", None),
         Some(path) => ("file", Some(win::Launch::File(path.into()))),

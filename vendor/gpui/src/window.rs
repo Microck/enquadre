@@ -2010,8 +2010,14 @@ impl Window {
         self.invalidator.replace_views(views);
     }
 
+    /// Presents the most recently drawn scene.
     #[profiling::function]
-    fn present(&self) {
+    pub fn present(&self) {
+        #[cfg(target_os = "windows")]
+        if !self.needs_present.get() && self.platform_window.present_cached_scene() {
+            profiling::finish_frame!();
+            return;
+        }
         self.platform_window.draw(&self.rendered_frame.scene);
         self.needs_present.set(false);
         profiling::finish_frame!();
