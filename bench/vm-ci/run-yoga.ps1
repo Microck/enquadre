@@ -107,31 +107,36 @@ try {
     Write-Host "Yoga trial exit code: $trialExit"
 } finally {
     $timings.bench_end = [DateTime]::UtcNow.ToString('o')
-    if ((Get-ScheduledTask -TaskName $trialTask -ErrorAction SilentlyContinue).State -ne 'Running') {
-        Unregister-ScheduledTask -TaskName $trialTask -Confirm:$false -ErrorAction SilentlyContinue
-        Start-ScheduledTask -TaskName $recoverTask
-        $recoverExit = Wait-Task $recoverTask
-        if (Test-Path -LiteralPath (Join-Path $stage 'run-01')) {
-            if (Test-Path -LiteralPath (Join-Path $stage 'restore.txt')) {
-                Copy-Item -LiteralPath (Join-Path $stage 'restore.txt') -Destination (Join-Path $stage 'run-01/desktop-restored-full.txt') -Force
-                Get-Content -LiteralPath (Join-Path $stage 'restore.txt') |
-                    Where-Object { $_ -match '^Input desktop |^Benchmark desktop present ' } |
-                    Set-Content -LiteralPath (Join-Path $stage 'run-01/desktop-restored.txt')
-            }
-            Copy-Item -LiteralPath (Join-Path $stage 'run-01') -Destination (Join-Path $OutputDir 'run-01') -Recurse -Force
+    if ((Get-ScheduledTask -TaskName $trialTask -ErrorAction SilentlyContinue).State -eq 'Running') {
+        Stop-ScheduledTask -TaskName $trialTask -ErrorAction SilentlyContinue
+        $stopBy = (Get-Date).AddSeconds(15)
+        while ((Get-ScheduledTask -TaskName $trialTask -ErrorAction SilentlyContinue).State -eq 'Running' -and (Get-Date) -lt $stopBy) {
+            Start-Sleep 1
         }
-        foreach ($log in @('run-01-error.txt', 'guard-stop.log', 'restore.txt')) {
-            $p = Join-Path $stage $log
-            if (Test-Path -LiteralPath $p) {
-                Copy-Item -LiteralPath $p -Destination (Join-Path $OutputDir $log) -Force
-            }
-        }
-        Unregister-ScheduledTask -TaskName $recoverTask -Confirm:$false -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-        $timings.cleanup_end = [DateTime]::UtcNow.ToString('o')
-        $timings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir 'windows-timings.json')
-        if ($recoverExit -ne 0) { throw "Desktop recovery failed with exit code $recoverExit" }
     }
+    Unregister-ScheduledTask -TaskName $trialTask -Confirm:$false -ErrorAction SilentlyContinue
+    Start-ScheduledTask -TaskName $recoverTask -ErrorAction SilentlyContinue
+    $recoverExit = Wait-Task $recoverTask
+    if (Test-Path -LiteralPath (Join-Path $stage 'run-01')) {
+        if (Test-Path -LiteralPath (Join-Path $stage 'restore.txt')) {
+            Copy-Item -LiteralPath (Join-Path $stage 'restore.txt') -Destination (Join-Path $stage 'run-01/desktop-restored-full.txt') -Force
+            Get-Content -LiteralPath (Join-Path $stage 'restore.txt') |
+                Where-Object { $_ -match '^Input desktop |^Benchmark desktop present ' } |
+                Set-Content -LiteralPath (Join-Path $stage 'run-01/desktop-restored.txt')
+        }
+        Copy-Item -LiteralPath (Join-Path $stage 'run-01') -Destination (Join-Path $OutputDir 'run-01') -Recurse -Force
+    }
+    foreach ($log in @('run-01-error.txt', 'guard-stop.log', 'restore.txt')) {
+        $p = Join-Path $stage $log
+        if (Test-Path -LiteralPath $p) {
+            Copy-Item -LiteralPath $p -Destination (Join-Path $OutputDir $log) -Force
+        }
+    }
+    Unregister-ScheduledTask -TaskName $recoverTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    $timings.cleanup_end = [DateTime]::UtcNow.ToString('o')
+    $timings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir 'windows-timings.json')
+    if ($recoverExit -ne 0) { throw "Desktop recovery failed with exit code $recoverExit" }
 }
 
 if ($trialExit -ne 0) {

@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $app = Join-Path $Root 'app/Enquadre.exe'
 $env:ENQUADRE_BENCH_PROCESS_DIRECTORY = Split-Path -Parent $app
+$env:ENQUADRE_BENCH_COMPOSED_EDITOR_PIXELS = '1'
 $capture = Join-Path $Root 'capture-latency.exe'
 $editor = Join-Path $Root 'editor-process-observer.exe'
 if (Test-Path $Output) { throw 'Refusing to overwrite an existing run' }

@@ -81,9 +81,12 @@ MAC_OUT="$OUTPUT_DIR/macos-run"
 mkdir -p "$MAC_OUT"
 
 cleanup_mac() {
-  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/trial" "$MAC_OUT/trial" 2>/dev/null || true
-  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/installed-inventory.json" "$MAC_OUT/installed-inventory.json" 2>/dev/null || true
-  "$OSMATES" vm exec "$MAC_VM" --user microck -- rm -rf "$MAC_STAGE" 2>/dev/null || true
+  local copy_ok=1
+  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/trial" "$MAC_OUT/trial" 2>/dev/null || copy_ok=0
+  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/installed-inventory.json" "$MAC_OUT/installed-inventory.json" 2>/dev/null || copy_ok=0
+  if [[ $copy_ok == 1 ]]; then
+    "$OSMATES" vm exec "$MAC_VM" --user microck -- rm -rf "$MAC_STAGE" 2>/dev/null || true
+  fi
   "$OSMATES" vm stop "$MAC_VM" || true
   MAC_CLEANUP_END="$(ts)"
   write_timings
@@ -125,7 +128,7 @@ codesign --verify --deep --strict "$PWD/Enquadre.app"
 printf '%s  %s\n' "$expected_exe_sha" "$PWD/Enquadre.app/Contents/MacOS/Enquadre" | shasum -a 256 -c
 xattr -dr com.apple.quarantine "$PWD/Enquadre.app" 2>/dev/null || true
 obs="/Users/microck/enquadre-bench/preview-v6/MacBench.app"
-obs_bin="$obs/Contents/MacOS/MacBench"
+obs_bin="$obs/Contents/MacOS/$(/usr/local/bin/python3 -c "import plistlib; print(plistlib.loads(open('$obs/Contents/Info.plist','rb').read())['CFBundleExecutable'])")"
 printf '%s  %s\n' "$expected_obs_sha" "$obs_bin" | shasum -a 256 -c
 /usr/local/bin/python3 - "$PWD/Enquadre.app" "$PWD/installed-inventory.json" <<'PY'
 import hashlib, json, sys
@@ -170,9 +173,12 @@ LINUX_OUT="$OUTPUT_DIR/linux-run"
 mkdir -p "$LINUX_OUT"
 
 cleanup_linux() {
-  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/trial" "$LINUX_OUT/trial" 2>/dev/null || true
-  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/installed-inventory.json" "$LINUX_OUT/installed-inventory.json" 2>/dev/null || true
-  "$OSMATES" vm exec "$LINUX_VM" --user microck -- rm -rf "$LINUX_STAGE" 2>/dev/null || true
+  local copy_ok=1
+  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/trial" "$LINUX_OUT/trial" 2>/dev/null || copy_ok=0
+  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/installed-inventory.json" "$LINUX_OUT/installed-inventory.json" 2>/dev/null || copy_ok=0
+  if [[ $copy_ok == 1 ]]; then
+    "$OSMATES" vm exec "$LINUX_VM" --user microck -- rm -rf "$LINUX_STAGE" 2>/dev/null || true
+  fi
   "$OSMATES" vm stop "$LINUX_VM" || true
   LINUX_CLEANUP_END="$(ts)"
   write_timings

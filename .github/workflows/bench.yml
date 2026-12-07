@@ -14,6 +14,11 @@ on:
     branches: [main]
     paths:
       - 'src/**'
+      - 'vendor/**'
+      - 'build.rs'
+      - 'build/**'
+      - 'assets/**'
+      - '.cargo/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'packaging/**'
@@ -22,6 +27,11 @@ on:
   pull_request:
     paths:
       - 'src/**'
+      - 'vendor/**'
+      - 'build.rs'
+      - 'build/**'
+      - 'assets/**'
+      - '.cargo/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'packaging/**'
@@ -207,9 +217,6 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     needs: [evaluator, build-windows-arm64]
     runs-on: [self-hosted, Windows, ARM64, yoga-bench]
-    concurrency:
-      group: bench-yoga
-      cancel-in-progress: false
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -238,9 +245,6 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     needs: [evaluator, build-macos-arm64, build-linux-arm64]
     runs-on: [self-hosted, macOS, ARM64, osmates-bench]
-    concurrency:
-      group: bench-osmates
-      cancel-in-progress: false
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
