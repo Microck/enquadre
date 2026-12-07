@@ -116,22 +116,25 @@ impl Handoff {
     }
 }
 
-/// How the capture screen ended. Every choice except Cancel carries the selection.
+/// How the capture screen ended. Selections carry the cropped image and region; Color carries
+/// the sampled `#RRGGBB` hex string.
 pub enum Outcome {
     Copy(RgbaImage, Rect),
     Save(RgbaImage, Rect),
     Edit(RgbaImage, Rect),
     /// The selection was made under quick copy or save: run these on it.
     Quick(RgbaImage, Rect, crate::settings::QuickActions),
+    /// C while hovering: copy this `#RRGGBB` hex color.
+    Color(String),
     Cancel,
 }
 
 impl Outcome {
-    /// The selected region (image pixels), unless the capture was cancelled.
+    /// The selected region (image pixels), unless cancelled or a color pick.
     pub fn region(&self) -> Option<Rect> {
         match self {
             Outcome::Copy(_, r) | Outcome::Save(_, r) | Outcome::Edit(_, r) | Outcome::Quick(_, r, _) => Some(*r),
-            Outcome::Cancel => None,
+            Outcome::Color(_) | Outcome::Cancel => None,
         }
     }
 }

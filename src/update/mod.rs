@@ -21,12 +21,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod apply;
 mod install;
 #[cfg(windows)]
-pub use apply::InstallOutcome;
-#[cfg(not(windows))]
-pub use apply::waited_for_relaunch;
 pub use apply::{
-    TRAY_PID_ENV, UPDATE_RELAUNCH_EXIT_CODE, cleanup_after_update, install_update,
-    spawn_after_exit, take_handoff, wait_for_pid, write_handoff,
+    COPYDATA_ACCEPTED, COPYDATA_BUSY, InstalledUpdate, MAX_IPC_BYTES, UPDATE_COPYDATA_TAG,
+    parse_win_update_request, write_win_update_reply,
+};
+#[cfg(not(windows))]
+pub use apply::{TrayUpdateRequest, remove_tray_socket, start_tray_ipc, waited_for_relaunch};
+pub use apply::{
+    TrayDispatch, cleanup_after_update, install_update, request_tray_update, spawn_after_exit,
+    wait_for_pid,
 };
 pub use install::{InstallMethod, install_method, update_package};
 
@@ -206,6 +209,50 @@ impl Release {
         manifest
             .asset(&asset_name)
             .is_some_and(|asset| safe_download_url(&asset.url).is_some() && asset.size > 0 && asset.size <= MAX_ASSET_BYTES)
+    }
+
+    /// Serializes this release into the same JSON schema read by `parse_latest_release` so
+    /// Settings can forward a discovered release to the live tray process over IPC.
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("tag_name".into(), serde_json::Value::String(format!("v{}", self.version)));
+        obj.insert("html_url".into(), serde_json::Value::String(self.url.clone()));
+        if let Some(manifest) = &self.manifest {
+            let mut assets = serde_json::Map::new();
+            for asset in &manifest.assets {
+                assets.insert(
+                    asset.name.clone(),
+                    serde_json::json!({
+                        "url": asset.url,
+                        "size": asset.size,
+                    }),
+                );
+            }
+            obj.insert("assets".into(), serde_json::Value::Object(assets));
+            obj.insert("sha256sums".into(), serde_json::Value::String(manifest.sha256sums.clone()));
+            obj.insert(
+                "sha256sums_sig".into(),
+                serde_json::Value::String(manifest.sha256sums_sig.clone()),
+            );
+        }
+        serde_json::Value::Object(obj)
+    }
+
+    /// Reconstructs a `Release` from JSON using the same validation rules as `parse_latest_release`.
+    pub(crate) fn from_json(value: &serde_json::Value) -> Option<Self> {
+        let obj = value.as_object()?;
+        if obj.get("draft").and_then(serde_json::Value::as_bool).unwrap_or(false)
+            || obj.get("prerelease").and_then(serde_json::Value::as_bool).unwrap_or(false)
+        {
+            return None;
+        }
+        let tag = obj.get("tag_name")?.as_str()?;
+        let version = Version::parse(tag)?;
+        let fallback = format!("{RELEASES_PREFIX}tag/{tag}");
+        let raw_url = obj.get("html_url").and_then(serde_json::Value::as_str).unwrap_or(&fallback);
+        let url = safe_release_url(raw_url).to_owned();
+        let manifest = parse_signed_manifest(obj);
+        Some(Self { version, url, manifest })
     }
 }
 

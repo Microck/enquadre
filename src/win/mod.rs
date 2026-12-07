@@ -56,8 +56,6 @@ const SETTINGS_CLOSED: u32 = WM_APP + 3;
 const UPDATE_CHECKED: u32 = WM_APP + 4;
 /// An in-app update install finished on a worker thread.
 const UPDATE_INSTALLED: u32 = WM_APP + 5;
-/// Settings finished staging/installing an update and handed off relaunch to the tray.
-const UPDATE_HANDOFF: u32 = WM_APP + 6;
 thread_local! { static APP: RefCell<App> = RefCell::new(App::default()); }
 
 #[derive(Clone)]
@@ -78,8 +76,8 @@ struct App {
     /// Editor process only: the window to give focus back to when the editor closes.
     editor_previous: Option<HWND>,
     editor_commands: Option<async_channel::Sender<EditorCommand>>,
-    /// Tray process only: an editor process started with the capture screen, waiting on stdin.
-    editor: Option<std::process::Child>,
+    /// Tray process only: the editor launch result, waiting for a selection or cancellation.
+    editor: Option<std::thread::JoinHandle<Option<std::process::Child>>>,
     /// The last selection used, with the desktop it was on, for R on the next capture.
     last_region: Option<(RECT, RECT)>,
     shortcut: Option<(u32, u32)>,
@@ -99,6 +97,8 @@ struct App {
     checking_updates: bool,
     /// True while an in-place update is downloading or installing.
     updating: bool,
+    /// Keeps the cross-process update lock held after spawning the updated build until exit.
+    completed_update: Option<crate::update::InstalledUpdate>,
 }
 
 fn text16(text: &str) -> Vec<u16> {
@@ -501,9 +501,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     drain_update_installs();
                     return 0;
                 }
-                UPDATE_HANDOFF => {
-                    finish_update_handoff();
-                    return 0;
+                WM_COPYDATA => {
+                    return handle_update_copydata(lp);
                 }
                 WM_TIMER if wp == DELAY_TIMER => {
                     countdown_tick(hwnd);
@@ -546,7 +545,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                                 match target {
                                     NotificationTarget::File(path) => reveal(&path),
                                     NotificationTarget::Url(url) => crate::update::open_release_page(&url),
-                                    NotificationTarget::Update(release) => start_update_install(release),
+                                    NotificationTarget::Update(release) => {
+                                        let _ = start_update_install(release, None);
+                                    }
                                 }
                             }
                             flush_pending_update_balloon();

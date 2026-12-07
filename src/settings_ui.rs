@@ -506,36 +506,23 @@ impl SettingsView {
         self.update_status = UpdateStatus::Installing(release.clone());
         cx.notify();
         self.run_background(
-            move || crate::update::install_update(&release),
+            move || match crate::update::request_tray_update(&release) {
+                crate::update::TrayDispatch::Completed => Ok(()),
+                crate::update::TrayDispatch::Error(message) => Err(message),
+                crate::update::TrayDispatch::NoTray => {
+                    let _guard = StandaloneUpdateGuard::enter();
+                    let installed = crate::update::install_update(&release)?;
+                    crate::update::spawn_after_exit(&installed.outcome, std::process::id())?;
+                    // Keep the exclusive update lock held until the OS reaps this process.
+                    std::mem::forget(installed);
+                    crate::debug::shutdown();
+                    std::process::exit(0);
+                }
+            },
             move |this, result| match result {
-                Ok(outcome) => {
-                    if std::env::var_os(crate::update::TRAY_PID_ENV).is_some() {
-                        match crate::update::write_handoff(&outcome) {
-                            Ok(()) => {
-                                crate::debug::shutdown();
-                                std::process::exit(crate::update::UPDATE_RELAUNCH_EXIT_CODE);
-                            }
-                            Err(message) => {
-                                this.update_status = UpdateStatus::Error {
-                                    message,
-                                    release_url: Some(fallback_url),
-                                };
-                            }
-                        }
-                    } else {
-                        match crate::update::spawn_after_exit(&outcome, std::process::id()) {
-                            Ok(()) => {
-                                crate::debug::shutdown();
-                                std::process::exit(0);
-                            }
-                            Err(message) => {
-                                this.update_status = UpdateStatus::Error {
-                                    message,
-                                    release_url: Some(fallback_url),
-                                };
-                            }
-                        }
-                    }
+                Ok(()) => {
+                    crate::debug::shutdown();
+                    std::process::exit(0);
                 }
                 Err(message) => {
                     this.update_status = UpdateStatus::Error {
@@ -964,9 +951,50 @@ impl Render for SettingsView {
     }
 }
 
+static STANDALONE_UPDATE: std::sync::OnceLock<(std::sync::Mutex<bool>, std::sync::Condvar)> =
+    std::sync::OnceLock::new();
+
+fn standalone_update_state() -> &'static (std::sync::Mutex<bool>, std::sync::Condvar) {
+    STANDALONE_UPDATE.get_or_init(|| (std::sync::Mutex::new(false), std::sync::Condvar::new()))
+}
+
+fn standalone_update_in_progress() -> bool {
+    *standalone_update_state().0.lock().unwrap()
+}
+
+struct StandaloneUpdateGuard;
+
+impl StandaloneUpdateGuard {
+    fn enter() -> Self {
+        *standalone_update_state().0.lock().unwrap() = true;
+        Self
+    }
+}
+
+impl Drop for StandaloneUpdateGuard {
+    fn drop(&mut self) {
+        let (lock, cv) = standalone_update_state();
+        *lock.lock().unwrap() = false;
+        cv.notify_all();
+    }
+}
+
+fn wait_for_standalone_update() {
+    let (lock, cv) = standalone_update_state();
+    let mut active = lock.lock().unwrap();
+    while *active {
+        active = cv.wait(active).unwrap();
+    }
+}
+
 /// Runs the settings window until it is closed.
 pub fn run() {
     crate::ui::run_windowed(|cx: &mut App| {
+        cx.on_app_quit(|_| {
+            wait_for_standalone_update();
+            async {}
+        })
+        .detach();
         #[cfg(target_os = "macos")]
         {
             crate::unix::apply_mac_activation_policy(settings::load().dock_icon);
@@ -981,10 +1009,11 @@ pub fn run() {
             ..Default::default()
         };
         let _ = cx.open_window(options, |window, cx| {
+            // Keep a standalone (no-tray) Settings process alive while replacing files on disk so
+            // closing the window cannot interrupt a binary swap or skip rollback.
+            window.on_window_should_close(cx, |_, _| !standalone_update_in_progress());
             #[cfg(windows)]
             crate::win::forward_print_screen(window, cx);
-            #[cfg(not(windows))]
-            let _ = window;
             cx.new(|cx| {
                 let saved = settings::load();
                 // The capture shortcut saves itself; reload after each change so the quick
@@ -1015,5 +1044,6 @@ pub fn run() {
         });
         cx.activate(true);
     });
+    wait_for_standalone_update();
 }
 

@@ -206,28 +206,7 @@ fn activate(item: Item) {
                 // Already installing on a worker thread.
             } else if let Some(release) = existing {
                 if release.can_install() {
-                    let mut guard = state().lock().unwrap();
-                    if !guard.updating {
-                        guard.updating = true;
-                        drop(guard);
-                        refresh();
-                        notify(&format!("Updating to Enquadre v{}...", release.version));
-                        std::thread::spawn(move || {
-                            match crate::update::install_update(&release)
-                                .and_then(|outcome| crate::update::spawn_after_exit(&outcome, std::process::id()))
-                            {
-                                Ok(()) => {
-                                    crate::debug::shutdown();
-                                    std::process::exit(0);
-                                }
-                                Err(error) => {
-                                    state().lock().unwrap().updating = false;
-                                    refresh();
-                                    notify(&format!("Update failed: {error}"));
-                                }
-                            }
-                        });
-                    }
+                    begin_update(release, None);
                 } else {
                     crate::update::open_release_page(&release.url);
                 }
@@ -373,12 +352,65 @@ fn single_instance() -> Option<std::fs::File> {
     None
 }
 
+fn begin_update(
+    release: crate::update::Release,
+    request: Option<crate::update::TrayUpdateRequest>,
+) {
+    {
+        let mut guard = state().lock().unwrap();
+        if guard.updating {
+            drop(guard);
+            if let Some(req) = request {
+                req.reply(Err("An update is already in progress."));
+            }
+            return;
+        }
+        guard.updating = true;
+    }
+    refresh();
+    notify(&format!("Updating to Enquadre v{}...", release.version));
+    std::thread::spawn(move || match crate::update::install_update(&release) {
+        Ok(installed) => match crate::update::spawn_after_exit(&installed.outcome, std::process::id()) {
+            Ok(()) => {
+                crate::update::remove_tray_socket();
+                if let Some(req) = request {
+                    req.reply(Ok(()));
+                }
+                // Keep the exclusive update lock held until the OS reaps this process.
+                std::mem::forget(installed);
+                crate::debug::shutdown();
+                std::process::exit(0);
+            }
+            Err(error) => {
+                state().lock().unwrap().updating = false;
+                refresh();
+                notify(&format!("Update failed: {error}"));
+                if let Some(req) = request {
+                    req.reply(Err(&error));
+                }
+            }
+        },
+        Err(error) => {
+            state().lock().unwrap().updating = false;
+            refresh();
+            notify(&format!("Update failed: {error}"));
+            if let Some(req) = request {
+                req.reply(Err(&error));
+            }
+        }
+    });
+}
+
 fn start_tray() -> Option<std::fs::File> {
     let Some(lock) = single_instance() else {
         crate::debug::mark("tray.already_running");
         return None;
     };
     crate::update::cleanup_after_update();
+    crate::update::start_tray_ipc(|req| {
+        let release = req.release.clone();
+        begin_update(release, Some(req));
+    });
     {
         let mut state = state().lock().unwrap();
         state.tray = true;

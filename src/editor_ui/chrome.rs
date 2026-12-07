@@ -127,8 +127,11 @@ impl EditorView {
         let (w, h) = self.frame_size;
         // The Copy button only ever says Copy or Copied, at a fixed width, so the header never
         // shifts; other notices (text recognition) show beside the image size instead.
-        let copied = self.copied.is_some_and(|(_, label)| label == "Copied");
-        let notice = self.ocr_status.or(self.copied.map(|(_, label)| label).filter(|&label| label != "Copied"));
+        let copied = self.copied.as_ref().is_some_and(|(_, label)| label.as_ref() == "Copied");
+        let notice: Option<SharedString> = self
+            .ocr_status
+            .map(SharedString::from)
+            .or_else(|| self.copied.as_ref().map(|(_, label)| label.clone()).filter(|label| label.as_ref() != "Copied"));
         let brand = div()
             .flex()
             .items_center()
@@ -168,7 +171,9 @@ impl EditorView {
                         .gap_1()
                         .text_size(px(12.))
                         .text_color(rgb(SUBTLE))
-                        .when(matches!(notice, "Copied text" | "Saved"), |s| s.child(icon_svg("tick.svg", 14., ACCENT)))
+                        .when(notice.starts_with("Copied") || notice.as_ref() == "Saved", |s| {
+                            s.child(icon_svg("tick.svg", 14., ACCENT))
+                        })
                         .child(notice),
                 )
             });
@@ -495,7 +500,9 @@ impl EditorView {
     }
 
     pub(super) fn tray(&self, cx: &Context<Self>) -> impl IntoElement {
-        let selected = self.selected_shape().filter(|_| self.tool != Tool::Crop);
+        let selected = self
+            .selected_shape()
+            .filter(|_| !matches!(self.tool, Tool::Crop | Tool::ColorPicker));
         let label = match selected {
             Some(_) => "Selection",
             // Short names, like edit.here's tray labels.
@@ -662,6 +669,55 @@ impl EditorView {
                 Tool::Step => {
                     items.push(divider().into_any_element());
                     items.push(quiet("Click to place the next number").into_any_element());
+                }
+                Tool::ColorPicker => {
+                    let display = self
+                        .hover_sample
+                        .map(|(_, _, c)| c)
+                        .or(self.picked_color)
+                        .unwrap_or(self.color);
+                    let [r, g, b] = render::rgb(display);
+                    items.push(
+                        div()
+                            .size(px(18.))
+                            .rounded_full()
+                            .bg(rgb(display))
+                            .border_1()
+                            .border_color(rgba(0xfafafa26))
+                            .into_any_element(),
+                    );
+                    items.push(
+                        div()
+                            .font_family(MONO_FONT)
+                            .text_color(rgb(TEXT))
+                            .child(crate::chrome::format_hex([r, g, b]))
+                            .into_any_element(),
+                    );
+                    items.push(
+                        div()
+                            .font_family(MONO_FONT)
+                            .text_color(rgb(QUIET))
+                            .child(format!("rgb({r}, {g}, {b})"))
+                            .into_any_element(),
+                    );
+                    items.push(divider().into_any_element());
+                    if self.sampling_return.is_some() {
+                        items.push(quiet("Click a pixel to pick its color").into_any_element());
+                    } else {
+                        items.push(
+                            self.text_button(
+                                Control::TrayAction(0),
+                                Action::CopyColor(display),
+                                "Copy hex",
+                                Some("copy.svg"),
+                                false,
+                                cx,
+                            )
+                            .into_any_element(),
+                        );
+                        items.push(divider().into_any_element());
+                        items.push(quiet("Click the image to pick and copy").into_any_element());
+                    }
                 }
                 _ => {}
             }

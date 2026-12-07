@@ -51,7 +51,7 @@ mod capture_tests;
 pub(crate) use capture::{direct_save, notify, notify_done, quick_finish};
 #[cfg(target_os = "linux")]
 pub(crate) use capture::selection_finished;
-pub(crate) use clipboard::{Clip, copy_and_hold};
+pub(crate) use clipboard::{Clip, copy_and_hold, copy_color};
 pub(crate) use tray::{cursor, set_start_at_login, starts_at_login};
 #[cfg(target_os = "macos")]
 pub(crate) use tray::{
@@ -479,17 +479,10 @@ fn spawn_with_delay(args: &[&str], delay: Option<u8>) -> Option<(Child, PipeRead
 /// Starts `Enquadre <args>` without a report pipe (countdown, settings, welcome).
 fn spawn_plain(args: &[&str]) -> Option<Child> {
     let exe = std::env::current_exe().ok()?;
-    let mut command = Command::new(exe);
-    command
+    Command::new(exe)
         .args(args)
         .env_remove(REPORT_FD_ENV)
-        .env_remove("ENQUADRE_CAPTURE_DELAY");
-    if args == ["--settings"] && STATE.get().is_some_and(|s| s.lock().unwrap().tray) {
-        command.env(crate::update::TRAY_PID_ENV, std::process::id().to_string());
-    } else {
-        command.env_remove(crate::update::TRAY_PID_ENV);
-    }
-    command
+        .env_remove("ENQUADRE_CAPTURE_DELAY")
         .spawn()
         .map_err(|error| eprintln!("Could not start {}: {error}", args.join(" ")))
         .ok()
@@ -508,9 +501,8 @@ fn listen(
     // Its own thread, so the tray takes its Dock icon back the moment the child exits, even
     // while a report below (an after-capture command) is still running.
     let exited = std::thread::spawn(move || {
-        let status = child.wait().ok();
+        let _ = child.wait();
         tray::window_child(false);
-        status
     });
     std::thread::spawn(move || {
         if let Some(mut reports) = reports {
@@ -548,22 +540,8 @@ fn listen(
                 }
             }
         }
-        let status = exited.join().ok().flatten();
+        let _ = exited.join();
         release_capture(id);
-        if edits_shortcuts
-            && status.and_then(|s| s.code()) == Some(crate::update::UPDATE_RELAUNCH_EXIT_CODE)
-            && let Some(outcome) = crate::update::take_handoff()
-        {
-            match crate::update::spawn_after_exit(&outcome, std::process::id()) {
-                Ok(()) => {
-                    crate::debug::shutdown();
-                    std::process::exit(0);
-                }
-                Err(error) => {
-                    notify(&format!("Could not finish update: {error}"));
-                }
-            }
-        }
         if edits_shortcuts {
             shortcut_editor_closed();
         }

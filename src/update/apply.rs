@@ -1,13 +1,17 @@
-//! Verified in-place update installation, handoff between Settings and tray, and relaunch.
+//! Verified in-place update installation, cross-process coordination with the live tray, and relaunch.
 //!
 //! Every direct install downloads the exact GitHub Release artifact already built by
 //! `.github/workflows/release.yml`, checks its Ed25519 minisign signature and SHA-256 digest before
 //! modifying any installed files, and swaps the binary or bundle atomically.
+//!
+//! An exclusive cross-process lock (`update.lock`) prevents overlapping installs from racing on
+//! the executable on disk. When a tray process is running, `--settings` delegates update requests
+//! to that live tray over local IPC (`tray.sock` on Unix, `WM_COPYDATA` on Windows) regardless of
+//! how Settings was launched, so the tray owns the swap, teardown, and relaunch.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-#[cfg(not(windows))]
 use std::time::{Duration, Instant};
 
 use super::install::UpdatePackage;
@@ -16,13 +20,8 @@ use super::{
     update_package, verify_signed_sums,
 };
 
-/// Environment variable set by the tray when spawning `--settings` so Settings knows a parent
-/// tray is waiting on its exit code and can perform the clean shutdown and relaunch.
-pub const TRAY_PID_ENV: &str = "ENQUADRE_TRAY_PID";
-
-/// Process exit code used by `--settings` after staging/installing an update to instruct its
-/// parent tray to read the handoff file, remove its tray icon, relaunch the new build, and exit.
-pub const UPDATE_RELAUNCH_EXIT_CODE: i32 = 42;
+/// Maximum IPC request or reply payload size (matches the release manifest cap).
+pub const MAX_IPC_BYTES: usize = 512 * 1024;
 
 /// Action the caller must run right before exiting so the updated version starts cleanly.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,75 +31,502 @@ pub enum InstallOutcome {
     Relaunch { program: PathBuf },
     /// Verified Windows NSIS `Setup.exe` is staged on disk; launch it silently with `/RELAUNCH`
     /// and exit so it replaces `Enquadre.exe`, updates registry metadata, and relaunches.
+    #[cfg_attr(not(windows), allow(dead_code))]
     RunInstaller { installer: PathBuf, install_dir: PathBuf },
 }
 
-fn handoff_file() -> PathBuf {
-    crate::settings::file().with_file_name("update-handoff")
+/// Exclusive cross-process lock held from the start of `install_update` until the owning process
+/// finishes spawning the updated build and exits (or drops it on failure).
+struct UpdateLock {
+    _file: fs::File,
+}
+
+impl UpdateLock {
+    fn acquire() -> Result<Self, String> {
+        Self::acquire_at(&update_lock_file())
+    }
+
+    fn acquire_at(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Could not prepare update lock: {e}"))?;
+        }
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("Could not open update lock: {e}"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(fs::TryLockError::WouldBlock) => {
+                Err("An update is already in progress.".to_owned())
+            }
+            Err(fs::TryLockError::Error(err)) => {
+                Err(format!("Could not lock update state: {err}"))
+            }
+        }
+    }
+}
+
+/// A verified, staged/swapped update together with the exclusive `update.lock` that must stay
+/// held until the process spawns the new build and exits.
+pub struct InstalledUpdate {
+    pub outcome: InstallOutcome,
+    _lock: UpdateLock,
+}
+
+fn update_lock_file() -> PathBuf {
+    crate::settings::file().with_file_name("update.lock")
 }
 
 fn updates_dir() -> PathBuf {
     crate::settings::file().with_file_name("updates")
 }
 
-/// Persists `outcome` atomically next to `settings.txt` so the parent tray can finish the
-/// relaunch after `--settings` exits with `UPDATE_RELAUNCH_EXIT_CODE`.
-pub fn write_handoff(outcome: &InstallOutcome) -> Result<(), String> {
-    write_handoff_at(&handoff_file(), outcome)
+/// Result of asking the live tray process to run an update requested from `--settings`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrayDispatch {
+    /// The live tray verified, installed, and launched the updated build; Settings should exit.
+    Completed,
+    /// A live tray was detected (or handled the request) and reported an error.
+    Error(String),
+    /// No live tray process is running, so standalone `--settings` may install directly.
+    NoTray,
 }
 
-fn write_handoff_at(path: &Path, outcome: &InstallOutcome) -> Result<(), String> {
-    let payload = match outcome {
-        InstallOutcome::Relaunch { program } => serde_json::json!({
-            "kind": "relaunch",
-            "program": program.to_string_lossy(),
-        }),
-        InstallOutcome::RunInstaller { installer, install_dir } => serde_json::json!({
-            "kind": "installer",
-            "installer": installer.to_string_lossy(),
-            "install_dir": install_dir.to_string_lossy(),
-        }),
+// ---- Unix tray IPC (macOS and Linux) ------------------------------------------------------------
+
+#[cfg(not(windows))]
+fn tray_lock_file() -> PathBuf {
+    crate::settings::file().with_file_name("tray.lock")
+}
+
+#[cfg(not(windows))]
+fn tray_socket_file() -> PathBuf {
+    let preferred = crate::settings::file().with_file_name("tray.sock");
+    // macOS limits AF_UNIX sun_path to 104 bytes; fall back to the per-user temp dir if needed.
+    if preferred.as_os_str().len() <= 95 {
+        preferred
+    } else {
+        std::env::temp_dir().join("enquadre-tray.sock")
+    }
+}
+
+/// Removes the tray IPC socket right before the tray spawns the updated build and exits.
+#[cfg(not(windows))]
+pub fn remove_tray_socket() {
+    let _ = fs::remove_file(tray_socket_file());
+}
+
+#[cfg(not(windows))]
+fn is_lock_held(path: &Path) -> bool {
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(path) else {
+        return false;
     };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Could not prepare update handoff: {e}"))?;
+    matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
+/// An update request received by the live Unix tray over `tray.sock`.
+#[cfg(not(windows))]
+pub struct TrayUpdateRequest {
+    pub release: Release,
+    reply: Option<std::os::unix::net::UnixStream>,
+}
+
+#[cfg(not(windows))]
+impl TrayUpdateRequest {
+    /// Sends the final update outcome back to the waiting `--settings` process, ignoring broken
+    /// pipes if the user closed Settings while the tray kept updating.
+    pub fn reply(mut self, result: Result<(), &str>) {
+        use std::io::Write;
+        let Some(mut stream) = self.reply.take() else {
+            return;
+        };
+        let payload = match result {
+            Ok(()) => serde_json::json!({ "ok": true }),
+            Err(error) => serde_json::json!({ "ok": false, "error": error }),
+        };
+        let mut line = payload.to_string();
+        line.push('\n');
+        let _ = stream.write_all(line.as_bytes());
+        let _ = stream.flush();
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    fs::write(&tmp, payload.to_string()).map_err(|e| format!("Could not write update handoff: {e}"))?;
-    if let Err(err) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Could not commit update handoff: {err}"));
+}
+
+/// Starts the Unix tray's local IPC listener so any `--settings` window (whether opened from the
+/// tray or launched standalone) delegates updates to the live tray process.
+#[cfg(not(windows))]
+pub fn start_tray_ipc(on_request: impl Fn(TrayUpdateRequest) + Send + Sync + 'static) {
+    let _ = start_tray_ipc_at(tray_socket_file(), on_request);
+}
+
+#[cfg(not(windows))]
+fn start_tray_ipc_at(
+    sock: PathBuf,
+    on_request: impl Fn(TrayUpdateRequest) + Send + Sync + 'static,
+) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    if let Some(parent) = sock.parent() {
+        fs::create_dir_all(parent)?;
     }
+    let _ = fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock)?;
+    let _ = fs::set_permissions(&sock, fs::Permissions::from_mode(0o600));
+    let _ = std::thread::Builder::new().name("enquadre-ipc".into()).spawn(move || {
+        for incoming in listener.incoming() {
+            let Ok(mut stream) = incoming else { continue };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+            let mut line = String::new();
+            let read_ok = {
+                let mut reader = BufReader::new((&mut stream).take((MAX_IPC_BYTES + 1) as u64));
+                reader.read_line(&mut line).is_ok()
+            };
+            if !read_ok || line.len() > MAX_IPC_BYTES {
+                let _ = stream.write_all(b"{\"ok\":false,\"error\":\"Invalid update request.\"}\n");
+                let _ = stream.flush();
+                continue;
+            }
+            let parsed = serde_json::from_str::<serde_json::Value>(line.trim())
+                .ok()
+                .and_then(|value| Release::from_json(&value));
+            let Some(release) = parsed else {
+                let _ = stream.write_all(b"{\"ok\":false,\"error\":\"Invalid update request.\"}\n");
+                let _ = stream.flush();
+                continue;
+            };
+            on_request(TrayUpdateRequest { release, reply: Some(stream) });
+        }
+    });
     Ok(())
 }
 
-/// Reads and immediately removes a pending update handoff written by `--settings`.
-pub fn take_handoff() -> Option<InstallOutcome> {
-    take_handoff_at(&handoff_file())
+/// Forwards an update request from `--settings` to the live Unix tray if one is running.
+#[cfg(not(windows))]
+pub fn request_tray_update(release: &Release) -> TrayDispatch {
+    request_tray_update_at(&tray_socket_file(), &tray_lock_file(), release, Duration::from_secs(1))
 }
 
-fn take_handoff_at(path: &Path) -> Option<InstallOutcome> {
-    let text = fs::read_to_string(path).ok()?;
-    let _ = fs::remove_file(path);
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let obj = value.as_object()?;
-    match obj.get("kind")?.as_str()? {
-        "relaunch" => Some(InstallOutcome::Relaunch {
-            program: PathBuf::from(obj.get("program")?.as_str()?),
-        }),
-        "installer" => Some(InstallOutcome::RunInstaller {
-            installer: PathBuf::from(obj.get("installer")?.as_str()?),
-            install_dir: PathBuf::from(obj.get("install_dir")?.as_str()?),
-        }),
-        _ => None,
+#[cfg(not(windows))]
+fn request_tray_update_at(
+    sock: &Path,
+    tray_lock: &Path,
+    release: &Release,
+    wait_budget: Duration,
+) -> TrayDispatch {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+
+    let deadline = Instant::now() + wait_budget;
+    let mut stream = loop {
+        match UnixStream::connect(sock) {
+            Ok(stream) => break stream,
+            Err(_) => {
+                if !is_lock_held(tray_lock) {
+                    return TrayDispatch::NoTray;
+                }
+                if Instant::now() >= deadline {
+                    return TrayDispatch::Error(
+                        "The running Enquadre tray could not be reached. Update from the tray menu instead."
+                            .to_owned(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(360)));
+    let mut line = release.to_json().to_string();
+    line.push('\n');
+    if stream.write_all(line.as_bytes()).is_err() || stream.flush().is_err() {
+        return TrayDispatch::Error(
+            "Could not send the update request to the running Enquadre tray.".to_owned(),
+        );
+    }
+    let _ = stream.shutdown(Shutdown::Write);
+
+    let mut reply = String::new();
+    let read_ok = {
+        let mut reader = BufReader::new((&mut stream).take((MAX_IPC_BYTES + 1) as u64));
+        reader.read_line(&mut reply).is_ok()
+    };
+    if !read_ok || reply.trim().is_empty() {
+        return TrayDispatch::Error(
+            "The Enquadre tray closed before finishing the update.".to_owned(),
+        );
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(reply.trim()) else {
+        return TrayDispatch::Error("Unexpected reply from the Enquadre tray.".to_owned());
+    };
+    if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        TrayDispatch::Completed
+    } else {
+        let msg = value
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("The update failed in the Enquadre tray.");
+        TrayDispatch::Error(msg.to_owned())
     }
 }
 
-/// Best-effort cleanup of leftover update artifacts on tray startup.
+// ---- Windows tray IPC ---------------------------------------------------------------------------
+
+/// Tag passed in `COPYDATASTRUCT::dwData` for update requests from `--settings` to the tray.
+#[cfg(windows)]
+pub const UPDATE_COPYDATA_TAG: usize = 0x454E_5155;
+/// Return value from `WM_COPYDATA` when the tray accepted and started the update.
+#[cfg(windows)]
+pub const COPYDATA_ACCEPTED: usize = 1;
+/// Return value from `WM_COPYDATA` when the tray already has an update in progress.
+#[cfg(windows)]
+pub const COPYDATA_BUSY: usize = 2;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_valid_reply_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 48
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn encode_win_update_request(reply_id: &str, release: &Release) -> Vec<u8> {
+    serde_json::json!({
+        "reply_id": reply_id,
+        "release": release.to_json(),
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// Parses a `WM_COPYDATA` update request sent by `--settings` to the Windows tray.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn parse_win_update_request(bytes: &[u8]) -> Option<(String, Release)> {
+    if bytes.is_empty() || bytes.len() > MAX_IPC_BYTES {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let obj = value.as_object()?;
+    let reply_id = obj.get("reply_id")?.as_str()?;
+    if !is_valid_reply_id(reply_id) {
+        return None;
+    }
+    let release = Release::from_json(obj.get("release")?)?;
+    Some((reply_id.to_owned(), release))
+}
+
+#[cfg(windows)]
+fn win_reply_file(reply_id: &str) -> PathBuf {
+    updates_dir().join(format!("reply-{reply_id}.json"))
+}
+
+#[cfg(windows)]
+fn win_reply_event_name(reply_id: &str) -> Vec<u16> {
+    format!("Local\\Enquadre.Update.{reply_id}")
+        .encode_utf16()
+        .chain([0])
+        .collect()
+}
+
+/// Records the tray's final update outcome and wakes the waiting `--settings` process, if any.
+#[cfg(windows)]
+pub fn write_win_update_reply(reply_id: &str, result: Result<(), &str>) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+
+    if !is_valid_reply_id(reply_id) {
+        return;
+    }
+    let payload = match result {
+        Ok(()) => serde_json::json!({ "ok": true }),
+        Err(error) => serde_json::json!({ "ok": false, "error": error }),
+    };
+    let path = win_reply_file(reply_id);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    if fs::write(&tmp, payload.to_string()).is_ok() {
+        if fs::rename(&tmp, &path).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+    let name = win_reply_event_name(reply_id);
+    let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if !event.is_null() {
+        unsafe {
+            SetEvent(event);
+            CloseHandle(event);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn win_tray_mutex_active() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    use windows_sys::w;
+
+    let mutex = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, w!("Local\\Enquadre.Tray")) };
+    if mutex.is_null() {
+        false
+    } else {
+        unsafe { CloseHandle(mutex) };
+        true
+    }
+}
+
+/// Forwards an update request from `--settings` to the live Windows tray if one is running.
+#[cfg(windows)]
+pub fn request_tray_update(release: &Release) -> TrayDispatch {
+    use std::ptr::null;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LPARAM};
+    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_COPYDATA,
+    };
+    use windows_sys::w;
+
+    struct EventGuard(HANDLE);
+    impl Drop for EventGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let tray_hwnd = loop {
+        let hwnd = unsafe { FindWindowW(w!("Enquadre.Window"), w!("Enquadre")) };
+        if !hwnd.is_null() {
+            break hwnd;
+        }
+        if !win_tray_mutex_active() {
+            return TrayDispatch::NoTray;
+        }
+        if Instant::now() >= deadline {
+            return TrayDispatch::Error(
+                "The running Enquadre tray could not be reached. Update from the tray menu instead."
+                    .to_owned(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let reply_id = format!("{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+    let event_name = win_reply_event_name(&reply_id);
+    let event = EventGuard(unsafe { CreateEventW(null(), 1, 0, event_name.as_ptr()) });
+    if event.0.is_null() {
+        return TrayDispatch::Error("Could not coordinate update with the Enquadre tray.".to_owned());
+    }
+
+    let mut payload = encode_win_update_request(&reply_id, release);
+    let Ok(cb_data) = u32::try_from(payload.len()) else {
+        return TrayDispatch::Error("Update request payload is too large.".to_owned());
+    };
+    let cds = COPYDATASTRUCT {
+        dwData: UPDATE_COPYDATA_TAG,
+        cbData: cb_data,
+        lpData: payload.as_mut_ptr().cast(),
+    };
+    let mut result: usize = 0;
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            tray_hwnd,
+            WM_COPYDATA,
+            0,
+            (&cds as *const COPYDATASTRUCT) as LPARAM,
+            SMTO_ABORTIFHUNG,
+            5_000,
+            &mut result,
+        )
+    };
+    if sent == 0 {
+        return TrayDispatch::Error(
+            "The running Enquadre tray did not respond. Update from the tray menu instead."
+                .to_owned(),
+        );
+    }
+    if result == COPYDATA_BUSY {
+        return TrayDispatch::Error("An update is already in progress.".to_owned());
+    }
+    if result != COPYDATA_ACCEPTED {
+        return TrayDispatch::Error(
+            "The running Enquadre tray rejected the update request.".to_owned(),
+        );
+    }
+
+    unsafe { WaitForSingleObject(event.0, 360_000) };
+    let reply_path = win_reply_file(&reply_id);
+    let text = fs::read_to_string(&reply_path).ok();
+    let _ = fs::remove_file(&reply_path);
+    let Some(text) = text else {
+        return TrayDispatch::Error(
+            "The Enquadre tray did not report an update result.".to_owned(),
+        );
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return TrayDispatch::Error("Unexpected reply from the Enquadre tray.".to_owned());
+    };
+    if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        TrayDispatch::Completed
+    } else {
+        let msg = value
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("The update failed in the Enquadre tray.");
+        TrayDispatch::Error(msg.to_owned())
+    }
+}
+
+/// Best-effort cleanup of leftover update artifacts on tray startup. Skips cleanup if another
+/// process currently holds `update.lock`.
 pub fn cleanup_after_update() {
-    let _ = fs::remove_file(handoff_file());
+    let Ok(_lock) = UpdateLock::acquire() else {
+        return;
+    };
     let dir = updates_dir();
-    if dir.is_dir() {
-        let _ = fs::remove_dir_all(&dir);
+    if let Ok(entries) = fs::read_dir(&dir) {
+        let now = std::time::SystemTime::now();
+        let mut keep_dir = false;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            // Keep fresh Windows IPC reply files briefly so a closing --settings process can still
+            // read its completion result after the relaunched tray starts.
+            let fresh_reply = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("reply-"))
+                && entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| now.duration_since(t).ok())
+                    .is_some_and(|age| age < Duration::from_secs(60));
+            if fresh_reply {
+                keep_dir = true;
+                continue;
+            }
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        if !keep_dir {
+            let _ = fs::remove_dir(&dir);
+        }
     }
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
@@ -176,7 +602,6 @@ pub fn spawn_after_exit(outcome: &InstallOutcome, wait_pid: u32) -> Result<(), S
                     .arg("-n")
                     .arg(program)
                     .args(["--args", "--wait-pid", &wait_pid.to_string()])
-                    .env_remove(TRAY_PID_ENV)
                     .spawn()
                     .map_err(|e| format!("Could not relaunch Enquadre: {e}"))?;
                 Ok(())
@@ -192,7 +617,6 @@ pub fn spawn_after_exit(outcome: &InstallOutcome, wait_pid: u32) -> Result<(), S
                     .env_remove("ARGV0")
                     .env_remove("OWD")
                     .env_remove("ENQUADRE_REPORT_FD")
-                    .env_remove(TRAY_PID_ENV)
                     .spawn()
                     .map_err(|e| format!("Could not relaunch Enquadre: {e}"))?;
                 Ok(())
@@ -201,7 +625,6 @@ pub fn spawn_after_exit(outcome: &InstallOutcome, wait_pid: u32) -> Result<(), S
             {
                 Command::new(program)
                     .args(["--wait-pid", &wait_pid.to_string()])
-                    .env_remove(TRAY_PID_ENV)
                     .spawn()
                     .map_err(|e| format!("Could not relaunch Enquadre: {e}"))?;
                 Ok(())
@@ -232,13 +655,20 @@ pub fn spawn_after_exit(outcome: &InstallOutcome, wait_pid: u32) -> Result<(), S
     }
 }
 
-/// Verifies `release`'s Ed25519 signature, downloads the matching package for this installation,
-/// verifies its SHA-256 digest, and stages or swaps the updated binary/bundle in place.
+/// Acquires the exclusive cross-process update lock, verifies `release`'s Ed25519 signature,
+/// downloads the matching package for this installation, verifies its SHA-256 digest, and stages
+/// or swaps the updated binary/bundle in place.
 ///
-/// Blocks on network and filesystem I/O; always call from a background thread.
-pub fn install_update(release: &Release) -> Result<InstallOutcome, String> {
+/// The returned `InstalledUpdate` keeps `update.lock` held until the caller spawns the updated
+/// build and exits (or drops it on error). Blocks on network and filesystem I/O; always call from
+/// a background thread.
+pub fn install_update(release: &Release) -> Result<InstalledUpdate, String> {
     let span = crate::debug::span("update.install");
-    let result = install_update_inner(release);
+    let result = (|| {
+        let lock = UpdateLock::acquire()?;
+        let outcome = install_update_inner(release)?;
+        Ok(InstalledUpdate { outcome, _lock: lock })
+    })();
     span.finish_with(|| format!("ok={}", result.is_ok()));
     result
 }
@@ -955,26 +1385,101 @@ mod tests {
     }
 
     #[test]
-    fn handoff_round_trips_and_deletes_after_take() {
+    fn update_lock_rejects_concurrent_owners_and_releases_on_drop() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("update-handoff");
+        let lock_path = dir.path().join("update.lock");
 
-        let relaunch = InstallOutcome::Relaunch {
-            program: PathBuf::from("/Applications/Enquadre.app"),
-        };
-        write_handoff_at(&path, &relaunch).unwrap();
-        assert_eq!(take_handoff_at(&path), Some(relaunch));
-        assert!(!path.exists());
-        assert_eq!(take_handoff_at(&path), None);
+        let first = UpdateLock::acquire_at(&lock_path).unwrap();
+        let second = UpdateLock::acquire_at(&lock_path);
+        assert!(second.is_err());
+        drop(first);
 
-        let installer = InstallOutcome::RunInstaller {
-            installer: PathBuf::from(r"C:\Temp\Setup.exe"),
-            install_dir: PathBuf::from(r"C:\Users\My Name\AppData\Local\Programs\Enquadre"),
-        };
-        write_handoff_at(&path, &installer).unwrap();
-        assert_eq!(take_handoff_at(&path), Some(installer));
+        let third = UpdateLock::acquire_at(&lock_path);
+        assert!(third.is_ok());
+    }
+
+    #[test]
+    fn validates_nsis_install_dir_and_win_ipc_requests() {
         assert!(validate_nsis_install_dir(Path::new(r"C:\Users\My Name\Programs")).is_ok());
         assert!(validate_nsis_install_dir(Path::new("C:\\bad\"quote")).is_err());
+
+        let release = Release {
+            version: crate::update::Version::parse("0.2.0").unwrap(),
+            url: "https://github.com/Microck/enquadre/releases/tag/v0.2.0".into(),
+            manifest: Some(crate::update::SignedManifest {
+                sha256sums: "abc  enquadre-0.2.0-windows-x64-Setup.exe\n".into(),
+                sha256sums_sig: "untrusted comment: sig\nRWQ=\n".into(),
+                assets: vec![crate::update::ReleaseAsset {
+                    name: "enquadre-0.2.0-windows-x64-Setup.exe".into(),
+                    url: "https://github.com/Microck/enquadre/releases/download/v0.2.0/enquadre-0.2.0-windows-x64-Setup.exe".into(),
+                    size: 1_234_567,
+                }],
+            }),
+        };
+        let encoded = encode_win_update_request("1234-1", &release);
+        let (reply_id, decoded) = parse_win_update_request(&encoded).unwrap();
+        assert_eq!(reply_id, "1234-1");
+        assert_eq!(decoded, release);
+
+        // Traversal or invalid reply IDs must be rejected.
+        let bad = encode_win_update_request("../evil", &release);
+        assert!(parse_win_update_request(&bad).is_none());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_tray_ipc_coordinates_completion_errors_and_missing_or_locked_tray() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("t.sock");
+        let tray_lock = dir.path().join("tray.lock");
+        let release = Release {
+            version: crate::update::Version::parse("0.2.0").unwrap(),
+            url: "https://github.com/Microck/enquadre/releases/tag/v0.2.0".into(),
+            manifest: None,
+        };
+
+        // Neither socket nor held tray.lock -> standalone install is permitted.
+        assert_eq!(
+            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(50)),
+            TrayDispatch::NoTray
+        );
+
+        // Held tray.lock without reachable socket -> must refuse standalone fallback.
+        let held = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&tray_lock)
+            .unwrap();
+        held.try_lock().unwrap();
+        assert!(matches!(
+            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(120)),
+            TrayDispatch::Error(_)
+        ));
+
+        // Live tray socket accepts requests and reports completion or busy errors back.
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_cb = calls.clone();
+        start_tray_ipc_at(sock.clone(), move |req| {
+            let n = calls_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(req.release.version, crate::update::Version::parse("0.2.0").unwrap());
+            if n == 0 {
+                req.reply(Ok(()));
+            } else {
+                req.reply(Err("An update is already in progress."));
+            }
+        })
+        .unwrap();
+
+        assert_eq!(
+            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(200)),
+            TrayDispatch::Completed
+        );
+        assert_eq!(
+            request_tray_update_at(&sock, &tray_lock, &release, Duration::from_millis(200)),
+            TrayDispatch::Error("An update is already in progress.".to_owned())
+        );
+        drop(held);
     }
 
     #[cfg(unix)]

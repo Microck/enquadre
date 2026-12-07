@@ -34,6 +34,10 @@ pub(super) enum Action {
     Reset,
     Color(u32),
     Picker,
+    /// Copies `#RRGGBB` for the given color to the clipboard.
+    CopyColor(u32),
+    /// Enters one-shot image sampling from the custom color picker and returns to the active tool.
+    SampleColor,
     Style(RedactStyle),
     Aspect(usize),
     CropDone,
@@ -221,10 +225,30 @@ impl EditorView {
                 self.pick(color, true);
             }
             Action::Picker => {
-                self.picker = match self.picker {
-                    Some(_) => None,
-                    None => Some(rgb_to_hsv(self.current_color())),
-                };
+                if self.picker.is_some() {
+                    self.picker = None;
+                    self.hex_select_all = false;
+                    self.focus.focus(window);
+                } else {
+                    let color = self.current_color();
+                    self.picker = Some(rgb_to_hsv(color));
+                    self.hex_input = crate::chrome::format_hex(render::rgb(color));
+                    self.hex_select_all = false;
+                }
+            }
+            Action::CopyColor(color) => {
+                self.copy_hex(color, cx);
+                return;
+            }
+            Action::SampleColor => {
+                self.picker = None;
+                self.hex_select_all = false;
+                self.sampling_return = Some(self.tool);
+                self.hover_sample = None;
+                self.tool = Tool::ColorPicker;
+                self.focus.focus(window);
+                cx.notify();
+                return;
             }
             Action::Style(style) => {
                 self.redact = style;
@@ -337,6 +361,17 @@ impl EditorView {
             cx.stop_propagation();
             return;
         }
+        if self.sampling_return.is_some() {
+            if key == "escape" {
+                self.tool = self.sampling_return.take().unwrap();
+                self.hover_sample = None;
+                self.drag = Drag::None;
+                cx.stop_propagation();
+                return self.changed(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if let Some(index) = self.typing {
             let mut text_change = |f: &mut dyn FnMut(&mut String)| {
                 if let Kind::Text(_, text) = &mut self.model.edit().shapes[index].kind {
@@ -369,6 +404,7 @@ impl EditorView {
             if self.shortcuts || self.picker.is_some() || self.format_menu {
                 self.shortcuts = false;
                 self.picker = None;
+                self.hex_select_all = false;
                 self.format_menu = false;
             } else if !matches!(self.drag, Drag::None) {
                 self.drag = Drag::None;
@@ -452,4 +488,181 @@ impl EditorView {
         }
     }
 
+    /// Copies `#RRGGBB` for `color` and advances `copy_request` so any in-flight OCR completion
+    /// cannot overwrite the newer clipboard value.
+    pub(super) fn copy_hex(&mut self, color: u32, cx: &mut Context<Self>) {
+        self.copy_request += 1;
+        let hex = crate::chrome::format_hex(render::rgb(color));
+        let label: SharedString = if (self.hooks.copy_text)(hex.clone(), cx) {
+            format!("Copied {hex}").into()
+        } else {
+            "Could not copy color. Try again.".into()
+        };
+        self.confirm(label, cx);
+    }
+
+    /// Applies a validated hex color from the custom color picker input.
+    pub(super) fn apply_hex_color(&mut self, color: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker = Some(rgb_to_hsv(color));
+        self.pick(color, true);
+        self.store_prefs();
+        self.changed(window, cx);
+    }
+
+    /// Keyboard handling for the editable `#RRGGBB` input inside the custom color picker.
+    pub(super) fn hex_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.input();
+        let stroke = &event.keystroke;
+        let key = stroke.key.as_str();
+        let ctrl = stroke.modifiers.control || stroke.modifiers.platform;
+        cx.stop_propagation();
+        match key {
+            "escape" => {
+                self.picker = None;
+                self.hex_select_all = false;
+                self.focus.focus(window);
+                cx.notify();
+            }
+            "enter" => {
+                if let Some(color) = parse_hex(&self.hex_input) {
+                    self.hex_input = crate::chrome::format_hex(render::rgb(color));
+                    self.hex_select_all = false;
+                    self.focus.focus(window);
+                    self.apply_hex_color(color, window, cx);
+                } else {
+                    self.hex_input = crate::chrome::format_hex(render::rgb(self.current_color()));
+                    self.hex_select_all = false;
+                    self.focus.focus(window);
+                    cx.notify();
+                }
+            }
+            "tab" => {
+                if parse_hex(&self.hex_input).is_none() {
+                    self.hex_input = crate::chrome::format_hex(render::rgb(self.current_color()));
+                }
+                self.hex_select_all = false;
+                if stroke.modifiers.shift {
+                    window.focus_prev();
+                } else {
+                    window.focus_next();
+                }
+                cx.notify();
+            }
+            "a" if ctrl => {
+                self.hex_select_all = true;
+                cx.notify();
+            }
+            "c" if ctrl => {
+                let color = parse_hex(&self.hex_input).unwrap_or_else(|| self.current_color());
+                self.apply(Action::CopyColor(color), window, cx);
+            }
+            "v" if ctrl => {
+                let pasted = cx.read_from_clipboard().and_then(|item| {
+                    item.entries().iter().find_map(|entry| match entry {
+                        gpui::ClipboardEntry::String(text) => Some(text.text().to_owned()),
+                        _ => None,
+                    })
+                });
+                let Some(pasted) = pasted else { return };
+                if let Some(color) = parse_hex(&pasted) {
+                    self.hex_input = crate::chrome::format_hex(render::rgb(color));
+                    self.hex_select_all = false;
+                    self.apply_hex_color(color, window, cx);
+                } else {
+                    let cleaned = sanitize_hex_fragment(&pasted);
+                    if !cleaned.is_empty() {
+                        if self.hex_select_all {
+                            self.hex_input.clear();
+                            self.hex_select_all = false;
+                        }
+                        append_hex_chars(&mut self.hex_input, &cleaned);
+                        if let Some(color) = parse_hex_6(&self.hex_input) {
+                            self.apply_hex_color(color, window, cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }
+                }
+            }
+            "backspace" => {
+                if self.hex_select_all || ctrl || stroke.modifiers.alt {
+                    self.hex_input.clear();
+                    self.hex_select_all = false;
+                } else {
+                    self.hex_input.pop();
+                }
+                cx.notify();
+            }
+            "left" | "right" => {
+                self.hex_select_all = false;
+                cx.notify();
+            }
+            _ if !ctrl && !stroke.modifiers.alt => {
+                let Some(typed) = &stroke.key_char else { return };
+                let cleaned = sanitize_hex_fragment(typed);
+                if cleaned.is_empty() {
+                    return;
+                }
+                if self.hex_select_all {
+                    self.hex_input.clear();
+                    self.hex_select_all = false;
+                }
+                append_hex_chars(&mut self.hex_input, &cleaned);
+                if let Some(color) = parse_hex_6(&self.hex_input) {
+                    self.apply_hex_color(color, window, cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Keeps only `#` and ASCII hex digits (uppercased) from typed or pasted text.
+fn sanitize_hex_fragment(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c == '#' || c.is_ascii_hexdigit())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+/// Appends hex characters to `buf`, allowing at most one leading `#` and 6 hex digits.
+fn append_hex_chars(buf: &mut String, chars: &str) {
+    for ch in chars.chars() {
+        if ch == '#' {
+            if buf.is_empty() {
+                buf.push('#');
+            }
+        } else {
+            let digits = buf.chars().filter(|c| c.is_ascii_hexdigit()).count();
+            if digits < 6 {
+                buf.push(ch);
+            }
+        }
+    }
+}
+
+/// Parses a 6-digit hex string (with optional leading `#`). Used for live typing so typing a
+/// 6-digit value does not prematurely commit after 3 digits.
+pub(super) fn parse_hex_6(input: &str) -> Option<u32> {
+    let hex = input.trim().strip_prefix('#').unwrap_or(input.trim());
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// Parses a 3-digit (`#RGB`) or 6-digit (`#RRGGBB`) hex color, with or without leading `#`.
+pub(super) fn parse_hex(input: &str) -> Option<u32> {
+    let hex = input.trim().strip_prefix('#').unwrap_or(input.trim());
+    if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let mut expanded = String::with_capacity(6);
+        for b in hex.bytes() {
+            expanded.push(b as char);
+            expanded.push(b as char);
+        }
+        return u32::from_str_radix(&expanded, 16).ok();
+    }
+    parse_hex_6(input)
 }

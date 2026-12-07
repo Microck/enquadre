@@ -10,20 +10,20 @@ fn main() {
     let medium = std::fs::read(base).expect("read bundled Inter Medium");
     // Spend more time compressing at build time. The runtime still reads raw DEFLATE.
     let mut compressor = libdeflater::Compressor::new(libdeflater::CompressionLvl::best());
-    let mut write_font = |name: String, bytes: &[u8]| {
-        let size = u32::try_from(bytes.len()).expect("bundled font size fits u32");
+    let mut write_asset = |name: String, bytes: &[u8]| {
+        let size = u32::try_from(bytes.len()).expect("bundled asset size fits u32");
         let mut compressed = vec![0; 4 + compressor.deflate_compress_bound(bytes.len())];
         compressed[..4].copy_from_slice(&size.to_le_bytes());
         let length = compressor
             .deflate_compress(bytes, &mut compressed[4..])
-            .expect("compress bundled font");
-        std::fs::write(output.join(name), &compressed[..4 + length]).expect("write compressed font");
+            .expect("compress bundled asset");
+        std::fs::write(output.join(name), &compressed[..4 + length]).expect("write compressed asset");
     };
     for (name, bytes) in [
         ("Inter-Medium", medium.as_slice()),
         ("ioskeley-mono-medium", include_bytes!("assets/fonts/ioskeley-mono-medium.ttf").as_slice()),
     ] {
-        write_font(format!("{name}.deflate"), bytes);
+        write_asset(format!("{name}.deflate"), bytes);
     }
     for weight in ["Inter-Regular", "Inter-SemiBold"] {
         let path = format!("assets/fonts/{weight}.ttf");
@@ -31,7 +31,7 @@ fn main() {
         let face = std::fs::read(path).expect("read bundled Inter weight");
         let mut delta = Vec::new();
         bsdiff::diff(&medium, &face, &mut delta).expect("compute bundled font delta");
-        write_font(format!("{weight}.delta"), &delta);
+        write_asset(format!("{weight}.delta"), &delta);
     }
 
     println!("cargo:rerun-if-env-changed=ENQUADRE_UPDATE_PUBKEY");
@@ -54,6 +54,26 @@ fn main() {
         })
         .unwrap_or_default();
     println!("cargo:rustc-env=ENQUADRE_EMBEDDED_UPDATE_PUBKEY={update_pubkey}");
+
+    // SVGs share tags and attributes, so compress them together while preserving every byte.
+    println!("cargo:rerun-if-changed=assets/icons");
+    let mut paths: Vec<_> = std::fs::read_dir("assets/icons")
+        .expect("read bundled icons")
+        .map(|entry| entry.expect("read icon entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "svg"))
+        .collect();
+    paths.sort();
+    let mut icons = Vec::new();
+    let mut index = String::from("const ICONS: &[(&str, std::ops::Range<usize>)] = &[\n");
+    for path in paths {
+        let name = path.file_name().unwrap().to_str().expect("UTF-8 icon filename");
+        let start = icons.len();
+        icons.extend(std::fs::read(&path).expect("read bundled icon"));
+        index.push_str(&format!("({name:?}, {start}..{}),\n", icons.len()));
+    }
+    index.push_str("];\n");
+    std::fs::write(output.join("icons.rs"), index).expect("write icon index");
+    write_asset("icons.deflate".into(), &icons);
 
     println!("cargo:rerun-if-changed=assets/logo/enquadre.ico");
     println!("cargo:rerun-if-changed=assets/logo/tray.ico");
