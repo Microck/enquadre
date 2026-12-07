@@ -392,7 +392,12 @@ impl TextEdit {
     }
 
     pub(super) fn unmark(&mut self) -> bool {
-        self.marked.take().is_some()
+        let Some(marked) = self.marked.take() else {
+            return false;
+        };
+        // Collapse any active conversion-clause selection to the end of the committed text.
+        self.selected = marked.end..marked.end;
+        true
     }
 
     pub(super) fn backspace(&mut self, text: &mut String) -> bool {
@@ -1521,10 +1526,16 @@ mod tests {
         assert_eq!(edit.marked, None);
         assert_eq!(edit.selected, 6..6);
 
-        edit.replace_and_mark_text(&mut text, None, "日本語", None);
+        edit.replace_and_mark_text(&mut text, None, "日本語テスト", Some(0..3));
+        assert_eq!(edit.selected, 6..15);
         assert!(edit.unmark());
-        assert_eq!(text, "hello 日本語");
+        assert_eq!(text, "hello 日本語テスト");
         assert_eq!(edit.marked, None);
+        assert_eq!(edit.selected, text.len()..text.len());
+
+        // Subsequent typing appends after the committed composition instead of replacing the clause.
+        edit.replace_text(&mut text, None, "!");
+        assert_eq!(text, "hello 日本語テスト!");
     }
 
     #[test]
