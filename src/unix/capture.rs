@@ -1,6 +1,6 @@
 //! Capture orchestration, snap targets, notifications, and direct/quick saving on Unix.
 
-use super::clipboard::{Clip, deliver_copy, on_copy};
+use super::clipboard::{Clip, copy_color, deliver_copy, on_copy};
 use super::editor::chrono_name;
 #[cfg(target_os = "macos")]
 use super::tray::platform;
@@ -199,11 +199,12 @@ fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor
     if !matches!(outcome, Outcome::Edit(..)) {
         drop(editor.take());
     }
-    if !matches!(outcome, Outcome::Cancel) {
+    if !matches!(outcome, Outcome::Cancel | Outcome::Color(_)) {
         crate::sound::play(crate::sound::Cue::Shutter);
     }
     match outcome {
         Outcome::Cancel => {}
+        Outcome::Color(hex) => copy_color(hex),
         Outcome::Copy(image, _) => {
             on_copy(Clip::Image(image), false);
         }

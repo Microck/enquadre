@@ -51,7 +51,7 @@ mod capture_tests;
 pub(crate) use capture::{direct_save, notify, notify_done, quick_finish};
 #[cfg(target_os = "linux")]
 pub(crate) use capture::selection_finished;
-pub(crate) use clipboard::{Clip, copy_and_hold};
+pub(crate) use clipboard::{Clip, copy_and_hold, copy_color};
 pub(crate) use tray::{cursor, set_start_at_login, starts_at_login};
 #[cfg(target_os = "macos")]
 pub(crate) use tray::{

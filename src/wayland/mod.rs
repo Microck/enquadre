@@ -73,6 +73,8 @@ enum Outcome {
     Edit(RgbaImage, (i32, i32)),
     /// The selection was made under quick copy or save: run these on it.
     Quick(RgbaImage, settings::QuickActions),
+    /// C while hovering: copy this `#RRGGBB` hex color.
+    Color(String),
 }
 
 /// One output's full-screen surface and its capture.
@@ -193,6 +195,13 @@ impl App {
             }
             Response::Done(action) => self.finish(Some(action)),
             Response::Quick => self.finish(None),
+            Response::PickColor((px, py)) => {
+                let image = &self.screens[self.active].image;
+                let x = px.clamp(0, image.width() as i32 - 1) as u32;
+                let y = py.clamp(0, image.height() as i32 - 1) as u32;
+                let [r, g, b, _] = image.get_pixel(x, y).0;
+                self.outcome = Some(Some(Outcome::Color(chrome::format_hex([r, g, b]))));
+            }
             Response::Cancel => self.outcome = Some(None),
         }
     }
@@ -367,7 +376,7 @@ fn draw_loupe(canvas: &mut [u8], w: i32, h: i32, image: &RgbaImage, at: (i32, i3
     let cell = ((8. * k).round() as i32).max(2);
     let side = SPAN * cell;
     let gap = (20. * k) as i32;
-    let label = (30. * k) as i32;
+    let label = (48. * k) as i32;
     let x = if at.0 + gap + side <= w { at.0 + gap } else { at.0 - gap - side };
     let y = if at.1 + gap + side + label <= h { at.1 + gap } else { at.1 - gap - side - label };
     for row in 0..SPAN {
@@ -401,7 +410,7 @@ fn draw_loupe(canvas: &mut [u8], w: i32, h: i32, image: &RgbaImage, at: (i32, i3
     let [r, g, b, _] = image.get_pixel(at.0.min(image.width() as i32 - 1) as u32, at.1.min(image.height() as i32 - 1) as u32).0;
     let [mr, mg, mb] = chrome::marker_on([r, g, b]);
     outline(canvas, (c.0, c.1, c.0 + cell, c.1 + cell), [mb, mg, mr, 0xff]);
-    let badge = chrome::badge(k, &format!("{}, {}", at.0, at.1));
+    let badge = chrome::loupe_badge(k, at.0, at.1, [r, g, b]);
     let by = y + side + (4. * k) as i32;
     blend(canvas, w, h, x, by, &badge);
     union(Some((x, y, x + side, y + side)), Some(sprite_bounds(x, by, &badge))).unwrap()
@@ -568,7 +577,9 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
         drop(editor.take());
     }
     if let Some(outcome) = app.outcome.take().flatten() {
-        super::unix::play_shutter();
+        if !matches!(outcome, Outcome::Color(_)) {
+            super::unix::play_shutter();
+        }
         match outcome {
             Outcome::Copy(image) => super::unix::copy_and_hold(super::unix::Clip::Image(image)),
             Outcome::Save(image) => {
@@ -584,6 +595,7 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
                 }
             }
             Outcome::Quick(image, quick) => super::unix::quick_finish(image, quick),
+            Outcome::Color(hex) => super::unix::copy_color(hex),
         }
     }
     Ok(())
@@ -592,7 +604,8 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
 impl App {
     fn key(&mut self, keysym: Keysym, qh: &QueueHandle<Self>) {
         let ctrl_only = self.modifiers.ctrl && !self.modifiers.shift && !self.modifiers.alt && !self.modifiers.logo;
-        let Some(key) = selector::from_keysym(keysym, ctrl_only) else {
+        let plain = !self.modifiers.ctrl && !self.modifiers.alt && !self.modifiers.logo;
+        let Some(key) = selector::from_keysym(keysym, ctrl_only, plain) else {
             return;
         };
         let mods = Mods { shift: self.modifiers.shift || keysym == Keysym::ISO_Left_Tab, ctrl: self.modifiers.ctrl };

@@ -27,17 +27,21 @@ pub enum Key {
     Snap,
     /// R: the last region again.
     Repeat,
+    /// C: copy the hovered pixel's hex color and close.
+    PickColor,
 }
 
 /// Maps an X11/Wayland keysym to a capture-screen `Key`. `ctrl_only` is true when Control is
-/// held without Shift, Alt, or Super (for Ctrl+C copy).
+/// held without Shift, Alt, or Super (for Ctrl+C copy); `plain` is true when none of Control,
+/// Alt, or Super are held (for bare C color pick).
 #[cfg(target_os = "linux")]
-pub fn from_keysym(sym: xkeysym::Keysym, ctrl_only: bool) -> Option<Key> {
+pub fn from_keysym(sym: xkeysym::Keysym, ctrl_only: bool, plain: bool) -> Option<Key> {
     use xkeysym::Keysym;
     Some(match sym {
         Keysym::Escape => Key::Escape,
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
         Keysym::c | Keysym::C if ctrl_only => Key::Copy,
+        Keysym::c | Keysym::C if plain => Key::PickColor,
         Keysym::space => Key::Space,
         Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
         Keysym::Left => Key::Left,
@@ -73,6 +77,8 @@ pub enum Response {
     Done(Action),
     /// A selection was made under quick copy or quick save: run those on `rect()` and close.
     Quick,
+    /// C while hovering: copy the hex color at this image pixel and close.
+    PickColor((i32, i32)),
     /// Escape or right-click: close without a capture.
     Cancel,
 }
@@ -347,6 +353,16 @@ impl Selector {
                 }
                 _ => return Response::Ignored,
             },
+            Key::PickColor
+                if !self.selected
+                    && !self.dragging
+                    && self.cursor.0 >= 0
+                    && self.cursor.1 >= 0
+                    && self.cursor.0 < self.size.0
+                    && self.cursor.1 < self.size.1 =>
+            {
+                return Response::PickColor(self.cursor);
+            }
             Key::Space if self.dragging => {
                 self.space.get_or_insert(self.cursor);
                 return Response::Ignored;
@@ -627,18 +643,35 @@ mod tests {
         assert_eq!(s.right_up(), Response::Ignored);
     }
 
+    #[test]
+    fn pick_color_samples_hovered_pixel_only_before_selection() {
+        let mut s = selector();
+        // Before any pointer move, cursor is off-screen so C is ignored.
+        assert_eq!(s.key(Key::PickColor, Mods::default()), Response::Ignored);
+        s.pointer_move((25, 30), None);
+        assert_eq!(s.key(Key::PickColor, Mods::default()), Response::PickColor((25, 30)));
+        // While dragging or once selected, C does not interrupt the selection.
+        s.pointer_down((10, 10), None);
+        assert_eq!(s.key(Key::PickColor, Mods::default()), Response::Ignored);
+        s.pointer_up((40, 30), None);
+        assert!(s.selected);
+        assert_eq!(s.key(Key::PickColor, Mods::default()), Response::Ignored);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn maps_linux_keysyms_consistently() {
         use xkeysym::Keysym;
-        assert_eq!(from_keysym(Keysym::Escape, false), Some(Key::Escape));
-        assert_eq!(from_keysym(Keysym::KP_Enter, false), Some(Key::Enter));
-        assert_eq!(from_keysym(Keysym::ISO_Left_Tab, false), Some(Key::Tab));
-        assert_eq!(from_keysym(Keysym::c, true), Some(Key::Copy));
-        assert_eq!(from_keysym(Keysym::C, false), None);
-        assert_eq!(from_keysym(Keysym::W, false), Some(Key::Snap));
-        assert_eq!(from_keysym(Keysym::m, false), Some(Key::Magnifier));
-        assert_eq!(from_keysym(Keysym::r, false), Some(Key::Repeat));
-        assert_eq!(from_keysym(Keysym::a, false), None);
+        assert_eq!(from_keysym(Keysym::Escape, false, true), Some(Key::Escape));
+        assert_eq!(from_keysym(Keysym::KP_Enter, false, true), Some(Key::Enter));
+        assert_eq!(from_keysym(Keysym::ISO_Left_Tab, false, true), Some(Key::Tab));
+        assert_eq!(from_keysym(Keysym::c, true, false), Some(Key::Copy));
+        assert_eq!(from_keysym(Keysym::c, false, true), Some(Key::PickColor));
+        assert_eq!(from_keysym(Keysym::C, false, true), Some(Key::PickColor));
+        assert_eq!(from_keysym(Keysym::C, false, false), None);
+        assert_eq!(from_keysym(Keysym::W, false, true), Some(Key::Snap));
+        assert_eq!(from_keysym(Keysym::m, false, true), Some(Key::Magnifier));
+        assert_eq!(from_keysym(Keysym::r, false, true), Some(Key::Repeat));
+        assert_eq!(from_keysym(Keysym::a, false, true), None);
     }
 }

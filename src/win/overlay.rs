@@ -537,29 +537,32 @@ pub(super) const SPAN: i32 = 15;
 pub(super) fn loupe_rect(overlay: &Overlay, at: Point) -> RECT {
     let scale = overlay.scale_at(at);
     let px = |v: f32| (v * scale).round() as i32;
-    // Whole cells keep the zoomed pixels square.
+    // Whole cells keep the zoomed pixels square; badge width can exceed `size` slightly on
+    // fractional scales, so include it in the invalidation rect.
     let size = (px(120.) / SPAN) * SPAN;
-    let (label, gap) = (px(30.), px(20.));
+    let width = size.max(px(120.));
+    let (label, gap) = (px(48.), px(20.));
     let (w, h) = (overlay.width() as i32, overlay.height() as i32);
-    let x = if at.0 + gap + size <= w { at.0 + gap } else { at.0 - gap - size };
+    let x = if at.0 + gap + width <= w { at.0 + gap } else { at.0 - gap - width };
     let y = if at.1 + gap + size + label <= h {
         at.1 + gap
     } else {
         at.1 - gap - size - label
     };
-    rect(x, y, size, size + label)
+    rect(x, y, width, size + label)
 }
 
 /// Draws the magnifier for the pointer: the pixels around it enlarged with nearest-neighbor
-/// scaling, the center pixel outlined, and its coordinates.
+/// scaling, the center pixel outlined, its hex color, and its coordinates.
 pub(super) fn paint_loupe(dc: HDC, overlay: &Overlay) {
     let at = Point(overlay.sel.cursor.0, overlay.sel.cursor.1);
     let (w, h) = (overlay.width() as i32, overlay.height() as i32);
     if at.0 < 0 || at.1 < 0 || at.0 >= w || at.1 >= h {
         return;
     }
+    let scale = overlay.scale_at(at);
     let r = loupe_rect(overlay, at);
-    let size = r.right - r.left;
+    let size = (((120. * scale).round() as i32) / SPAN) * SPAN;
     let mut cells = vec![0u8; (SPAN * SPAN * 4) as usize];
     for row in 0..SPAN {
         for col in 0..SPAN {
@@ -583,12 +586,12 @@ pub(super) fn paint_loupe(dc: HDC, overlay: &Overlay) {
     );
     let at_pixel = ((at.1 * w + at.0) * 4) as usize;
     // The capture is BGRA.
-    let marker = chrome::marker_on([
+    let rgb = [
         overlay.original[at_pixel + 2],
         overlay.original[at_pixel + 1],
         overlay.original[at_pixel],
-    ]);
-    let scale = overlay.scale_at(at);
+    ];
+    let marker = chrome::marker_on(rgb);
     let line = (scale.round() as i32).max(1);
     // A dark line inside the accent keeps the edge visible over pink or red pixels.
     let inner = RECT { left: zoom.left + line, top: zoom.top + line, right: zoom.right - line, bottom: zoom.bottom - line };
@@ -602,7 +605,7 @@ pub(super) fn paint_loupe(dc: HDC, overlay: &Overlay) {
             fill(dc, RECT { left: l, top: t, right: rr, bottom: b }, color);
         }
     }
-    let label = chrome::badge(scale, &format!("{}, {}", at.0, at.1));
+    let label = chrome::loupe_badge(scale, at.0, at.1, rgb);
     pixels::blend(dc, r.left, r.top + size + (4. * scale).round() as i32, &label);
 }
 
@@ -661,6 +664,32 @@ pub(super) fn respond(hwnd: HWND, response: Response, before: Point) {
         }
         Response::Done(action) => selection_action(hwnd, action),
         Response::Quick => quick_action(hwnd),
+        Response::PickColor((x, y)) => {
+            let picked = APP.with(|app| {
+                let app = app.borrow();
+                let overlay = app.overlay.as_ref()?;
+                let (w, h) = (overlay.width() as i32, overlay.height() as i32);
+                if x < 0 || y < 0 || x >= w || y >= h {
+                    return None;
+                }
+                let i = ((y * w + x) * 4) as usize;
+                let hex = chrome::format_hex([
+                    overlay.original[i + 2],
+                    overlay.original[i + 1],
+                    overlay.original[i],
+                ]);
+                Some((app.tray, hex))
+            });
+            if let Some((tray, hex)) = picked {
+                if pixels::copy_text(tray, &hex) {
+                    close(hwnd, true);
+                    crate::sound::play(crate::sound::Cue::Done);
+                    notify(&format!("Copied {hex}"));
+                } else {
+                    alert(hwnd, "Could not copy the color. Try again.");
+                }
+            }
+        }
         Response::Cancel => {
             close(hwnd, true);
         }
@@ -674,6 +703,8 @@ pub(super) fn overlay_key(hwnd: HWND, key: u32) {
         VK_RETURN => Key::Enter,
         0x43 if held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU)
             && !held(VK_LWIN) && !held(VK_RWIN) => Key::Copy,
+        0x43 if !held(VK_CONTROL) && !held(VK_MENU)
+            && !held(VK_LWIN) && !held(VK_RWIN) => Key::PickColor,
         VK_SPACE => Key::Space,
         VK_TAB => Key::Tab,
         VK_LEFT => Key::Left,

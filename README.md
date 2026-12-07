@@ -74,8 +74,8 @@ after curl -s -F file=@{file} https://example.com/upload
 | --- | --- | --- |
 | capture | `Ctrl+C` / `enter` | copy (`Cmd+C` on macos) / focused action (copy by default) |
 | capture | `arrows` / `Shift+arrows` | move or resize by 1 px (`Ctrl`: 10 px) |
-| capture | `r` / `w` / `m` | last region, window snap, magnifier |
-| editor | `1-9` / `s` / `n` | switch annotation tools |
+| capture | `r` / `w` / `m` / `c` | last region, window snap, magnifier, copy pixel hex |
+| editor | `1-9` / `s` / `n` / `i` | switch annotation tools and color picker |
 | editor | `Ctrl+Shift+C` | copy text (ocr) |
 
 full shortcut lists live in the [capture](https://enquadre.micr.dev/docs/capture/) and [editor](https://enquadre.micr.dev/docs/editor/) docs. plain-text `settings.txt` lives in `%LOCALAPPDATA%\Enquadre` (windows), `~/Library/Application Support/Enquadre` (macos), or `~/.config/Enquadre` (linux).

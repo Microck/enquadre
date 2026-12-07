@@ -87,11 +87,50 @@ impl EditorView {
 
     // ---- pointer ---------------------------------------------------------------------------
 
+    /// Output pixel coordinates and RGB color under window `pos`, read directly from the
+    /// rendered frame buffer. Returns `None` outside the image bounds.
+    pub(super) fn sample_at(&self, pos: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<((u32, u32), u32)> {
+        let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        if bw <= 0. || bh <= 0. {
+            return None;
+        }
+        let (w, h) = self.frame_size;
+        let fx = f32::from(pos.x - bounds.origin.x) / bw * w as f32;
+        let fy = f32::from(pos.y - bounds.origin.y) / bh * h as f32;
+        if fx < 0. || fy < 0. || fx >= w as f32 || fy >= h as f32 {
+            return None;
+        }
+        let (x, y) = (fx as u32, fy as u32);
+        let bytes = self.frame.as_ref()?.as_bytes(0)?;
+        let [r, g, b] = pixel_rgb(bytes, w, h, x as i32, y as i32)?;
+        Some(((x, y), u32::from_be_bytes([0, r, g, b])))
+    }
+
+    pub(super) fn hover_color(&mut self, pos: Point<Pixels>, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let next = (f32::from(pos.y) > HEADER)
+            .then(|| self.sample_at(pos, bounds))
+            .flatten()
+            .map(|(xy, rgb)| (pos, xy, rgb));
+        if next != self.hover_sample {
+            self.hover_sample = next;
+            cx.notify();
+        }
+    }
+
     pub(super) fn press(&mut self, event: &MouseDownEvent, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.input();
         self.focus.focus(window);
         self.format_menu = false;
         self.picker = None;
+        self.hex_select_all = false;
+        if self.tool == Tool::ColorPicker {
+            if let Some((xy, rgb)) = self.sample_at(event.position, bounds) {
+                self.hover_sample = Some((event.position, xy, rgb));
+                self.drag = Drag::Sample;
+                cx.notify();
+            }
+            return;
+        }
         let tolerance = GRAB / self.view_scale(bounds);
         let p = self.to_work(bounds, event.position);
         match self.tool {
@@ -183,6 +222,13 @@ impl EditorView {
                 cx.notify();
                 return;
             }
+            Drag::Sample => {
+                if let Some((xy, rgb)) = self.sample_at(position, bounds) {
+                    self.hover_sample = Some((position, xy, rgb));
+                }
+                cx.notify();
+                return;
+            }
             Drag::Create(start) => {
                 let index = self.model.doc().shapes.len() - 1;
                 let mut shape = self.model.oriented(index);
@@ -245,6 +291,24 @@ impl EditorView {
             Drag::Slider(_) => {
                 self.model.commit();
                 self.store_prefs();
+            }
+            Drag::Sample => {
+                if let Some((_, _, color)) = self.hover_sample {
+                    if let Some(return_tool) = self.sampling_return.take() {
+                        self.tool = return_tool;
+                        self.hover_sample = None;
+                        self.pick(color, true);
+                        self.store_prefs();
+                        self.changed(window, cx);
+                    } else {
+                        self.picked_color = Some(color);
+                        self.color = color;
+                        self.copy_hex(color, cx);
+                        self.store_prefs();
+                        cx.notify();
+                    }
+                }
+                return;
             }
             _ => self.model.commit(),
         }
@@ -325,8 +389,11 @@ impl EditorView {
             Probe::Hue | Probe::Shade => {
                 let (h, s, v) = self.picker.unwrap_or((0., 1., 1.));
                 let hsv = if probe == Probe::Hue { (tx, s, v) } else { (h, tx, 1. - ty) };
+                let color = hsv_to_rgb(hsv);
                 self.picker = Some(hsv);
-                self.pick(hsv_to_rgb(hsv), false);
+                self.hex_input = crate::chrome::format_hex(render::rgb(color));
+                self.hex_select_all = false;
+                self.pick(color, false);
             }
             _ => self.set_probe(probe, tx),
         }
@@ -382,6 +449,9 @@ impl EditorView {
                 .border_color(rgb(BURGUNDY))
                 .into_any_element()
         };
+        if self.tool == Tool::ColorPicker {
+            return out;
+        }
         if self.tool == Tool::Crop {
             let crop = rect_view(self.crop_rect());
             let dim = rgba(0x171719b8);
@@ -443,6 +513,127 @@ impl EditorView {
         out
     }
 
+    /// Floating zoomed pixel loupe next to the pointer while the Color picker tool is active.
+    pub(super) fn loupe_overlay(&self, viewport: gpui::Size<Pixels>) -> Option<AnyElement> {
+        if self.tool != Tool::ColorPicker {
+            return None;
+        }
+        let (pos, (cx, cy), color) = self.hover_sample?;
+        let frame = self.frame.clone()?;
+        let (w, h) = self.frame_size;
+        const SPAN: i32 = 11;
+        const CELL: f32 = 10.;
+        let side = SPAN as f32 * CELL;
+        let pill_h = 26.;
+        let gap = 18.;
+        let total_h = side + 4. + pill_h;
+        let vw = f32::from(viewport.width);
+        let vh = f32::from(viewport.height);
+        let px_x = f32::from(pos.x);
+        let px_y = f32::from(pos.y);
+        let x = if px_x + gap + side + 8. <= vw {
+            px_x + gap
+        } else {
+            (px_x - gap - side).max(8.)
+        };
+        let y = if px_y + gap + total_h + 8. <= vh {
+            px_y + gap
+        } else {
+            (px_y - gap - total_h).max(HEADER + 8.)
+        };
+        let marker = crate::chrome::marker_on(render::rgb(color));
+        let marker_u32 = u32::from_be_bytes([0, marker[0], marker[1], marker[2]]);
+        let grid = canvas(
+            |_, _, _| {},
+            move |bounds: Bounds<Pixels>, _, window, _| {
+                let Some(bytes) = frame.as_bytes(0) else { return };
+                window.paint_layer(bounds.dilate(px(1.)), |window| {
+                    for row in 0..SPAN {
+                        for col in 0..SPAN {
+                            let sx = cx as i32 + col - SPAN / 2;
+                            let sy = cy as i32 + row - SPAN / 2;
+                            let cell_rgb = pixel_rgb(bytes, w, h, sx, sy)
+                                .map(|[r, g, b]| u32::from_be_bytes([0, r, g, b]))
+                                .unwrap_or(BG);
+                            let cell = Bounds::new(
+                                point(
+                                    bounds.origin.x + px(col as f32 * CELL),
+                                    bounds.origin.y + px(row as f32 * CELL),
+                                ),
+                                size(px(CELL), px(CELL)),
+                            );
+                            window.paint_quad(fill(cell, rgb(cell_rgb)));
+                        }
+                    }
+                    let center = Bounds::new(
+                        point(
+                            bounds.origin.x + px((SPAN / 2) as f32 * CELL),
+                            bounds.origin.y + px((SPAN / 2) as f32 * CELL),
+                        ),
+                        size(px(CELL), px(CELL)),
+                    );
+                    window.paint_quad(
+                        gpui::outline(center, rgb(marker_u32), gpui::BorderStyle::Solid)
+                            .border_widths(px(1.5)),
+                    );
+                });
+            },
+        )
+        .size(px(side));
+
+        let hex = crate::chrome::format_hex(render::rgb(color));
+        Some(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .size(px(side + 4.))
+                        .p(px(1.))
+                        .bg(rgb(0x202023))
+                        .border_1()
+                        .border_color(rgb(ACCENT))
+                        .rounded(px(4.))
+                        .shadow(vec![BoxShadow {
+                            color: Hsla::black().opacity(0.4),
+                            offset: point(px(0.), px(4.)),
+                            blur_radius: px(12.),
+                            spread_radius: px(0.),
+                        }])
+                        .child(grid),
+                )
+                .child(
+                    crate::ui::panel()
+                        .w(px(side + 4.))
+                        .h(px(pill_h))
+                        .px(px(8.))
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .child(
+                            div()
+                                .size(px(12.))
+                                .flex_none()
+                                .rounded(px(3.))
+                                .bg(rgb(color))
+                                .border_1()
+                                .border_color(rgba(0xfafafa33)),
+                        )
+                        .child(
+                            div()
+                                .font_family(crate::ui::MONO_FONT)
+                                .text_size(px(12.))
+                                .text_color(rgb(TEXT))
+                                .child(hex),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
 }
 
 /// Horizontal position of the OCR popup, aligned with the OCR button's left edge and clamped
@@ -452,6 +643,24 @@ pub(super) fn ocr_panel_left(viewport_width: f32, right_inset: Option<f32>, pane
     let anchor = viewport_width - right_inset.unwrap_or(fallback_inset);
     let max_left = (viewport_width - panel_width - OCR_PANEL_MARGIN).max(OCR_PANEL_MARGIN);
     anchor.clamp(OCR_PANEL_MARGIN, max_left)
+}
+
+/// Reads the RGB pixel at `(x, y)` from a straight-BGRA frame buffer of `w` x `h`,
+/// compositing semi-transparent pixels over the editor stage background `BG`.
+pub(super) fn pixel_rgb(bytes: &[u8], w: u32, h: u32, x: i32, y: i32) -> Option<[u8; 3]> {
+    if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+        return None;
+    }
+    let i = ((y as u32 * w + x as u32) * 4) as usize;
+    let [b, g, r, a] = *bytes.get(i..i + 4)?.first_chunk::<4>()?;
+    if a == 255 {
+        return Some([r, g, b]);
+    }
+    let [_, br, bg, bb] = BG.to_be_bytes();
+    let mix = |fg: u8, bg: u8| -> u8 {
+        ((u16::from(fg) * u16::from(a) + u16::from(bg) * (255 - u16::from(a)) + 127) / 255) as u8
+    };
+    Some([mix(r, br), mix(g, bg), mix(b, bb)])
 }
 
 fn boxed(b: Bounds<Pixels>) -> gpui::Div {
