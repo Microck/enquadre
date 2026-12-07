@@ -9,61 +9,61 @@ Each platform was measured the same way: a test program fills the screen with it
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download |
 | --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 67.6 ms | 83.1 ms | 1.445 MiB | 1.80 MB |
-| XerahS 0.35 | 271.9 ms | 1150.7 ms | 4.621 MiB | 243.01 MB |
-| Greenshot 1.3 | 216.3 ms | 589.4 ms | 8.969 MiB | 4.03 MB |
-| Snagit 13.1.2 | 220.5 ms | 197.8 ms | 156.355 MiB | 106.23 MB |
-| Snipaste 2.11 | 96.55 ms | 148 ms | 10.457 MiB | 19.48 MB |
-| ksnip 1.10.1 | 344 ms | 430.4 ms | 10.045 MiB | 15.05 MB |
-| ShareX 22.5.0 | 214.85 ms | 948.9 ms | 24.806 MiB | 232.58 MB |
-| ShareX 21.0.0 | 285.5 ms | 535.8 ms | 68.66 MiB | 208.85 MB |
-| Flameshot 15.0 | 156.3 ms | 391.6 ms | 17.195 MiB | 55.69 MB |
-| PixPin 3.6 | 1107.8 ms | 940.9 ms | 16.02 MiB | 80.23 MB |
-| PicPick 7.7 | 975.3 ms | 1197 ms | 55.797 MiB | 92.07 MB |
-| Snow Shot 1.6 | 142.05 ms | 246.2 ms | 18.436 MiB | 79.50 MB |
-| Lightshot 5.5.0.7 | 247.6 ms | 200.6 ms | 9.98 MiB | 2.79 MB |
+| enquadre 0.1.16 | 67.6 ms | 83.1 ms | 1.4 MiB | 1.80 MB |
+| Snipaste 2.11.3 | 96.6 ms | 148.0 ms | 10.5 MiB | 19.5 MB |
+| Snow Shot 1.6.8 | 142.1 ms | 246.2 ms | 18.4 MiB | 79.5 MB |
+| Flameshot 15.0.0 | 156.3 ms | 391.6 ms | 17.2 MiB | 55.7 MB |
+| ShareX 22.5.0 | 214.9 ms | 948.9 ms | 24.8 MiB | 233 MB |
+| Greenshot 1.3.328 | 216.3 ms | 589.4 ms | 9.0 MiB | 4.03 MB |
+| Snagit 13.1.2 | 220.5 ms | 197.8 ms | 156.4 MiB | 106 MB |
+| Lightshot 5.5.0.7 | 247.6 ms | 200.6 ms | 10.0 MiB | 2.79 MB |
+| XerahS 0.35.0 | 271.9 ms | 1150.7 ms | 4.6 MiB | 243 MB |
+| ShareX 21.0.0 | 285.5 ms | 535.8 ms | 68.7 MiB | 209 MB |
+| ksnip 1.10.1 | 344.0 ms | 430.4 ms | 10.0 MiB | 15.0 MB |
+| PicPick 7.7.0 | 975.3 ms | 1197.0 ms | 55.8 MiB | 92.1 MB |
+| PixPin 3.6.6 | 1107.8 ms | 940.9 ms | 16.0 MiB | 80.2 MB |
 
-Measured on a Lenovo Yoga with Snapdragon X Elite and Windows 11 Pro. [Run record](https://github.com/Microck/enquadre/tree/main/bench/release-016).
+Measured on Windows 11 Pro (Lenovo Yoga, Snapdragon X Elite, 2944 × 1840 display). [Tested builds and run record](https://github.com/Microck/enquadre/tree/main/bench/release-016).
 
 ## macOS
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk | Price |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | enquadre 0.1.16 | 45.8 ms | 73.2 ms | 11.4 MiB | 2.05 MB | 4.06 MB | Free |
-| CleanShot X 5.0.4 | 68.55 ms | 87.4 ms | 73.7 MiB | 49.09 MB | 69.65 MB | $35 |
-| Shottr 1.10.0 | 84.3 ms | 109 ms | 62.8 MiB | 2.59 MB | 7.27 MB | $12 |
+| CleanShot X 5.0.4 | 68.6 ms | 87.4 ms | 73.7 MiB | 49.1 MB | 69.6 MB | $35 |
+| Shottr 1.10.0 | 84.3 ms | 109.0 ms | 62.8 MiB | 2.59 MB | 7.27 MB | $12 |
 
-Measured in the OSMates macOS Arm64 guest. Disk is the sum of regular-file lengths in the app bundle.
+Measured in a macOS Arm64 VM (Darwin 27.2). Disk is the sum of regular-file lengths in the app bundle. Prices are for one license. [Tested builds and run record](https://github.com/Microck/enquadre/tree/main/bench/release-016).
 
 ## Linux
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | enquadre 0.1.16 | 47.2 ms | 42.7 ms | 6.7 MiB | 3.48 MB | 9.56 MB |
-| Flameshot 12.1.0 | 183.3 ms | 176.5 ms | 31.7 MiB | 26.11 MB | 111.06 MB |
-| ksnip 1.10.1 | 148.25 ms | 121 ms | 48.3 MiB | 15.97 MB | 72.88 MB |
-| Spectacle 6.3.5 | 644.7 ms | 698.8 ms | - | 207.89 MB | 702.12 MB |
-| Shutter 0.99.6 | 774.7 ms | 781.8 ms | 93.5 MiB | 39.92 MB | 180.08 MB |
+| ksnip 1.10.1 | 148.3 ms | 121.0 ms | 48.3 MiB | 16.0 MB | 72.9 MB |
+| Flameshot 12.1.0 | 183.3 ms | 176.5 ms | 31.7 MiB | 26.1 MB | 111 MB |
+| Spectacle 6.3.5 | 644.7 ms | 698.8 ms | - | 208 MB | 702 MB |
+| Shutter 0.99.6 | 774.7 ms | 781.8 ms | 93.5 MiB | 39.9 MB | 180 MB |
 
-Measured in the OSMates Debian 13 Arm64 guest on X11. Spectacle starts on demand, so its resident idle and after-close entries are blank.
+Measured in a Debian 13 Arm64 VM on X11 (1920 × 1080). Spectacle starts on demand, so its resident idle and after-close entries are blank. [Tested builds and run record](https://github.com/Microck/enquadre/tree/main/bench/release-016).
 
 ## The editor (Windows)
 
 | Tool | Warm editor open | Memory while editing | Memory after close | Installed folder |
 | --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 24.35 ms | 22.1 MiB | 9.6 MiB | 3.85 MiB |
-| XerahS 0.35 | 554.65 ms | 359.7 MiB | 205.5 MiB | 563.77 MiB |
-| Greenshot 1.3 | 975.55 ms | 135.7 MiB | 134.3 MiB | 9.41 MiB |
-| Snagit 13.1.2 | 546.6 ms | 599.1 MiB | 599 MiB | 173.94 MiB |
-| Snipaste 2.11 | - | 87.9 MiB | 46.5 MiB | 46.86 MiB |
-| ksnip 1.10.1 | 139.25 ms | 205.8 MiB | 205.7 MiB | 37.65 MiB |
-| ShareX 22.5.0 | 352.55 ms | 426.9 MiB | 304.9 MiB | 516.67 MiB |
-| ShareX 21.0.0 | 710.55 ms | 147 MiB | 145.2 MiB | 516.53 MiB |
-| Flameshot 15.0 | - | 70.9 MiB | 28.5 MiB | 95.04 MiB |
-| PixPin 3.6 | - | 148 MiB | 62.5 MiB | 150.21 MiB |
-| PicPick 7.7 | 346.2 ms | 122.3 MiB | 122.3 MiB | 189.55 MiB |
-| Snow Shot 1.6 | - | 97.9 MiB | 41.7 MiB | 143.69 MiB |
+| enquadre 0.1.16 | 24.4 ms | 22.1 MiB | 9.6 MiB | 3.85 MiB |
+| ksnip 1.10.1 | 139.3 ms | 205.8 MiB | 205.7 MiB | 37.7 MiB |
+| PicPick 7.7.0 | 346.2 ms | 122.3 MiB | 122.3 MiB | 190 MiB |
+| ShareX 22.5.0 | 352.6 ms | 426.9 MiB | 304.9 MiB | 517 MiB |
+| Snagit 13.1.2 | 546.6 ms | 599.1 MiB | 599.0 MiB | 174 MiB |
+| XerahS 0.35.0 | 554.7 ms | 359.7 MiB | 205.5 MiB | 564 MiB |
+| ShareX 21.0.0 | 710.6 ms | 147.0 MiB | 145.2 MiB | 517 MiB |
+| Greenshot 1.3.328 | 975.6 ms | 135.7 MiB | 134.3 MiB | 9.41 MiB |
 | Lightshot 5.5.0.7 | - | 31.6 MiB | 10.9 MiB | 4.05 MiB |
+| Flameshot 15.0.0 | - | 70.9 MiB | 28.5 MiB | 95.0 MiB |
+| Snipaste 2.11.3 | - | 87.9 MiB | 46.5 MiB | 46.9 MiB |
+| Snow Shot 1.6.8 | - | 97.9 MiB | 41.7 MiB | 144 MiB |
+| PixPin 3.6.6 | - | 148.0 MiB | 62.5 MiB | 150 MiB |
 
 For standalone editors, timing starts on mouse release and ends at the first composed frame showing the captured image and editor controls. Warm time is the median of ten trials after the first trial. Each standalone editor completed all 11 trials. Private working set is sampled three seconds after open and close. Overlay editors have no separate editor-open time.
 
@@ -100,8 +100,8 @@ Earlier versions of this page stopped the clock at the first frame where a large
 | Tool | First open | Warm open | Editing RAM | After closing |
 | --- | ---: | ---: | ---: | ---: |
 | enquadre 0.1.16 | 66.6 ms | 58.5 ms | 57.9 MiB | 16.6 MiB |
-| CleanShot X 5.0.4 | 218.7 ms | 191.95 ms | 92.9 MiB | 89.8 MiB |
-| Shottr 1.10.0 | 221.1 ms | 89.9 ms | 73 MiB | 71.3 MiB |
+| Shottr 1.10.0 | 221.1 ms | 89.9 ms | 73.0 MiB | 71.3 MiB |
+| CleanShot X 5.0.4 | 218.7 ms | 192.0 ms | 92.9 MiB | 89.8 MiB |
 
 Warm time is the median of ten editor opens after the first. Private memory is sampled three seconds after opening and closing.
 
@@ -109,11 +109,11 @@ Warm time is the median of ten editor opens after the first. Private memory is s
 
 | Tool | First open | Warm open | Editing RAM | After closing |
 | --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 24.2 ms | 24.45 ms | 16.5 MiB | 10.8 MiB |
+| enquadre 0.1.16 | 24.2 ms | 24.5 ms | 16.5 MiB | 10.8 MiB |
+| ksnip 1.10.1 | 16.5 ms | 30.8 ms | 92.9 MiB | 92.9 MiB |
+| Shutter 0.99.6 | 66.5 ms | 61.4 ms | 171.6 MiB | 167.0 MiB |
 | Flameshot 12.1.0 | - | - | 39.4 MiB | 31.7 MiB |
-| ksnip 1.10.1 | 16.5 ms | 30.75 ms | 92.9 MiB | 92.9 MiB |
 | Spectacle 6.3.5 | - | - | 114.1 MiB | - |
-| Shutter 0.99.6 | 66.5 ms | 61.4 ms | 171.6 MiB | 167 MiB |
 
 Warm time is the median of ten editor opens after the first. Private memory is sampled three seconds after opening and closing.
 

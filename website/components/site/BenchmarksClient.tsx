@@ -26,41 +26,40 @@ interface RaceEntry {
 }
 
 function getRaceEntries(platform: PlatformKey, compact: boolean): RaceEntry[] {
-  if (platform === 'windows') {
-    const source = compact ? WINDOWS_BENCH.filter((r) => r.featured) : WINDOWS_BENCH;
-    return source.map((r) => ({
-      key: `win-${r.tool}-${r.version}`,
-      tool: r.tool,
-      version: r.version,
-      logo: r.logo,
-      isEnquadre: r.isEnquadre,
-      ms: r.captureMs,
-      msLabel: r.captureLabel,
-      idleLabel: r.idleLabel,
-    }));
-  }
-  if (platform === 'macos') {
-    return MAC_BENCH.map((r) => ({
-      key: `mac-${r.tool}-${r.version}`,
-      tool: r.tool,
-      version: r.version,
-      logo: r.logo,
-      isEnquadre: r.isEnquadre,
-      ms: r.captureMs,
-      msLabel: r.captureLabel,
-      idleLabel: r.idleLabel,
-    }));
-  }
-  return LINUX_BENCH.map((r) => ({
-    key: `lin-${r.tool}-${r.version}`,
-    tool: r.tool,
-    version: r.version,
-    logo: r.logo,
-    isEnquadre: r.isEnquadre,
-    ms: r.captureMs,
-    msLabel: r.captureLabel,
-    idleLabel: r.idleLabel,
-  }));
+  const entries: RaceEntry[] =
+    platform === 'windows'
+      ? (compact ? WINDOWS_BENCH.filter((r) => r.featured) : WINDOWS_BENCH).map((r) => ({
+          key: `win-${r.tool}-${r.version}`,
+          tool: r.tool,
+          version: r.version,
+          logo: r.logo,
+          isEnquadre: r.isEnquadre,
+          ms: r.captureMs,
+          msLabel: r.captureLabel,
+          idleLabel: r.idleLabel,
+        }))
+      : platform === 'macos'
+        ? MAC_BENCH.map((r) => ({
+            key: `mac-${r.tool}-${r.version}`,
+            tool: r.tool,
+            version: r.version,
+            logo: r.logo,
+            isEnquadre: r.isEnquadre,
+            ms: r.captureMs,
+            msLabel: r.captureLabel,
+            idleLabel: r.idleLabel,
+          }))
+        : LINUX_BENCH.map((r) => ({
+            key: `lin-${r.tool}-${r.version}`,
+            tool: r.tool,
+            version: r.version,
+            logo: r.logo,
+            isEnquadre: r.isEnquadre,
+            ms: r.captureMs,
+            msLabel: r.captureLabel,
+            idleLabel: r.idleLabel,
+          }));
+  return entries.sort((a, b) => a.ms - b.ms);
 }
 
 /**
@@ -255,10 +254,10 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
 
       <p className="docs-caption">
         {platform === 'windows'
-          ? 'Windows 11 Pro · Lenovo Yoga'
+          ? 'Windows 11 Pro · Snapdragon X Elite'
           : platform === 'macos'
-            ? 'OSMates · macOS Arm64'
-            : 'OSMates · Debian 13 X11'}
+            ? 'macOS Arm64 · Apple Silicon VM'
+            : 'Debian 13 VM · X11'}
       </p>
     </div>
   );
@@ -351,7 +350,7 @@ function UnixEditorTable({ rows, column, direction, sortBy }: {
                 </td>
                 {EDITOR_COLUMNS.map(({ key, unit }) => (
                   <td key={key} className={`num${row[key] === null ? ' cell-na' : row[key] === best[key] ? ' cell-best' : ''}`}>
-                    {row[key] === null ? '-' : `${unit === 'MiB' ? row[key].toFixed(1) : row[key]} ${unit}`}
+                    {row[key] === null ? '-' : `${(Math.round(row[key] * 10) / 10).toFixed(1)} ${unit}`}
                   </td>
                 ))}
               </tr>

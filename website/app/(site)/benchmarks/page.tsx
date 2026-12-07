@@ -37,9 +37,15 @@ export default function BenchmarksPage() {
           <li>Trigger the capture shortcut 21 times and stop the clock when the frame freezes.</li>
         </ol>
         <p className="docs-note">
+          Harnesses and raw runs live in{' '}
+          <a href={`${REPO_URL}/tree/main/bench`} target="_blank" rel="noopener noreferrer">
+            bench/
+          </a>{' '}
+          (see the{' '}
           <a href={`${REPO_URL}/tree/main/bench/release-016`} target="_blank" rel="noopener noreferrer">
-            Tested builds and run record
-          </a>
+            0.1.16 run record
+          </a>{' '}
+          for tested builds, hashes, and raw samples).
         </p>
       </section>
 

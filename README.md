@@ -32,15 +32,15 @@ turn on **quick copy** or **quick save** in settings to finish on mouse release 
 
 measured on one setup per platform using the code released in 0.1.16. see [benchmarks](https://enquadre.micr.dev/benchmarks/) for the full tables and tested build details.
 
-| platform | capture | first press | idle ram | download |
-| --- | --- | --- | --- | --- |
-| windows | **67.6 ms** | **83.1 ms** | **1.445 MiB** | **1.80 MB** |
-| macos | **45.8 ms** | **73.2 ms** | **11.4 MiB** | **2.05 MB** |
-| linux | **47.2 ms** | **42.7 ms** | **6.7 MiB** | **3.48 MB** |
+| platform | capture | first press | idle ram | download | next fastest / lightest |
+| --- | --- | --- | --- | --- | --- |
+| windows | **67.6 ms** | **83.1 ms** | **1.4 MiB** | **1.80 MB** | snipaste (`96.6 ms`) / xerahs (`4.6 MiB`) |
+| macos | **45.8 ms** | **73.2 ms** | **11.4 MiB** | **2.05 MB** | cleanshot x (`68.6 ms`) / shottr (`62.8 MiB`) |
+| linux | **47.2 ms** | **42.7 ms** | **6.7 MiB** | **3.48 MB** | ksnip (`148.3 ms`) / flameshot (`31.7 MiB`) |
 
 ## why it stays light
 
-- **plain native tray.** runs with no ui framework loaded, so windows idle memory stays at 1.445 MiB.
+- **plain native tray.** runs with no ui framework loaded, so windows idle memory stays at 1.4 MiB.
 - **separate gpui editor.** runs separately from the tray and releases the screenshot on close.
 - **offline by default.** no account, no cloud drive, and no telemetry. direct installs check `enquadre.micr.dev/latest.json` daily and can install verified updates in place (disable in settings; package managers skip it).
 - **finished scope.** updates fix bugs, cut latency or footprint, and add small quality-of-life refinements instead of growing into a 500 MB recorder or cloud suite.
