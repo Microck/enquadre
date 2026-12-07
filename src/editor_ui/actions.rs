@@ -251,6 +251,7 @@ impl EditorView {
             }
             Action::CopyColor(color) => {
                 self.copy_hex(color, cx);
+                self.refocus_typing(window);
                 return;
             }
             Action::SampleColor => {
@@ -340,6 +341,12 @@ impl EditorView {
                 }
             }
         }
+        self.refocus_typing(window);
+        self.store_prefs();
+        self.changed(window, cx);
+    }
+
+    fn refocus_typing(&self, window: &mut Window) {
         if self.typing.is_some()
             && !self.format_menu
             && !self.shortcuts
@@ -350,8 +357,6 @@ impl EditorView {
             self.focus.focus(window);
             window.invalidate_character_coordinates();
         }
-        self.store_prefs();
-        self.changed(window, cx);
     }
 
     pub(super) fn current_color(&self) -> u32 {
