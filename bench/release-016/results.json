@@ -1,0 +1,603 @@
+{
+  "rows": {
+    "windows": {
+      "enquadre": {
+        "editing_mib": 22.1,
+        "after_close_mib": 9.6,
+        "first_editor_ms": 161.9,
+        "editor_ms": 24.35,
+        "editor_warm_range_ms": [
+          22.5,
+          27.3
+        ],
+        "first_ms": 83.1,
+        "warm_ms": 67.6,
+        "idle_mib": 1.445,
+        "download_bytes": 1796875,
+        "installed_bytes": 4034369,
+        "legacy_editor_ms": 24.35
+      },
+      "XerahS": {
+        "first_ms": 1150.7,
+        "warm_ms": 271.9,
+        "idle_mib": 4.621,
+        "download_bytes": 243011028,
+        "installed_bytes": 591153897,
+        "editor_ms": 554.6500000000001,
+        "editing_mib": 359.7,
+        "after_close_mib": 205.5
+      },
+      "Greenshot": {
+        "first_ms": 589.4,
+        "warm_ms": 216.3,
+        "idle_mib": 8.969,
+        "editing_mib": 135.7,
+        "after_close_mib": 134.3,
+        "editor_ms": 975.55,
+        "download_bytes": 4030256,
+        "installed_bytes": 9863745
+      },
+      "Snagit": {
+        "first_ms": 197.8,
+        "warm_ms": 220.5,
+        "idle_mib": 156.355,
+        "editing_mib": 599.1,
+        "after_close_mib": 599.0,
+        "editor_ms": 546.6,
+        "download_bytes": 106232264,
+        "installed_bytes": 182387955
+      },
+      "Snipaste": {
+        "first_ms": 148.0,
+        "warm_ms": 96.55,
+        "idle_mib": 10.457,
+        "editing_mib": 87.9,
+        "after_close_mib": 46.5,
+        "download_bytes": 19484393,
+        "installed_bytes": 49136065
+      },
+      "ksnip": {
+        "first_ms": 430.4,
+        "warm_ms": 344.0,
+        "idle_mib": 10.045,
+        "editing_mib": 205.8,
+        "after_close_mib": 205.7,
+        "editor_ms": 139.25,
+        "download_bytes": 15047411,
+        "installed_bytes": 39479056
+      },
+      "ShareX": {
+        "first_ms": 948.9,
+        "warm_ms": 214.85000000000002,
+        "idle_mib": 24.8065,
+        "editing_mib": 426.9,
+        "after_close_mib": 304.9,
+        "editor_ms": 352.55,
+        "download_bytes": 232582994,
+        "installed_bytes": 541772399
+      },
+      "ShareX 21": {
+        "first_ms": 535.8,
+        "warm_ms": 285.5,
+        "idle_mib": 68.66,
+        "editing_mib": 147.0,
+        "after_close_mib": 145.2,
+        "editor_ms": 710.55,
+        "download_bytes": 208850419,
+        "installed_bytes": 541619146
+      },
+      "Flameshot": {
+        "first_ms": 391.6,
+        "warm_ms": 156.3,
+        "idle_mib": 17.195,
+        "editing_mib": 70.9,
+        "after_close_mib": 28.5,
+        "download_bytes": 55691917,
+        "installed_bytes": 99653028
+      },
+      "PixPin": {
+        "first_ms": 940.9,
+        "warm_ms": 1107.8000000000002,
+        "idle_mib": 16.02,
+        "editing_mib": 148.0,
+        "after_close_mib": 62.5,
+        "download_bytes": 80228559,
+        "installed_bytes": 157511219
+      },
+      "PicPick": {
+        "first_ms": 1197.0,
+        "warm_ms": 975.3,
+        "idle_mib": 55.797,
+        "download_bytes": 92068827,
+        "installed_bytes": 198762098,
+        "editor_ms": 346.2,
+        "editing_mib": 122.3,
+        "after_close_mib": 122.3
+      },
+      "Snow Shot": {
+        "first_ms": 246.2,
+        "warm_ms": 142.05,
+        "idle_mib": 18.4355,
+        "editing_mib": 97.9,
+        "after_close_mib": 41.7,
+        "download_bytes": 79502971,
+        "installed_bytes": 150670720
+      },
+      "Lightshot": {
+        "first_ms": 200.6,
+        "warm_ms": 247.60000000000002,
+        "idle_mib": 9.9805,
+        "editing_mib": 31.6,
+        "after_close_mib": 10.9,
+        "download_bytes": 2786328,
+        "installed_bytes": 4246754
+      }
+    },
+    "macos": {
+      "enquadre": {
+        "first_ms": 73.2,
+        "warm_ms": 45.8,
+        "idle_mib": 11.4,
+        "first_editor_ms": 66.6,
+        "editor_ms": 58.5,
+        "editing_mib": 57.9,
+        "after_close_mib": 16.6,
+        "download_bytes": 2045860,
+        "installed_bytes": 4059263
+      },
+      "CleanShot X": {
+        "first_ms": 87.4,
+        "warm_ms": 68.55000000000001,
+        "idle_mib": 73.7,
+        "editor_ms": 191.95,
+        "editing_mib": 92.9,
+        "after_close_mib": 89.8,
+        "download_bytes": 49089982,
+        "installed_bytes": 69649929,
+        "first_editor_ms": 218.7
+      },
+      "Shottr": {
+        "first_ms": 109.0,
+        "warm_ms": 84.3,
+        "idle_mib": 62.8,
+        "editor_ms": 89.9,
+        "editing_mib": 73.0,
+        "after_close_mib": 71.3,
+        "download_bytes": 2587276,
+        "installed_bytes": 7266713,
+        "first_editor_ms": 221.1
+      }
+    },
+    "linux": {
+      "enquadre": {
+        "first_ms": 42.7,
+        "warm_ms": 47.2,
+        "idle_mib": 6.7,
+        "first_editor_ms": 24.2,
+        "editor_ms": 24.45,
+        "editing_mib": 16.5,
+        "after_close_mib": 10.8,
+        "download_bytes": 3483972,
+        "installed_bytes": 9555869
+      },
+      "Flameshot": {
+        "first_ms": 176.5,
+        "warm_ms": 183.3,
+        "idle_mib": 31.7,
+        "editing_mib": 39.4,
+        "after_close_mib": 31.7,
+        "download_bytes": 26112812,
+        "installed_bytes": 111056275
+      },
+      "ksnip": {
+        "first_ms": 121.0,
+        "warm_ms": 148.25,
+        "idle_mib": 48.3,
+        "editor_ms": 30.75,
+        "editing_mib": 92.9,
+        "after_close_mib": 92.9,
+        "download_bytes": 15967536,
+        "installed_bytes": 72881837,
+        "first_editor_ms": 16.5
+      },
+      "Spectacle": {
+        "first_ms": 698.8,
+        "warm_ms": 644.7,
+        "editing_mib": 114.1,
+        "download_bytes": 207886452,
+        "installed_bytes": 702116457
+      },
+      "Shutter": {
+        "first_ms": 781.8,
+        "warm_ms": 774.7,
+        "idle_mib": 93.5,
+        "editor_ms": 61.4,
+        "editing_mib": 171.6,
+        "after_close_mib": 167.0,
+        "download_bytes": 39916696,
+        "installed_bytes": 180078736,
+        "first_editor_ms": 66.5
+      }
+    }
+  },
+  "windows": {
+    "commit": "2a274fa26f4b86bc7af92d434a81a56767dea7a4",
+    "exe_sha256": "47b1150f98a50290d8a02374e471d249b63068ff5e2cb6ecc0ba032138457d90",
+    "measurements": {
+      "editing_mib": 22.1,
+      "after_close_mib": 9.6,
+      "first_editor_ms": 161.9,
+      "editor_ms": 24.35,
+      "editor_warm_range_ms": [
+        22.5,
+        27.3
+      ],
+      "first_ms": 83.1,
+      "warm_ms": 67.6,
+      "idle_mib": 1.445,
+      "download_bytes": 1796875,
+      "installed_bytes": 4034369,
+      "legacy_editor_ms": 24.35
+    },
+    "comparison": {
+      "first_ms": {
+        "competitor": "Snipaste",
+        "threshold": 148.0,
+        "status": "lead"
+      },
+      "warm_ms": {
+        "competitor": "Snipaste",
+        "threshold": 96.55,
+        "status": "lead"
+      },
+      "idle_mib": {
+        "competitor": "XerahS",
+        "threshold": 4.621,
+        "status": "lead"
+      },
+      "editor_ms": {
+        "observer": "29f57ff7f9c772741907ef24dff93705a4601e35b3b7428f83ec99ca7edb2f78",
+        "competitor": "ksnip",
+        "threshold": 139.25,
+        "status": "lead"
+      },
+      "editing_mib": {
+        "competitor": "Lightshot",
+        "threshold": 31.6,
+        "status": "lead",
+        "pending": [],
+        "observer": "253c5b8e38af5123a32fa28c51d8978bfd75a3970bfd6e4e756e027d94e1352b",
+        "qualified_with_second_observer": {
+          "PicPick": {
+            "threshold": 122.3,
+            "status": "lead"
+          }
+        }
+      },
+      "after_close_mib": {
+        "competitor": "Lightshot",
+        "threshold": 10.9,
+        "status": "lead",
+        "pending": [],
+        "observer": "253c5b8e38af5123a32fa28c51d8978bfd75a3970bfd6e4e756e027d94e1352b",
+        "qualified_with_second_observer": {
+          "PicPick": {
+            "threshold": 122.3,
+            "status": "lead"
+          }
+        }
+      },
+      "download_bytes": {
+        "competitor": "Lightshot",
+        "threshold": 2786328,
+        "status": "lead"
+      },
+      "installed_bytes": {
+        "competitor": "Lightshot",
+        "threshold": 4246754,
+        "status": "lead"
+      }
+    },
+    "prior_yoga_editor": {
+      "exe_sha256": "b9c10b52d7da136e0792682953ced7bb2a2d152fed515ed5cee261d04cc8e340",
+      "first_editor_ms": 237.1,
+      "editing_mib": 55.1,
+      "after_close_mib": 2.0,
+      "editor_ms": 240.95
+    },
+    "xerahs_classic": {
+      "editing_mib": 359.7,
+      "after_close_mib": 205.5,
+      "first_editor_ms": 741.4,
+      "editor_ms": 497.35,
+      "editor_warm_range_ms": [
+        456.5,
+        707.6
+      ]
+    },
+    "class_qualified": {
+      "observer": "a8292cf8db608ba3518936d137fb29fbcf6b85ff8682b5fc431c0cba7b67f977",
+      "enquadre": {
+        "editing_mib": 21.5,
+        "after_close_mib": 9.0,
+        "first_editor_ms": 24.3,
+        "editor_ms": 19.75,
+        "editor_warm_range_ms": [
+          17.6,
+          135.4
+        ]
+      },
+      "competitors": {
+        "ksnip": {
+          "editing_mib": 205.2,
+          "after_close_mib": 205.2,
+          "first_editor_ms": 41.7,
+          "editor_ms": 41.0,
+          "editor_warm_range_ms": [
+            33.8,
+            61.7
+          ]
+        },
+        "XerahS": {
+          "editing_mib": 362.2,
+          "after_close_mib": 242.0,
+          "first_editor_ms": 891.2,
+          "editor_ms": 521.45,
+          "editor_warm_range_ms": [
+            464.5,
+            615.1
+          ]
+        },
+        "PicPick": {
+          "editing_mib": 122.3,
+          "after_close_mib": 122.3,
+          "first_editor_ms": 698.3,
+          "editor_ms": 146.14999999999998,
+          "editor_warm_range_ms": [
+            143.5,
+            170.1
+          ]
+        },
+        "Lightshot": {
+          "editing_mib": 31.6,
+          "after_close_mib": 10.9
+        }
+      }
+    },
+    "prior_window_timed_editor": {
+      "competitor": "ksnip",
+      "threshold": 40.400000000000006,
+      "status": "lead",
+      "pending": [],
+      "observer": "253c5b8e38af5123a32fa28c51d8978bfd75a3970bfd6e4e756e027d94e1352b",
+      "qualified_with_second_observer": {
+        "PicPick": {
+          "threshold": 146.14999999999998,
+          "status": "lead"
+        }
+      }
+    },
+    "composed_editors": {
+      "Enquadre": {
+        "editor_ms": 24.35,
+        "editor_warm_range_ms": [
+          22.5,
+          27.3
+        ],
+        "first_editor_ms": 161.9,
+        "closed": 11,
+        "editing_mib": 22.2,
+        "after_close_mib": 9.6,
+        "executable_sha256": "47b1150f98a50290d8a02374e471d249b63068ff5e2cb6ecc0ba032138457d90"
+      },
+      "ksnip": {
+        "editor_ms": 139.25,
+        "editor_warm_range_ms": [
+          125.7,
+          169.3
+        ],
+        "first_editor_ms": 148.4,
+        "closed": 11,
+        "editing_mib": 205.1,
+        "after_close_mib": 204.8,
+        "executable_sha256": "bf615d2bc68bed1734024ad9a14ca32b13919c8caab9991a8f988071ae765373"
+      },
+      "Greenshot": {
+        "editor_ms": 975.55,
+        "editor_warm_range_ms": [
+          947.9,
+          1161.5
+        ],
+        "first_editor_ms": 1325.8,
+        "closed": 11,
+        "editing_mib": 141.0,
+        "after_close_mib": 139.5,
+        "executable_sha256": "6d7a6fde95a2b8793af1d9338fd6f911ef2bd755ea64048668045dbd39959242"
+      },
+      "PicPick": {
+        "editor_ms": 346.2,
+        "editor_warm_range_ms": [
+          329.7,
+          369.9
+        ],
+        "first_editor_ms": 2629.3,
+        "closed": 11,
+        "editing_mib": 128.7,
+        "after_close_mib": 128.7,
+        "executable_sha256": "32765034221c3951be960ddf7752a727498b40bbd2a0c15215a5c1ed5ad9b911"
+      },
+      "ShareX": {
+        "editor_ms": 352.55,
+        "editor_warm_range_ms": [
+          327.2,
+          526.4
+        ],
+        "first_editor_ms": 928.7,
+        "closed": 11,
+        "editing_mib": 437.9,
+        "after_close_mib": 303.7,
+        "executable_sha256": "1ae1c22fe918c2cbeb05bc3d5e7e29ffc9e90d0eb0c048d630f64b9a28f24565"
+      },
+      "ShareX 21": {
+        "editor_ms": 710.55,
+        "editor_warm_range_ms": [
+          694.0,
+          1026.4
+        ],
+        "first_editor_ms": 837.7,
+        "closed": 11,
+        "editing_mib": 150.2,
+        "after_close_mib": 146.3,
+        "executable_sha256": "725f7a09f65bbd538c5ab038e41e19b300f00710bcb84edca19e64a8038b2ee3"
+      },
+      "Snagit": {
+        "editor_ms": 546.6,
+        "editor_warm_range_ms": [
+          523.8,
+          859.6
+        ],
+        "first_editor_ms": 659.8,
+        "closed": 11,
+        "editing_mib": 587.0,
+        "after_close_mib": 586.8,
+        "executable_sha256": "6041c1de72d93cc7bde9f6bdee68885c05f6a0938ccb555fe572223bdfcc8c8f"
+      },
+      "XerahS": {
+        "editor_ms": 554.6500000000001,
+        "editor_warm_range_ms": [
+          526.7,
+          681.6
+        ],
+        "first_editor_ms": 922.9,
+        "closed": 11,
+        "editing_mib": 255.3,
+        "after_close_mib": 196.0,
+        "executable_sha256": "aa153eb49dac4b917da4b300885a6f6c5fa9076bcd1dbf1e59766f39c949f8d5"
+      }
+    }
+  },
+  "macos": {
+    "source": "501177ea5f7c1f15174d50f80f9f986ec5f3137c",
+    "package_sha256": "2bb9537cdf804b832ccc457a87389d75d90454b71520757b0f50b008c1471975",
+    "exe_sha256": "315b2d49cc6a8bf61a61f58cb4196b52ae00320d90b49c699849b97075df68e8",
+    "observer_sha256": "034a02068a70926836efe184e049fdbe2834605b4877dbac3195cd80ad200018",
+    "rank": {
+      "first_ms": {
+        "value": 73.2,
+        "competitor": "CleanShot X",
+        "threshold": 87.4,
+        "leads": true
+      },
+      "warm_ms": {
+        "value": 45.8,
+        "competitor": "CleanShot X",
+        "threshold": 68.55000000000001,
+        "leads": true
+      },
+      "idle_mib": {
+        "value": 11.4,
+        "competitor": "Shottr",
+        "threshold": 62.8,
+        "leads": true
+      },
+      "first_editor_ms": {
+        "value": 66.6,
+        "competitor": "CleanShot X",
+        "threshold": 218.7,
+        "leads": true
+      },
+      "editor_ms": {
+        "value": 58.5,
+        "competitor": "Shottr",
+        "threshold": 89.9,
+        "leads": true
+      },
+      "editing_mib": {
+        "value": 57.9,
+        "competitor": "Shottr",
+        "threshold": 73.0,
+        "leads": true
+      },
+      "after_close_mib": {
+        "value": 16.6,
+        "competitor": "Shottr",
+        "threshold": 71.3,
+        "leads": true
+      },
+      "download_bytes": {
+        "value": 2045860,
+        "competitor": "Shottr",
+        "threshold": 2587276,
+        "leads": true
+      },
+      "installed_bytes": {
+        "value": 4059263,
+        "competitor": "Shottr",
+        "threshold": 7266713,
+        "leads": true
+      }
+    }
+  },
+  "linux": {
+    "commit": "501177ea5f7c1f15174d50f80f9f986ec5f3137c",
+    "exe_sha256": "23a7884c4a31303e300d287e0f102b631b14e69de72dce78f1d9465c6267d4e4",
+    "observer_sha256": "b8b2d95aefb5f4f8d26ff94eb0784517400ffeb1414e448346030135838e1d02",
+    "package_sha256": "4e716c2e3590186929655e4244a0e83cf1773b2aee35f03acbfb903ffa2d6ce6",
+    "rank": {
+      "first_ms": {
+        "value": 42.7,
+        "threshold": 121.0,
+        "competitor": "ksnip",
+        "leads": true
+      },
+      "warm_ms": {
+        "value": 47.2,
+        "threshold": 148.25,
+        "competitor": "ksnip",
+        "leads": true
+      },
+      "idle_mib": {
+        "value": 6.7,
+        "threshold": 31.7,
+        "competitor": "Flameshot",
+        "leads": true
+      },
+      "first_editor_ms": {
+        "value": 24.2,
+        "threshold": 16.5,
+        "competitor": "ksnip",
+        "leads": false
+      },
+      "editor_ms": {
+        "value": 24.45,
+        "threshold": 30.75,
+        "competitor": "ksnip",
+        "leads": true
+      },
+      "editing_mib": {
+        "value": 16.5,
+        "threshold": 39.4,
+        "competitor": "Flameshot",
+        "leads": true
+      },
+      "after_close_mib": {
+        "value": 10.8,
+        "threshold": 31.7,
+        "competitor": "Flameshot",
+        "leads": true
+      },
+      "download_bytes": {
+        "value": 3483972,
+        "threshold": 15967536,
+        "competitor": "ksnip",
+        "leads": true
+      },
+      "installed_bytes": {
+        "value": 9555869,
+        "threshold": 72881837,
+        "competitor": "ksnip",
+        "leads": true
+      }
+    }
+  }
+}

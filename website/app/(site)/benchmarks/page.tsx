@@ -37,27 +37,9 @@ export default function BenchmarksPage() {
           <li>Trigger the capture shortcut 21 times and stop the clock when the frame freezes.</li>
         </ol>
         <p className="docs-note">
-          Harnesses and raw runs live in{' '}
-          <a href={`${REPO_URL}/tree/main/bench`} target="_blank" rel="noopener noreferrer">
-            bench/
+          <a href={`${REPO_URL}/tree/main/bench/release-016`} target="_blank" rel="noopener noreferrer">
+            Tested builds and run record
           </a>
-          :{' '}
-          <a href={`${REPO_URL}/blob/main/bench/windows-v011/run-record.md`} target="_blank" rel="noopener noreferrer">
-            Windows
-          </a>
-          ,{' '}
-          <a href={`${REPO_URL}/blob/main/bench/run-mac-2/run-record.md`} target="_blank" rel="noopener noreferrer">
-            macOS
-          </a>
-          ,{' '}
-          <a href={`${REPO_URL}/tree/main/bench/run-linux-2`} target="_blank" rel="noopener noreferrer">
-            Linux
-          </a>
-          , and{' '}
-          <a href={`${REPO_URL}/blob/main/bench/size-record.md`} target="_blank" rel="noopener noreferrer">
-            size audit
-          </a>
-          .
         </p>
       </section>
 

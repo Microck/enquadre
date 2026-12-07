@@ -30,18 +30,18 @@ turn on **quick copy** or **quick save** in settings to finish on mouse release 
 
 ## benchmarks
 
-measured with default settings on one machine per platform. windows uses the 0.1.11 candidate. macos and linux use the verified 4 december performance candidate. see [benchmarks](https://enquadre.micr.dev/benchmarks/) for all 13 windows tools, methodology, and raw runs.
+measured on one setup per platform using the code released in 0.1.16. see [benchmarks](https://enquadre.micr.dev/benchmarks/) for the full tables and tested build details.
 
-| platform | capture | first press | idle ram | download | next fastest / lightest |
-| --- | --- | --- | --- | --- | --- |
-| windows | **59.3 ms** | **89.2 ms** | **1.2 MiB** | **1.87 MB** | ksnip (`120.6 ms`) / snow shot (`5.4 MiB`) |
-| macos | **37.2 ms** | **65.4 ms** | **13.3 MiB** | **2.0 MB** | shottr (`53.3 ms`) / cleanshot x (`54.0 MiB`) |
-| linux | **60.25 ms** | **87.0 ms** | **6.5 MiB** | **3.68 MB** | ksnip (`137.4 ms`) / flameshot (`25.9 MiB`) |
+| platform | capture | first press | idle ram | download |
+| --- | --- | --- | --- | --- |
+| windows | **67.6 ms** | **83.1 ms** | **1.445 MiB** | **1.80 MB** |
+| macos | **45.8 ms** | **73.2 ms** | **11.4 MiB** | **2.05 MB** |
+| linux | **47.2 ms** | **42.7 ms** | **6.7 MiB** | **3.48 MB** |
 
 ## why it stays light
 
-- **plain native tray.** runs with no ui framework loaded, so windows idle memory stays at 1.2 MiB.
-- **separate gpui editor.** starts only when you annotate and exits on close so nothing stays in ram.
+- **plain native tray.** runs with no ui framework loaded, so windows idle memory stays at 1.445 MiB.
+- **separate gpui editor.** runs separately from the tray and releases the screenshot on close.
 - **offline by default.** no account, no cloud drive, and no telemetry. direct installs check `enquadre.micr.dev/latest.json` daily and can install verified updates in place (disable in settings; package managers skip it).
 - **finished scope.** updates fix bugs, cut latency or footprint, and add small quality-of-life refinements instead of growing into a 500 MB recorder or cloud suite.
 

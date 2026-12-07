@@ -255,10 +255,10 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
 
       <p className="docs-caption">
         {platform === 'windows'
-          ? 'Windows 10 Pro · Ryzen 5 5600X'
+          ? 'Windows 11 Pro · Lenovo Yoga'
           : platform === 'macos'
-            ? 'MacBook Pro M5 · macOS 26.3'
-            : 'Ubuntu 24.04 VM · X11'}
+            ? 'OSMates · macOS Arm64'
+            : 'OSMates · Debian 13 X11'}
       </p>
     </div>
   );
@@ -311,6 +311,9 @@ function UnixEditorTable({ rows, column, direction, sortBy }: {
   direction: SortDir;
   sortBy: (column: EditorColumn) => void;
 }) {
+  const best = Object.fromEntries(
+    EDITOR_COLUMNS.map(({ key }) => [key, Math.min(...rows.map(row => row[key] ?? Infinity))]),
+  );
   const sorted = [...rows].sort((a, b) => {
     if (column === 'tool') {
       const order = a.tool.localeCompare(b.tool);
@@ -347,7 +350,7 @@ function UnixEditorTable({ rows, column, direction, sortBy }: {
                   </span>
                 </td>
                 {EDITOR_COLUMNS.map(({ key, unit }) => (
-                  <td key={key} className={`num${row[key] === null ? ' cell-na' : row.isEnquadre ? ' cell-best' : ''}`}>
+                  <td key={key} className={`num${row[key] === null ? ' cell-na' : row[key] === best[key] ? ' cell-best' : ''}`}>
                     {row[key] === null ? '-' : `${unit === 'MiB' ? row[key].toFixed(1) : row[key]} ${unit}`}
                   </td>
                 ))}
@@ -775,19 +778,19 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 37.2 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 65.4 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
-                    <td className={`num${row.idleMb === 13.3 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.idleLabel}
                     </td>
-                    <td className={`num${row.downloadMb === 1.997152 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.downloadLabel}
                     </td>
-                    <td className={`num${row.diskMb === 3.943968 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                     <td className={`num${row.priceUsd === 0 ? ' cell-best' : ''}`}>
@@ -875,23 +878,23 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.captureMs === 60.25 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.captureLabel}
                     </td>
-                    <td className={`num${row.firstPressMs === 87.0 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.firstPressLabel}
                     </td>
                     <td
                       className={`num${
-                        row.idleMb === 6.5 ? ' cell-best' : row.idleMb === null ? ' cell-na' : ''
+                        row.isEnquadre ? ' cell-best' : row.idleMb === null ? ' cell-na' : ''
                       }`}
                     >
                       {row.idleLabel}
                     </td>
-                    <td className={`num${row.downloadMb === 3.68454 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.downloadLabel}
                     </td>
-                    <td className={`num${row.diskMb === 11.361629 ? ' cell-best' : ''}`}>
+                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
                       {row.diskLabel}
                     </td>
                   </tr>

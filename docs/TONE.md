@@ -6,7 +6,7 @@ Voice, register, casing, and claim rules for enquadre across public copy, docume
 
 Every public surface builds on three concrete facts:
 
-1. **Measured speed and low footprint.** Enquadre wins on the numbers that matter every time you press the shortcut, backed by repeatable runs on [enquadre.micr.dev/benchmarks/](https://enquadre.micr.dev/benchmarks/). The tray is native code with no UI framework loaded, and the editor runs in a separate process that exits on close.
+1. **Measured speed and low footprint.** Enquadre wins on the numbers that matter every time you press the shortcut, backed by repeatable runs on [enquadre.micr.dev/benchmarks/](https://enquadre.micr.dev/benchmarks/). The tray is native code with no UI framework loaded, and the editor runs separately and releases the screenshot on close.
 2. **Zero bloat.** Offline by default, no account, no cloud drive, no telemetry, no background suite sitting in RAM. If you want uploads, you wire your own after-capture command.
 3. **Intentional simplicity.** Enquadre is meant to feel finished. Updates fix bugs, reduce latency or footprint, and add small quality-of-life refinements. A screenshot tool should stay obvious instead of turning into a screen recorder, cloud platform, or AI suite.
 
@@ -17,7 +17,7 @@ Enquadre speaks with a clear engineering point of view. It is direct about what 
 - **Own the stance.** Do not apologize for being small or call enquadre "just a small screenshot tool." Staying fast, lean, and focused is the entire design goal.
 - **Critique the category, not people.** Call out 500 MB installers, 200 MB idle RAM, mandatory accounts, and cloud nagware plainly. Never insult other maintainers or trash competing projects by name. Name other tools only beside published benchmark numbers.
 - **Stay composed and adult.** No profanity, no juvenile snark, no exclamation marks, and no defensive rants. Confident restraint hits harder than anger.
-- **Lead with numbers and mechanisms.** Give the measured capture time or idle memory from [COPY.md](COPY.md) and explain the mechanism, such as the editor exiting when closed.
+- **Lead with numbers and mechanisms.** Give the measured capture time or idle memory from [COPY.md](COPY.md) and explain the mechanism, such as the editor releasing its screenshot on close.
 - **Frame scope limits as a promise.** Saying what enquadre will never add reassures users that the tool will still feel this fast a year from now. Never make the tight scope sound like abandonment or hostility toward feedback.
 
 ## Register by surface

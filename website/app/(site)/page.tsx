@@ -50,11 +50,10 @@ export default function OverviewPage() {
         <ul>
           <li>
             <strong>Plain native tray:</strong> Runs without a UI framework loaded so Windows idle
-            memory stays at 1.2 MiB.
+            memory stays at 1.445 MiB.
           </li>
           <li>
-            <strong>Separate GPUI editor:</strong> Launches only when you edit and exits on close,
-            returning memory immediately.
+            <strong>Separate GPUI editor:</strong> Runs separately from the tray and releases the screenshot on close.
           </li>
           <li>
             <strong>Offline and focused:</strong> No account, no telemetry, and no cloud suite; add

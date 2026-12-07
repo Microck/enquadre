@@ -8,68 +8,64 @@ Each platform was measured the same way: a test program fills the screen with it
 ## Windows
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download |
-| --- | --- | --- | --- | --- |
-| enquadre 0.1.11 | 59.3 ms | 89.2 ms | 1.2 MiB | 1.87 MB |
-| ksnip 1.10.1 | 120.6 ms | 372.4 ms | 10.0 MiB | 15.8 MB |
-| Snipaste 2.11.3 | 135.6 ms | 283.1 ms | 18.2 MiB | 19.5 MB |
-| Flameshot 15.0.0 | 136.1 ms | 162.8 ms | 6.0 MiB | 19.1 MB |
-| Snow Shot 1.6.8 | 143.7 ms | 207.3 ms | 5.4 MiB | 62.8 MB |
-| Lightshot 5.5.0.7 | 180.4 ms | 231.3 ms | 6.4 MiB | 2.8 MB |
-| PixPin 3.6.6 | 186.5 ms | 266.9 ms | 9.9 MiB | 69.2 MB |
-| ShareX 22.5.0 | 194.1 ms | 653.9 ms | 29.6 MiB | 168 MB |
-| Greenshot 1.3.328 | 371.3 ms | 644.8 ms | 21.5 MiB | 4.0 MB |
-| ShareX 21.0.0 | 412.9 ms | 608.9 ms | 11.3 MiB | 139 MB |
-| XerahS 0.35.0 | 522.2 ms | 2054.1 ms | 7.6 MiB | 137 MB |
-| Snagit 13.1.2 | 760.4 ms | 914.8 ms | 162 MiB | 106.2 MB |
-| PicPick 7.7.0 | 842.0 ms | 922.4 ms | 42.8 MiB | 106 MB |
+| --- | ---: | ---: | ---: | ---: |
+| enquadre 0.1.16 | 67.6 ms | 83.1 ms | 1.445 MiB | 1.80 MB |
+| XerahS 0.35 | 271.9 ms | 1150.7 ms | 4.621 MiB | 243.01 MB |
+| Greenshot 1.3 | 216.3 ms | 589.4 ms | 8.969 MiB | 4.03 MB |
+| Snagit 13.1.2 | 220.5 ms | 197.8 ms | 156.355 MiB | 106.23 MB |
+| Snipaste 2.11 | 96.55 ms | 148 ms | 10.457 MiB | 19.48 MB |
+| ksnip 1.10.1 | 344 ms | 430.4 ms | 10.045 MiB | 15.05 MB |
+| ShareX 21.0 | 214.85 ms | 948.9 ms | 24.806 MiB | 232.58 MB |
+| ShareX 21 | 285.5 ms | 535.8 ms | 68.66 MiB | 208.85 MB |
+| Flameshot 15.0 | 156.3 ms | 391.6 ms | 17.195 MiB | 55.69 MB |
+| PixPin 3.6 | 1107.8 ms | 940.9 ms | 16.02 MiB | 80.23 MB |
+| PicPick 7.7 | 975.3 ms | 1197 ms | 55.797 MiB | 92.07 MB |
+| Snow Shot 1.6 | 142.05 ms | 246.2 ms | 18.436 MiB | 79.50 MB |
+| Lightshot 5.5.0.7 | 247.6 ms | 200.6 ms | 9.98 MiB | 2.79 MB |
 
-The Windows PC ran Windows 10 Pro 22H2 on a Ryzen 5 5600X with a GTX 1660 Super and a 1920 × 1080 primary display at 239.964 Hz. The 4 December run measured the Windows build from commit `3c26d42e` ahead of the 0.1.11 release. Competitor capture times and idle memory come from the 30 November run on the same PC. Package sizes come from the tested build’s x64 installer. [Windows run record and raw samples](https://github.com/Microck/enquadre/tree/main/bench/windows-v011)
+Measured on a Lenovo Yoga with Snapdragon X Elite and Windows 11 Pro. [Run record](https://github.com/Microck/enquadre/tree/main/bench/release-016).
 
 ## macOS
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk | Price |
-| --- | --- | --- | --- | --- | --- | --- |
-| enquadre 0.1.12 | 37.2 ms | 65.4 ms | 13.3 MiB | 2.0 MB | 3.94 MB | Free |
-| Shottr 1.10.0 | 53.3 ms | 113.1 ms | 60.4 MiB | 2.6 MB | 7.3 MB | $12 |
-| CleanShot X 5.0.4 | 58.3 ms | 129.2 ms | 54.0 MiB | 48.8 MB | 69.6 MB | $35 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| enquadre 0.1.16 | 45.8 ms | 73.2 ms | 11.4 MiB | 2.05 MB | 4.06 MB | Free |
+| CleanShot X 5.0.4 | 68.55 ms | 87.4 ms | 73.7 MiB | 49.09 MB | 69.65 MB | $35 |
+| Shottr 1.10.0 | 84.3 ms | 109 ms | 62.8 MiB | 2.59 MB | 7.27 MB | $12 |
 
-The ARM64 development build for 0.1.12 ran on 4 December 2026 on a MacBook Pro M5 with macOS 26.3 and a built-in 3024 × 1964 display. Shottr and CleanShot X ran on the same Mac with the same harness. Download is the tested disk image or the measured competitor archive. The tested Mac bundle is ad-hoc signed; it is not the notarized release artifact. Disk is the sum of regular-file lengths in the app bundle. Prices are for one license. [Build and run record](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md) · [Competitor package sizes](https://github.com/Microck/enquadre/blob/main/bench/mac-sizes.json)
+Measured in the OSMates macOS Arm64 guest. Disk is the sum of regular-file lengths in the app bundle.
 
 ## Linux
 
 | Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk |
-| --- | --- | --- | --- | --- | --- |
-| enquadre 0.1.12 | 60.25 ms | 87.0 ms | 6.5 MiB | 3.68 MB | 11.36 MB |
-| ksnip 1.10.1 | 137.4 ms | 167.7 ms | 35.8 MiB | 17.6 MB | 67.7 MB |
-| Flameshot 15.0.0 | 202.5 ms | 183.4 ms | 25.9 MiB | 16.9 MB | 64.9 MB |
-| Spectacle 23.08.5 | 639.7 ms | 642.2 ms | - | 124 MB | 435 MB |
-| Shutter 0.99.2 | 745.4 ms | 794.6 ms | 91.4 MiB | 15.1 MB | 70.9 MB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| enquadre 0.1.16 | 47.2 ms | 42.7 ms | 6.7 MiB | 3.48 MB | 9.56 MB |
+| Flameshot 12.1.0 | 183.3 ms | 176.5 ms | 31.7 MiB | 26.11 MB | 111.06 MB |
+| ksnip 1.10.1 | 148.25 ms | 121 ms | 48.3 MiB | 15.97 MB | 72.88 MB |
+| Spectacle 6.3.5 | 644.7 ms | 698.8 ms | - | 207.89 MB | 702.12 MB |
+| Shutter 0.99.6 | 774.7 ms | 781.8 ms | 93.5 MiB | 39.92 MB | 180.08 MB |
 
-The ARM64 development build for 0.1.12 ran on 4 December 2026 in the Ubuntu 24.04 Lima VM on the same M5 MacBook, with Cinnamon on X11. Spectacle starts on demand, so it has no resident idle memory. Package sizes use amd64 builds. For enquadre, download is the tested tar.xz and disk is the sum of its files. Competitor sizes include dependencies on a stock Ubuntu 24.04 desktop. The Flameshot size is for Ubuntu’s 12.1 package. [Build and run record](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md) · [Competitor package sizes](https://github.com/Microck/enquadre/blob/main/bench/size-record.md)
+Measured in the OSMates Debian 13 Arm64 guest on X11. Spectacle starts on demand, so its resident idle and after-close entries are blank.
 
 ## The editor (Windows)
 
-| Tool | Editor opens from mouse release | Memory while editing | Memory after close | Installed folder |
-| --- | --- | --- | --- | --- |
-| enquadre 0.1.11 | 24.3 ms | 28.6 MiB | 2.1 MiB | 4.01 MiB |
-| ksnip 1.10.1 | 30.7 ms | 110.0 MiB | 110.0 MiB | 37.7 MiB |
-| PicPick 7.7.0 | 60.3 ms | 77.2 MiB | 77.4 MiB | 190 MiB |
-| ShareX 21.0.0 | 98.7 ms | 171.9 MiB | 171.4 MiB | 517 MiB |
-| ShareX 22.5.0 | 132.2 ms | 184.9 MiB | 168.5 MiB | 517 MiB |
-| Snagit 13.1.2 | 476.8 ms | 412.1 MiB | 411.7 MiB | 174 MiB |
-| Greenshot 1.3.328 | 1617.3 ms | 49.5 MiB | 48.7 MiB | 9.4 MiB |
-| Snipaste 2.11.3 | - | 97 MiB | 47.6 MiB | 46.9 MiB |
-| Flameshot 15.0.0 | - | 35 MiB | - | 95 MiB |
-| Snow Shot 1.6.8 | - | 74 MiB | 15.3 MiB | 144 MiB |
-| Lightshot 5.5 | - | 31.5 MiB | 6.8 MiB | 4.1 MiB |
-| PixPin 3.6.6 | - | 93 MiB | 18.2 MiB | 150 MiB |
-| XerahS 0.35.0 | Incomplete (9/11) | 434.8 MiB | 432.5 MiB | 544 MiB |
+| Tool | Warm editor open | Memory while editing | Memory after close | Installed folder |
+| --- | ---: | ---: | ---: | ---: |
+| enquadre 0.1.16 | 24.35 ms | 22.1 MiB | 9.6 MiB | 3.85 MiB |
+| XerahS 0.35 | 554.65 ms | 359.7 MiB | 205.5 MiB | 563.77 MiB |
+| Greenshot 1.3 | 975.55 ms | 135.7 MiB | 134.3 MiB | 9.41 MiB |
+| Snagit 13.1.2 | 546.6 ms | 599.1 MiB | 599 MiB | 173.94 MiB |
+| Snipaste 2.11 | - | 87.9 MiB | 46.5 MiB | 46.86 MiB |
+| ksnip 1.10.1 | 139.25 ms | 205.8 MiB | 205.7 MiB | 37.65 MiB |
+| ShareX 21.0 | 352.55 ms | 426.9 MiB | 304.9 MiB | 516.67 MiB |
+| ShareX 21 | 710.55 ms | 147 MiB | 145.2 MiB | 516.53 MiB |
+| Flameshot 15.0 | - | 70.9 MiB | 28.5 MiB | 95.04 MiB |
+| PixPin 3.6 | - | 148 MiB | 62.5 MiB | 150.21 MiB |
+| PicPick 7.7 | 346.2 ms | 122.3 MiB | 122.3 MiB | 189.55 MiB |
+| Snow Shot 1.6 | - | 97.9 MiB | 41.7 MiB | 143.69 MiB |
+| Lightshot 5.5.0.7 | - | 31.6 MiB | 10.9 MiB | 4.05 MiB |
 
-All separate-editor timings start on left mouse-button release. The harness detects a new visible editor window of at least 500 × 350 pixels and stops at the next desktop composition. If no composition arrives within 250 ms, it uses the window detection time. This measures window appearance. The screenshot can finish drawing later.
-
-The table reports the lower middle of ten warm opens after one first open. The lower middle was 24.3 ms for enquadre and 30.7 ms for ksnip. Averaging the two middle samples gives 24.8 ms and 30.75 ms, respectively. XerahS completed 9 of 11 attempts. Its memory figures cover the successful opens, and its time is unranked.
-
-The harness samples private working set three seconds after opening and three seconds after closing the editor. Lightshot, Flameshot, Snow Shot, PixPin and Snipaste edit in the capture overlay, so they have no separate editor-open time. Their editing memory was measured with a region selected and the drawing tools visible. Flameshot’s overlay did not close between runs. Installed folder size sums file lengths, including the uninstaller when present. [Windows run record](https://github.com/Microck/enquadre/blob/main/bench/windows-v011/run-record.md)
+For standalone editors, timing starts on mouse release and ends at the first composed frame showing the captured image and editor controls. Warm time is the median of ten trials after the first trial. Each standalone editor completed all 11 trials. Private working set is sampled three seconds after open and close. Overlay editors have no separate editor-open time.
 
 ## How each tool was measured
 
@@ -103,23 +99,23 @@ Earlier versions of this page stopped the clock at the first frame where a large
 
 | Tool | First open | Warm open | Editing RAM | After closing |
 | --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.12 | 42.4 ms | 39.95 ms | 79.1 MiB | 19.8 MiB |
-| Shottr 1.10.0 | 173.7 ms | 42.2 ms | 100.4 MiB | 102.1 MiB |
-| CleanShot X 5.0.4 | 203.5 ms | 184.25 ms | 86.5 MiB | 84.0 MiB |
+| enquadre 0.1.16 | 66.6 ms | 58.5 ms | 57.9 MiB | 16.6 MiB |
+| CleanShot X 5.0.4 | 218.7 ms | 191.95 ms | 92.9 MiB | 89.8 MiB |
+| Shottr 1.10.0 | 221.1 ms | 89.9 ms | 73 MiB | 71.3 MiB |
 
-All three tools completed 11 trials on the same MacBook Pro M5 with macOS 26.3. Timing starts at the Edit command for enquadre, selection release for Shottr, and Annotate from the preview for CleanShot. It stops when WindowServer detects the editor. Warm time is the median of the ten opens after the first. Memory is the median of eleven samples taken three seconds after opening or closing; the fixture is hidden before editing memory is sampled. [Raw editor trials](https://github.com/Microck/enquadre/tree/main/bench/unix-performance/mac)
+Warm time is the median of ten editor opens after the first. Private memory is sampled three seconds after opening and closing.
 
 ## Linux editor
 
 | Tool | First open | Warm open | Editing RAM | After closing |
 | --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.12 | 14.4 ms | 29.35 ms | 18.3 MiB | 10.5 MiB |
-| ksnip 1.10.1 | 47.8 ms | 30.65 ms | 138.1 MiB | 138.1 MiB |
-| Shutter 0.99.2 | 91.9 ms | 43.4 ms | 201.6 MiB | 201.6 MiB |
-| Flameshot 15.0.0 | - | - | 34.3 MiB | 25.9 MiB |
-| Spectacle 23.08.5 | - | - | 178.1 MiB | - |
+| enquadre 0.1.16 | 24.2 ms | 24.45 ms | 16.5 MiB | 10.8 MiB |
+| Flameshot 12.1.0 | - | - | 39.4 MiB | 31.7 MiB |
+| ksnip 1.10.1 | 16.5 ms | 30.75 ms | 92.9 MiB | 92.9 MiB |
+| Spectacle 6.3.5 | - | - | 114.1 MiB | - |
+| Shutter 0.99.6 | 66.5 ms | 61.4 ms | 171.6 MiB | 167 MiB |
 
-All five tools completed 11 trials in the same Cinnamon X11 VM at 2632 × 1646. Timing starts at the Edit command for enquadre, selection release for ksnip, and the annotation command from Shutter's preview. It stops when the editor window appears. Warm time is the median of ten opens after the first. Private memory is sampled three seconds after opening and closing. Flameshot and Spectacle edit in the capture overlay, so they have no separate editor-open time. Spectacle exits on close; its after-close memory is excluded from the resident comparison. [Editor trials and reuse rules](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md)
+Warm time is the median of ten editor opens after the first. Private memory is sampled three seconds after opening and closing.
 
 ## Wayland
 
@@ -131,6 +127,4 @@ The Linux VM ran headless Sway 1.9 at 1920 × 1080 and 60 Hz. The first capture 
 
 ## Tested builds and scope
 
-The macOS and Linux rows labeled 0.1.12 were measured on 4 December using the development builds that led to that release. Their package sizes belong to those tested builds, not the later signed release artifacts. Exact executable hashes, package bytes and display modes are recorded in the [scoreboard](https://github.com/Microck/enquadre/blob/main/docs/performance/scoreboard.md). Windows rows retain the separately measured 0.1.11 build.
-
-Linux capture uses 2624 × 1644, matching its capture baseline; editor trials use 2632 × 1646, matching their comparator baseline. Each platform was measured on one machine. The results describe those machines and configurations, not every desktop or device.
+The 0.1.16 rows identify the release containing the measured code. Measurements and package sizes were recorded on 7 December 2026 using the exact test builds listed in the [run record](https://github.com/Microck/enquadre/tree/main/bench/release-016). The macOS test image was ad-hoc signed. The Wayland table retains its separate capture-only run.
