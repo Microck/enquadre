@@ -237,13 +237,7 @@ impl EditorView {
                 }
             }
             Action::CopyColor(color) => {
-                let hex = crate::chrome::format_hex(render::rgb(color));
-                let label: SharedString = if (self.hooks.copy_text)(hex.clone(), cx) {
-                    format!("Copied {hex}").into()
-                } else {
-                    "Could not copy color".into()
-                };
-                self.confirm(label, cx);
+                self.copy_hex(color, cx);
                 return;
             }
             Action::SampleColor => {
@@ -367,6 +361,17 @@ impl EditorView {
             cx.stop_propagation();
             return;
         }
+        if self.sampling_return.is_some() {
+            if key == "escape" {
+                self.tool = self.sampling_return.take().unwrap();
+                self.hover_sample = None;
+                self.drag = Drag::None;
+                cx.stop_propagation();
+                return self.changed(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if let Some(index) = self.typing {
             let mut text_change = |f: &mut dyn FnMut(&mut String)| {
                 if let Kind::Text(_, text) = &mut self.model.edit().shapes[index].kind {
@@ -396,12 +401,6 @@ impl EditorView {
         }
 
         if key == "escape" {
-            if let Some(return_tool) = self.sampling_return.take() {
-                self.tool = return_tool;
-                self.hover_sample = None;
-                self.drag = Drag::None;
-                return self.changed(window, cx);
-            }
             if self.shortcuts || self.picker.is_some() || self.format_menu {
                 self.shortcuts = false;
                 self.picker = None;
@@ -487,6 +486,19 @@ impl EditorView {
         if let Some(action) = action {
             self.apply(action, window, cx);
         }
+    }
+
+    /// Copies `#RRGGBB` for `color` and advances `copy_request` so any in-flight OCR completion
+    /// cannot overwrite the newer clipboard value.
+    pub(super) fn copy_hex(&mut self, color: u32, cx: &mut Context<Self>) {
+        self.copy_request += 1;
+        let hex = crate::chrome::format_hex(render::rgb(color));
+        let label: SharedString = if (self.hooks.copy_text)(hex.clone(), cx) {
+            format!("Copied {hex}").into()
+        } else {
+            "Could not copy color. Try again.".into()
+        };
+        self.confirm(label, cx);
     }
 
     /// Applies a validated hex color from the custom color picker input.

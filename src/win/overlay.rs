@@ -686,7 +686,7 @@ pub(super) fn respond(hwnd: HWND, response: Response, before: Point) {
                     crate::sound::play(crate::sound::Cue::Done);
                     notify(&format!("Copied {hex}"));
                 } else {
-                    alert(hwnd, "Could not copy the color.");
+                    alert(hwnd, "Could not copy the color. Try again.");
                 }
             }
         }

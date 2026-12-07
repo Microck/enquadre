@@ -303,13 +303,7 @@ impl EditorView {
                     } else {
                         self.picked_color = Some(color);
                         self.color = color;
-                        let hex = crate::chrome::format_hex(render::rgb(color));
-                        let label: SharedString = if (self.hooks.copy_text)(hex.clone(), cx) {
-                            format!("Copied {hex}").into()
-                        } else {
-                            "Could not copy color".into()
-                        };
-                        self.confirm(label, cx);
+                        self.copy_hex(color, cx);
                         self.store_prefs();
                         cx.notify();
                     }
