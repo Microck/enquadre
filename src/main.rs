@@ -6,6 +6,8 @@ mod chrome;
 mod debug;
 mod edit;
 mod fonts;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod hdr;
 mod editor_ui;
 #[cfg(target_os = "macos")]
 mod mac_overlay;
