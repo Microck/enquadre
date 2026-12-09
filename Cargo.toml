@@ -122,3 +122,7 @@ lto = "fat"
 codegen-units = 1
 # Size-optimize the application and its dependencies.
 opt-level = "z"
+
+# Layout and software rasterization run on every frame.
+[profile.dist.package.gpui]
+opt-level = 2
