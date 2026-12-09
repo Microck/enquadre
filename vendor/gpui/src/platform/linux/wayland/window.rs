@@ -982,6 +982,12 @@ impl PlatformWindow for WaylandWindow {
         state.renderer.draw(scene);
     }
 
+    fn present_cached_scene(&self) -> bool {
+        // The compositor keeps showing the last attached buffer; the commit in
+        // `completed_frame` still requests the next frame callback.
+        self.borrow().renderer.has_presented_frame()
+    }
+
     fn completed_frame(&self) {
         let state = self.borrow();
         state.surface.commit();

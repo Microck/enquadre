@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The Linux editor redraws faster while annotating and avoids redrawing unchanged frames on Wayland.
+
 ### 0.1.17
 
 - On Linux, screenshots appear sooner in the editor, and window controls now sit in its header.

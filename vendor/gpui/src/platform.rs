@@ -501,7 +501,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_close(&self, callback: Box<dyn FnOnce()>);
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
     fn draw(&self, scene: &Scene);
-    #[cfg(target_os = "windows")]
+    /// Shows the last drawn frame again without drawing the scene, if the platform
+    /// still holds it. Returns false when the scene must be drawn.
     fn present_cached_scene(&self) -> bool {
         false
     }

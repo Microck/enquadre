@@ -2018,7 +2018,6 @@ impl Window {
     /// Presents the most recently drawn scene.
     #[profiling::function]
     pub fn present(&self) {
-        #[cfg(target_os = "windows")]
         if !self.needs_present.get() && self.platform_window.present_cached_scene() {
             profiling::finish_frame!();
             return;

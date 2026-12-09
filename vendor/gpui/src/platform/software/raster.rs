@@ -183,10 +183,13 @@ impl Paint {
     }
 }
 
+/// Rows `top..bottom` of the window; `pixels` holds only those rows. Primitives
+/// outside them are clipped, so bands of one frame can be painted in parallel.
 pub(super) struct Frame<'a> {
     pub pixels: &'a mut [u32],
     pub width: usize,
-    pub height: usize,
+    pub top: usize,
+    pub bottom: usize,
 }
 
 impl Frame<'_> {
@@ -203,7 +206,7 @@ impl Frame<'_> {
         let y1 = ((bounds[1] + bounds[3]).min(mask[1] + mask[3]) - 0.5)
             .ceil()
             .max(0.0) as usize;
-        (x0..x1.min(self.width), y0..y1.min(self.height))
+        (x0..x1.min(self.width), y0.max(self.top)..y1.min(self.bottom))
     }
 
     /// Shade only covered pixel centers. Storage is native premultiplied ARGB8888.
@@ -216,14 +219,15 @@ impl Frame<'_> {
                 if a == 0.0 {
                     continue;
                 }
-                let old = self.pixels[y * self.width + x];
+                let index = (y - self.top) * self.width + x;
+                let old = self.pixels[index];
                 let channel = |i: usize, shift: u32| {
                     ((c[i].clamp(0.0, 1.0) * a * 255.0 + ((old >> shift) & 255) as f32 * (1.0 - a))
                         .round() as u32)
                         .min(255)
                 };
                 let alpha = (a * 255.0 + (old >> 24) as f32 * (1.0 - a)).round() as u32;
-                self.pixels[y * self.width + x] =
+                self.pixels[index] =
                     alpha << 24 | channel(0, 16) << 16 | channel(1, 8) << 8 | channel(2, 0);
             }
         }
@@ -265,7 +269,7 @@ impl Frame<'_> {
                     .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u32);
                 let pixel = 0xff000000 | r << 16 | g << 8 | b;
                 for y in rows {
-                    let row = y * self.width;
+                    let row = (y - self.top) * self.width;
                     self.pixels[row + columns.start..row + columns.end].fill(pixel);
                 }
                 return;
@@ -363,7 +367,10 @@ impl Frame<'_> {
 
         // Away from the rounded corners, each horizontal Gaussian integral
         // has the same span for every row and every integration sample.
-        let (columns, _) = self.covered_pixels(bounds, mask);
+        let (columns, rows) = self.covered_pixels(bounds, mask);
+        if columns.is_empty() || rows.is_empty() {
+            return;
+        }
         let full_width_blur: Vec<_> = columns.clone().map(|x| {
             horizontal_blur(x as f32 + 0.5 - b[0] - half_width, half_width)
         }).collect();
@@ -453,7 +460,7 @@ impl Frame<'_> {
                 for y in rows {
                     let source_y = (y as f32 - b[1]) as usize;
                     let source = (source_y * texture.width + source_x) * 4;
-                    let destination = y * self.width + columns.start;
+                    let destination = (y - self.top) * self.width + columns.start;
                     let pixels = &mut self.pixels[destination..destination + columns.len()];
                     let bytes = &texture.bytes[source..source + source_width];
                     for (pixel, bytes) in pixels.iter_mut().zip(bytes.chunks_exact(4)) {
@@ -533,11 +540,11 @@ impl Frame<'_> {
         let b = rect(path.bounds);
         let mask = rect(path.content_mask.bounds);
         let left = b[0].max(mask[0]).floor().max(0.0) as usize;
-        let top = b[1].max(mask[1]).floor().max(0.0) as usize;
+        let top = (b[1].max(mask[1]).floor().max(0.0) as usize).max(self.top);
         let right = (b[0] + b[2]).min(mask[0] + mask[2]).ceil().max(0.0) as usize;
         let bottom = (b[1] + b[3]).min(mask[1] + mask[3]).ceil().max(0.0) as usize;
         let right = right.min(self.width);
-        let bottom = bottom.min(self.height);
+        let bottom = bottom.min(self.bottom);
         if right <= left || bottom <= top {
             return;
         }
@@ -796,8 +803,8 @@ impl GlyphCorrection {
 mod tests {
     use super::*;
     use crate::{
-        AtlasTextureId, AtlasTextureKind, AtlasTile, ContentMask, DevicePixels, TileId, point, px,
-        size,
+        AtlasTextureId, AtlasTextureKind, AtlasTile, ContentMask, DevicePixels, Edges, TileId,
+        point, px, size,
     };
 
     fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<ScaledPixels> {
@@ -813,7 +820,8 @@ mod tests {
         let mut frame = Frame {
             pixels: &mut pixels,
             width: 4,
-            height: 4,
+            top: 0,
+            bottom: 4,
         };
         let mut quad = Quad {
             bounds: bounds(0., 0., 4., 4.),
@@ -849,7 +857,8 @@ mod tests {
         let mut frame = Frame {
             pixels: &mut pixels,
             width: 2,
-            height: 2,
+            top: 0,
+            bottom: 2,
         };
         let sprite = PolychromeSprite {
             order: 0,
@@ -886,7 +895,7 @@ mod tests {
                 let shadow_bounds = [b[0] - margin, b[1] - margin,
                     b[2] + 2. * margin, b[3] + 2. * margin];
                 let mut expected = vec![0xff171719; 32 * 24];
-                Frame { pixels: &mut expected, width: 32, height: 24 }
+                Frame { pixels: &mut expected, width: 32, top: 0, bottom: 24 }
                     .shade(shadow_bounds, mask, |x, y| {
                         let cx = x - b[0] - b[2] * 0.5;
                         let cy = y - b[1] - b[3] * 0.5;
@@ -911,7 +920,7 @@ mod tests {
                         pixel
                     });
                 let mut actual = vec![0xff171719; 32 * 24];
-                Frame { pixels: &mut actual, width: 32, height: 24 }
+                Frame { pixels: &mut actual, width: 32, top: 0, bottom: 24 }
                     .blur_shadow_rows(shadow_bounds, mask, b, corners, color, sigma);
                 assert_eq!(actual, expected, "sigma={sigma} corners={corners:?}");
             }
@@ -933,10 +942,80 @@ mod tests {
         Frame {
             pixels: &mut pixels,
             width: 6,
-            height: 6,
+            top: 0,
+            bottom: 6,
         }
         .path(&path);
         assert_eq!(pixels, vec![0x80800000; 36]);
+    }
+
+    /// Painting a frame in bands must give the same pixels as one pass.
+    #[test]
+    fn bands_match_a_single_pass() {
+        let (width, height) = (40, 30);
+        let quad = Quad {
+            bounds: bounds(3.5, 2.25, 30., 21.),
+            content_mask: ContentMask {
+                bounds: bounds(0., 0., 40., 30.),
+            },
+            corner_radii: Corners {
+                top_left: ScaledPixels(5.),
+                top_right: ScaledPixels(2.),
+                bottom_left: ScaledPixels(0.),
+                bottom_right: ScaledPixels(7.),
+            },
+            background: crate::hsla(0.6, 0.8, 0.4, 0.7).into(),
+            border_widths: Edges::all(ScaledPixels(1.5)),
+            border_color: crate::hsla(0.1, 1., 0.5, 1.),
+            ..Default::default()
+        };
+        let solid = Quad {
+            bounds: bounds(10., 7., 12., 9.),
+            content_mask: quad.content_mask.clone(),
+            background: crate::hsla(0.3, 1., 0.5, 1.).into(),
+            ..Default::default()
+        };
+        let shadow = Shadow {
+            order: 0,
+            blur_radius: ScaledPixels(4.),
+            bounds: bounds(8., 6., 20., 14.),
+            corner_radii: Corners::all(ScaledPixels(3.)),
+            content_mask: quad.content_mask.clone(),
+            color: crate::hsla(0., 0., 0., 0.4),
+        };
+        let mut path = Path::new(point(px(2.), px(28.)));
+        path.line_to(point(px(37.), px(4.)));
+        path.line_to(point(px(30.), px(27.)));
+        let mut path = path.scale(1.);
+        path.color = crate::hsla(0.9, 1., 0.5, 0.6).into();
+        path.content_mask = quad.content_mask.clone();
+        let paint = |frame: &mut Frame| {
+            frame.shadow(&shadow);
+            frame.quad(&quad);
+            frame.quad(&solid);
+            frame.path(&path);
+        };
+
+        let mut whole = vec![0xff000000; width * height];
+        paint(&mut Frame {
+            pixels: &mut whole,
+            width,
+            top: 0,
+            bottom: height,
+        });
+        for rows in [1, 4, 7, 13] {
+            let mut banded = vec![0xff000000; width * height];
+            for (index, band) in banded.chunks_mut(rows * width).enumerate() {
+                let top = index * rows;
+                paint(&mut Frame {
+                    width,
+                    top,
+                    bottom: (top + rows).min(height),
+                    pixels: band,
+                });
+            }
+            assert_eq!(banded, whole, "bands of {rows} rows");
+        }
     }
 
     #[test]
@@ -960,7 +1039,8 @@ mod tests {
         Frame {
             pixels: &mut pixels,
             width: 12,
-            height: 12,
+            top: 0,
+            bottom: 12,
         }
         .quad(&quad);
         assert_eq!(pixels[0], 0);

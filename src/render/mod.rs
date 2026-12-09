@@ -142,20 +142,21 @@ pub fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool) {
         Kind::Rectangle(r) => {
             let mut mask = Mask::around(image, shape.bounds());
             let half = shape.size / 2.;
-            mask.fill(|p| {
-                let outer = Rect {
-                    x: r.x - half,
-                    y: r.y - half,
-                    w: r.w + shape.size,
-                    h: r.h + shape.size,
-                };
-                let inner = Rect {
-                    x: r.x + half,
-                    y: r.y + half,
-                    w: r.w - shape.size,
-                    h: r.h - shape.size,
-                };
-                outer.contains(p, 0.) && !(inner.w > 0. && inner.h > 0. && inner.contains(p, 0.))
+            let outer = Rect {
+                x: r.x - half,
+                y: r.y - half,
+                w: r.w + shape.size,
+                h: r.h + shape.size,
+            };
+            let inner = Rect {
+                x: r.x + half,
+                y: r.y + half,
+                w: r.w - shape.size,
+                h: r.h - shape.size,
+            };
+            let hollow = inner.w > 0. && inner.h > 0.;
+            mask.fill(outer, hollow.then_some(inner), |p| {
+                outer.contains(p, 0.) && !(hollow && inner.contains(p, 0.))
             });
             mask.paint(image, color, 1.);
         }
@@ -307,25 +308,36 @@ fn arrow(mask: &mut Mask, from: Pt, to: Pt, width: f32) {
     if length == 0. {
         return;
     }
-    let (head, half) = arrow_head(width);
-    let head_length = head.min(length * 0.6);
-    let half = half * head_length / head;
+    let (head_length, corners) = arrow_head_corners(from, to, width);
     let (cos, sin) = (dx / length, dy / length);
     // The shaft stops inside the head so its round cap doesn't poke through the tip.
     let shaft_end = pt(to.x - cos * head_length * 0.8, to.y - sin * head_length * 0.8);
     mask.capsule(from, shaft_end, width / 2.);
+    let head_box = Rect::spanning(corners[0], corners[1]).union(Rect::spanning(corners[0], corners[2]));
+    mask.fill(head_box, None, |p| in_triangle(p, corners));
+    // Rounded tips: edit.here strokes the head at a third of the width.
+    let edge = (width / 6.).max(0.5);
+    for i in 0..3 {
+        mask.capsule(corners[i], corners[(i + 1) % 3], edge);
+    }
+}
+
+/// The head's length along the arrow and its corners (tip first) for an arrow of
+/// non-zero length.
+fn arrow_head_corners(from: Pt, to: Pt, width: f32) -> (f32, [Pt; 3]) {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let length = dx.hypot(dy);
+    let (head, half) = arrow_head(width);
+    let head_length = head.min(length * 0.6);
+    let half = half * head_length / head;
+    let (cos, sin) = (dx / length, dy / length);
     let base = pt(to.x - cos * head_length, to.y - sin * head_length);
     let corners = [
         to,
         pt(base.x - sin * half, base.y + cos * half),
         pt(base.x + sin * half, base.y - cos * half),
     ];
-    mask.fill(|p| in_triangle(p, corners));
-    // Rounded tips: edit.here strokes the head at a third of the width.
-    let edge = (width / 6.).max(0.5);
-    for i in 0..3 {
-        mask.capsule(corners[i], corners[(i + 1) % 3], edge);
-    }
+    (head_length, corners)
 }
 
 fn in_triangle(p: Pt, [a, b, c]: [Pt; 3]) -> bool {
@@ -745,21 +757,41 @@ impl Mask {
         }
     }
 
-    /// Fills where `inside` holds, sampling 4x4 points per pixel for smooth edges.
-    fn fill(&mut self, inside: impl Fn(Pt) -> bool) {
-        for ly in 0..self.height {
-            for lx in 0..self.width {
-                let (x, y) = ((self.x0 + lx) as f32, (self.y0 + ly) as f32);
+    /// Fills where `inside` holds, sampling 4x4 points per pixel for smooth edges. Only
+    /// pixels touching `area` are sampled, minus those wholly inside `hole`: `inside` must
+    /// not hold outside `area` or anywhere in `hole`. Dragging a shape repaints it on every
+    /// move, so sampling the whole mask of a long arrow or a large rectangle made drawing slow.
+    fn fill(&mut self, area: Rect, hole: Option<Rect>, inside: impl Fn(Pt) -> bool) {
+        let x0 = (area.x.floor() as i32).max(self.x0);
+        let y0 = (area.y.floor() as i32).max(self.y0);
+        let x1 = (area.right().ceil() as i32).min(self.x0 + self.width);
+        let y1 = (area.bottom().ceil() as i32).min(self.y0 + self.height);
+        // Pixels whose whole square lies in the hole, as half-open ranges.
+        let hole = hole.map(|h| {
+            (h.x.ceil() as i32, h.y.ceil() as i32, h.right().floor() as i32, h.bottom().floor() as i32)
+        });
+        for y in y0..y1 {
+            let mut x = x0;
+            while x < x1 {
+                if let Some((hx0, hy0, hx1, hy1)) = hole
+                    && (hy0..hy1).contains(&y)
+                    && (hx0..hx1).contains(&x)
+                {
+                    x = hx1;
+                    continue;
+                }
+                let (fx, fy) = (x as f32, y as f32);
                 let mut hits = 0;
                 for sy in 0..4 {
                     for sx in 0..4 {
-                        let p = pt(x + (sx as f32 + 0.5) / 4., y + (sy as f32 + 0.5) / 4.);
+                        let p = pt(fx + (sx as f32 + 0.5) / 4., fy + (sy as f32 + 0.5) / 4.);
                         hits += usize::from(inside(p));
                     }
                 }
                 if hits > 0 {
-                    self.add(self.x0 + lx, self.y0 + ly, hits as f32 / 16.);
+                    self.add(x, y, hits as f32 / 16.);
                 }
+                x += 1;
             }
         }
     }
@@ -786,6 +818,45 @@ mod tests {
 
     fn solid(w: u32, h: u32) -> RgbaImage {
         RgbaImage::from_pixel(w, h, Rgba([200, 200, 200, 255]))
+    }
+
+    /// The restricted fill must match sampling every pixel of the mask.
+    #[test]
+    fn mask_fill_skips_only_pixels_the_shape_cannot_cover() {
+        let image = solid(300, 200);
+        let whole = |mask: &Mask| Rect {
+            x: mask.x0 as f32,
+            y: mask.y0 as f32,
+            w: mask.width as f32,
+            h: mask.height as f32,
+        };
+        for (i, from) in [pt(10.3, 20.7), pt(250., 180.), pt(150.5, 10.25), pt(40., 150.)].into_iter().enumerate() {
+            for to in [pt(280.6, 30.1), pt(20.2, 190.9), pt(151.5, 11.), pt(160., 160.)] {
+                for width in [1., 4., 11., 30.] {
+                    // The head part of `arrow`, against sampling its whole mask.
+                    let (_, corners) = arrow_head_corners(from, to, width);
+                    let bounds = Shape { kind: Kind::Arrow(from, to), color: [0; 3], size: width }.bounds();
+                    let mut fast = Mask::around(&image, bounds);
+                    let mut slow = Mask::around(&image, bounds);
+                    let head_box = Rect::spanning(corners[0], corners[1]).union(Rect::spanning(corners[0], corners[2]));
+                    fast.fill(head_box, None, |p| in_triangle(p, corners));
+                    slow.fill(whole(&slow), None, |p| in_triangle(p, corners));
+                    assert_eq!(fast.data, slow.data, "arrow {i} to {to:?} width {width}");
+
+                    let r = Rect::spanning(from, to);
+                    let half = width / 2.;
+                    let outer = Rect { x: r.x - half, y: r.y - half, w: r.w + width, h: r.h + width };
+                    let inner = Rect { x: r.x + half, y: r.y + half, w: r.w - width, h: r.h - width };
+                    let hollow = inner.w > 0. && inner.h > 0.;
+                    let inside = |p| outer.contains(p, 0.) && !(hollow && inner.contains(p, 0.));
+                    let mut fast = Mask::around(&image, outer);
+                    let mut slow = Mask::around(&image, outer);
+                    fast.fill(outer, hollow.then_some(inner), inside);
+                    slow.fill(whole(&slow), None, inside);
+                    assert_eq!(fast.data, slow.data, "rectangle {r:?} width {width}");
+                }
+            }
+        }
     }
 
     #[test]
