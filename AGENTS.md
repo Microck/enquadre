@@ -18,3 +18,5 @@ Competitor numbers are only comparable with enquadre's when both came from the s
 Otherwise reuse its stored results and re-measure only enquadre. Note in the run's `run-record.md` which harness version and machine each reused number came from.
 
 Machines: Windows x64 is `blacksmith-4vcpu-windows-2025` (dispatched via `micr-dev/enquadre-blacksmith-probe`, running enquadre only against `bench/vm-ci/blacksmith-x64-baseline.json.gz`); macOS and Linux run serially in OSMates VMs on `macbook-lan` (`osmates-bench`).
+
+Windows Blacksmith quota (`blacksmith-4vcpu-windows-2025` counts 4x against the `micr-dev` monthly pool): use `.github/workflows/latency-probe.yml` in `micr-dev/enquadre-blacksmith-probe` (`mode=capture`, `editor`, or `both`) for debugging and iterating on candidate fixes — it skips the 4-minute idle RAM soak (~2–4 min instead of ~9.2 min) while keeping the same display pin, `Start-Sleep 20` settle, and observers. Never count `latency-probe.yml` as release qualification; keep `qualify-ci.yml` untouched and run it only for final release qualification once candidate fixes pass `latency-probe.yml`.
