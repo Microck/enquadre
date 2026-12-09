@@ -4,33 +4,6 @@ use super::*;
 use std::{cell::RefCell, io::{self, Read, Write}, rc::Rc};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
 
-pub(super) enum EditorInput {
-    Prepare(Handoff),
-    Show,
-}
-
-impl EditorInput {
-    pub(super) fn read(input: &mut impl Read) -> Option<Self> {
-        let mut tag = [0];
-        input.read_exact(&mut tag).ok()?;
-        match tag[0] {
-            b'P' => Handoff::read(input).map(Self::Prepare),
-            b'S' => Some(Self::Show),
-            _ => None,
-        }
-    }
-
-    fn write(&self, output: &mut impl Write) -> io::Result<()> {
-        match self {
-            Self::Prepare(handoff) => {
-                output.write_all(b"P")?;
-                handoff.write(output)
-            }
-            Self::Show => output.write_all(b"S"),
-        }
-    }
-}
-
 pub(super) struct PreparedEditor {
     sender: mpsc::Sender<EditorInput>,
     process: std::thread::JoinHandle<bool>,
@@ -63,7 +36,7 @@ impl PreparedEditor {
             };
             let mut reports = child.stdout.take();
             for input in receiver {
-                let showing = matches!(input, EditorInput::Show);
+                let showing = matches!(input, EditorInput::Show(_));
                 if showing {
                     unsafe { AllowSetForegroundWindow(child.id()) };
                 }
@@ -116,7 +89,7 @@ impl PreparedEditor {
         {
             return false;
         }
-        self.sender.send(EditorInput::Show).is_ok()
+        self.sender.send(EditorInput::Show(0)).is_ok()
     }
 
     fn show(self, handoff: Option<Handoff>) -> bool {
@@ -430,7 +403,7 @@ pub(super) fn run_editor(input: async_channel::Receiver<EditorInput>, reusable: 
                             .and_then(|window| prepare_document(*window, handoff, cx, reusable));
                         staged = Some((previous, result));
                     }
-                    EditorInput::Show => {
+                    EditorInput::Show(_) => {
                         let (previous, result) = staged.take()
                             .unwrap_or_else(|| (0, Err("No capture was prepared.".to_owned())));
                         APP.with(|app| app.borrow_mut().editor_previous = Some(previous as HWND));

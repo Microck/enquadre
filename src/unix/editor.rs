@@ -232,7 +232,7 @@ pub(super) fn chrono_name() -> String {
 /// Opens an editor window near `anchor` (screen coordinates) and quits when it closes.
 fn open_editor_window(
     image: RgbaImage, name: String, anchor: (i32, i32), cx: &mut gpui::App,
-    prepared: Option<gpui::WindowHandle<editor_ui::EditorView>>,
+    prepared: Option<gpui::WindowHandle<editor_ui::EditorView>>, _input_time: u32,
 ) {
     crate::trace("editor-window-start");
     #[cfg(target_os = "linux")]
@@ -313,8 +313,7 @@ fn open_editor_window(
         let opened = if let Some(prepared) = prepared {
             prepared.update(cx, |_, window, cx| -> gpui::Result<()> {
                 window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
-                window.show_at(bounds)?;
-                window.activate_window();
+                window.show_at(bounds, _input_time)?;
                 Ok(())
             }).and_then(|result| result)
         } else {
@@ -337,7 +336,7 @@ fn open_editor_window(
     }
 }
 
-pub(super) fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
+pub(super) fn run_editor(handoff: async_channel::Receiver<EditorInput>, ask: bool) {
     crate::ui::run_windowed(move |cx| {
         #[cfg(target_os = "macos")]
         apply_mac_activation_policy(false);
@@ -361,9 +360,17 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
             options.focus = false;
             #[cfg(target_os = "macos")]
             { options.window_min_size = None; }
-            match cx.open_window(options, |window, cx| {
+            let opened = cx.open_window(options, |window, cx| {
                 cx.new(|cx| editor_ui::EditorView::new(RgbaImage::new(1, 1), "".into(), hooks(), window, cx))
-            }) {
+            });
+            #[cfg(target_os = "linux")]
+            let opened = opened.and_then(|window| {
+                // Unmapped X11 windows have no refresh loop. Rasterize the initial
+                // scene built by open_window without revealing the window.
+                window.update(cx, |_, window, _| window.present())?;
+                Ok(window)
+            });
+            match opened {
                 Ok(window) => Some(window),
                 Err(error) => {
                     eprintln!("Could not prepare the editor: {error}");
@@ -400,7 +407,7 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
                     _ => None,
                 };
                 let _ = cx.update(|cx| match image {
-                    Some((image, name)) => open_editor_window(image.into_rgba8(), name, cursor(), cx, prepared),
+                    Some((image, name)) => open_editor_window(image.into_rgba8(), name, cursor(), cx, prepared, 0),
                     None => cx.quit(),
                 });
             })
@@ -408,13 +415,21 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<Handoff>, ask: bool) {
             return;
         }
         cx.spawn(async move |cx| {
-            let opened = match handoff.recv().await {
-                Ok(Handoff { image, name, anchor, .. }) => cx.update(|cx| open_editor_window(image, name, anchor, cx, prepared)).is_ok(),
-                Err(_) => false,
-            };
-            if !opened {
-                let _ = cx.update(|cx| cx.quit());
+            let mut selected = None;
+            while let Ok(input) = handoff.recv().await {
+                match input {
+                    EditorInput::Prepare(image) => selected = Some(image),
+                    EditorInput::Show(input_time) => {
+                        if let Some(Handoff { image, name, anchor, .. }) = selected.take()
+                            && cx.update(|cx| open_editor_window(image, name, anchor, cx, prepared, input_time)).is_ok()
+                        {
+                            return;
+                        }
+                        break;
+                    }
+                }
             }
+            let _ = cx.update(|cx| cx.quit());
         })
         .detach();
     });

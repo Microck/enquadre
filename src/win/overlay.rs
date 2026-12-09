@@ -19,6 +19,7 @@ pub(super) struct Overlay {
     /// What finishing the selection does at once (with `sel.instant`).
     pub(super) quick: settings::QuickActions,
     pub(super) paint_stats: crate::debug::FrameStats,
+    focus_prompt: Option<(Point, chrome::Sprite)>,
 }
 
 /// Size-optimized builds do not vectorize this full-screen loop. SSE2 is baseline on x64.
@@ -86,6 +87,7 @@ impl Overlay {
             buttons,
             quick: settings::QuickActions::default(),
             paint_stats: crate::debug::FrameStats::new("win.paint"),
+            focus_prompt: None,
         })
     }
 
@@ -97,6 +99,9 @@ impl Overlay {
         }
         if !self.sel.selected && self.sel.loupe {
             paint_loupe(self.frame.dc, self);
+        }
+        if let Some((at, prompt)) = &self.focus_prompt {
+            pixels::blend(self.frame.dc, at.0, at.1, prompt);
         }
     }
 
@@ -249,6 +254,11 @@ pub(super) fn prepare_overlay_window() {
             rect(0, 0, 1, 1),
         )
     };
+    if !hwnd.is_null() {
+        // Selection uses shortcuts, not text composition. Keep IME activation out of
+        // this window's focus path without changing editor or settings input contexts.
+        unsafe { windows_sys::Win32::UI::Input::Ime::ImmAssociateContext(hwnd, null_mut()) };
+    }
     APP.with(|app| app.borrow_mut().hidden_overlay = hwnd);
 }
 
@@ -407,12 +417,21 @@ pub(super) fn capture(quick: settings::QuickActions) {
         app.previous = previous;
         app.overlay = Some(overlay);
     });
-    let shown = {
-        let _show_span = crate::debug::span("win.show_overlay");
+    unsafe { ValidateRect(hwnd, null()); }
+    let (shown, focused) = {
+        let show_span = crate::debug::span("win.show_overlay");
         unsafe {
-            // Submit the complete frame before Win32 negotiates a foreground-window change.
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE) != 0
+            let shown = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) != 0;
+            if shown {
+                SetForegroundWindow(hwnd);
+            }
+            let focused = GetForegroundWindow() == hwnd;
+            show_span.finish_with(|| format!(
+                "hwnd={} shown={shown} focused={focused} foreground={}",
+                hwnd as usize, GetForegroundWindow() as usize,
+            ));
+            (shown, focused)
         }
     };
     if !shown {
@@ -420,15 +439,36 @@ pub(super) fn capture(quick: settings::QuickActions) {
         alert(null_mut(), "Could not open the selection overlay.");
         return;
     }
+    if !focused {
+        capture_activation(hwnd, false);
+        crate::debug::mark("win.capture_focus_denied");
+    }
     crate::trace("window-shown");
-    {
-        let _focus_span = crate::debug::span("win.focus_overlay");
-        unsafe {
-            ValidateRect(hwnd, null());
-            if GetForegroundWindow() != hwnd {
-                activate(hwnd);
-            }
+}
+
+pub(super) fn capture_activation(hwnd: HWND, active: bool) {
+    let dirty = APP.with(|app| {
+        let mut app = app.borrow_mut();
+        if app.window != hwnd { return None; }
+        let overlay = app.overlay.as_mut()?;
+        if active {
+            return overlay.focus_prompt.take().map(|(at, prompt)| {
+                rect(at.0, at.1, prompt.width as i32, prompt.height as i32)
+            });
         }
+        if overlay.focus_prompt.is_some() { return None; }
+        let at = Point(overlay.sel.cursor.0, overlay.sel.cursor.1);
+        let work = monitor_work_area(overlay.screen_at(at)).unwrap_or(overlay.desktop);
+        let scale = overlay.scale_at(at);
+        let prompt = chrome::activation_prompt(scale);
+        let x = work.left - overlay.desktop.left + ((work.right - work.left - prompt.width as i32) / 2).max(0);
+        let y = work.top - overlay.desktop.top + (24. * scale).round() as i32;
+        let dirty = rect(x, y, prompt.width as i32, prompt.height as i32);
+        overlay.focus_prompt = Some((Point(x, y), prompt));
+        Some(dirty)
+    });
+    if let Some(dirty) = dirty {
+        unsafe { InvalidateRect(hwnd, &dirty, 0); }
     }
 }
 

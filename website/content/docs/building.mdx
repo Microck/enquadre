@@ -12,7 +12,7 @@ cargo build --release --locked
 cargo test --release
 ```
 
-The release packages use the `dist` profile instead of `--release`. It turns on whole-program optimization and optimizes for size, which took the Windows installer from 4.3 MB to 2.5 MB. Build with `--profile dist` to reproduce a release binary.
+Release packages use whole-program optimization. Build with `--profile dist-windows` on Windows or `--profile dist` on macOS and Linux to reproduce the packaged binary.
 
 ## Windows
 

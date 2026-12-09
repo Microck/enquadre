@@ -33,7 +33,7 @@ pub fn generate(out: &Path) {
     let face = FontRef::try_from_slice(&bytes).unwrap();
     let font = face.as_scaled(14. * face.height_unscaled() / face.units_per_em().unwrap());
     let mut rust = String::new();
-    for (name, label) in [("COPY", "Copy"), ("SAVE", "Save"), ("EDIT", "Edit")] {
+    for (name, label) in [("COPY", "Copy"), ("SAVE", "Save"), ("EDIT", "Edit"), ("ACTIVATE_CAPTURE", "Click or drag to activate")] {
         let mut previous = None;
         let width: f32 = label
             .chars()
@@ -45,6 +45,9 @@ pub fn generate(out: &Path) {
             })
             .sum();
         let path = outline(label, "Inter", 14, &fonts);
+        if name == "ACTIVATE_CAPTURE" {
+            writeln!(rust, "#[cfg(windows)]").unwrap();
+        }
         writeln!(rust, "const {name}: (&str, f32) = ({path:?}, {width:?});").unwrap();
     }
     for (name, size, chars) in [

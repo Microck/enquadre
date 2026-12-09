@@ -5,6 +5,7 @@
 
 typedef struct {
     Window ids[256];
+    double seen_ms[256];
     size_t count;
 } WindowSet;
 
@@ -26,9 +27,19 @@ static int contains(const WindowSet *set, Window win) {
     return 0;
 }
 
+static int title_matches(Display *d, Window w, const char *suffix) {
+    if (!suffix) return 1;
+    XTextProperty title;
+    if (!XGetTextProperty(d, w, &title, XInternAtom(d, "_NET_WM_NAME", False)) || !title.value) return 0;
+    size_t n = title.nitems, k = strlen(suffix);
+    int matches = title.format == 8 && n >= k && !memcmp(title.value + n - k, suffix, k);
+    XFree(title.value);
+    return matches;
+}
+
 // Walk managed frames and override-redirect windows in front-to-back order.
 // Once a tool window is found, its child widgets do not count as editors.
-static void tool_windows(Display *d, Window parent, const char *names, WindowSet *found, int large) {
+static void tool_windows(Display *d, Window parent, const char *names, WindowSet *found, int large, const char *title_suffix) {
     Window root, up, *children = NULL;
     unsigned count = 0;
     if (!XQueryTree(d, parent, &root, &up, &children, &count)) return;
@@ -39,31 +50,27 @@ static void tool_windows(Display *d, Window parent, const char *names, WindowSet
             a.class == InputOnly || a.width < 100 || a.height < 100) continue;
         if (is_tool(owner_pid(d, w), names)) {
             if (large && (long)a.width * a.height < (long)W * H / 2) continue;
+            if (!title_matches(d, w, title_suffix)) continue;
             if (found->count == 256) fail("too many tool windows");
+            // Date this observation before scanning unrelated windows elsewhere in the tree.
+            found->seen_ms[found->count] = now_ms();
             found->ids[found->count++] = w;
         } else {
-            tool_windows(d, w, names, found, large);
+            tool_windows(d, w, names, found, large, title_suffix);
         }
     }
     if (children) XFree(children);
 }
 
-static Window new_window(Display *d, Window root, const char *names, const WindowSet *old, int capture, const char *title_suffix) {
+static Window new_window(Display *d, Window root, const char *names, const WindowSet *old, int capture, const char *title_suffix, double *seen) {
     double deadline = now_ms() + (capture ? 5000 : 10000);
     do {
         WindowSet visible = {0};
-        tool_windows(d, root, names, &visible, capture);
+        tool_windows(d, root, names, &visible, capture, title_suffix);
         for (size_t i = 0; i < visible.count; i++) {
             Window w = visible.ids[i];
             if (contains(old, w)) continue;
-            if (title_suffix) {
-                XTextProperty title;
-                if (!XGetTextProperty(d, w, &title, XInternAtom(d, "_NET_WM_NAME", False)) || !title.value) continue;
-                size_t n = title.nitems, k = strlen(title_suffix);
-                int matches = title.format == 8 && n >= k && !memcmp(title.value + n - k, title_suffix, k);
-                XFree(title.value);
-                if (!matches) continue;
-            }
+            if (seen) *seen = visible.seen_ms[i];
             return w;
         }
         sleep_ms(1);
@@ -151,13 +158,13 @@ static int editor_cmd(int argc, char **argv) {
         XFree(children);
         if (!count) fail("pattern is missing");
         WindowSet old = {0};
-        tool_windows(d, root, names, &old, 0);
+        tool_windows(d, root, names, &old, 0, NULL);
         if (command) {
             pid_t child = fork();
             if (child < 0) fail("cannot start tool");
             if (child == 0) { execl("/bin/sh", "sh", "-c", command, (char *)NULL); _exit(127); }
         } else press(d, keys);
-        Window capture = new_window(d, root, names, &old, 1, NULL);
+        Window capture = new_window(d, root, names, &old, 1, NULL, NULL);
         if (!capture) fail("no new capture window");
         sleep_ms(500);
         for (int i = 0; i <= 10; i++) {
@@ -173,7 +180,7 @@ static int editor_cmd(int argc, char **argv) {
             if (!i) XTestFakeButtonEvent(d, 1, True, CurrentTime);
             XFlush(d); sleep_ms(15);
         }
-        tool_windows(d, root, names, &old, 0);
+        tool_windows(d, root, names, &old, 0, NULL);
         double asked = now_ms();
         XTestFakeButtonEvent(d, 1, False, CurrentTime); XFlush(d);
         int overlay = !strcmp(action, "overlay");
@@ -189,7 +196,7 @@ static int editor_cmd(int argc, char **argv) {
             if (viewable(d, capture)) fail("selection confirmation did not close capture");
             // Shutter opens successive captures in the same preview window.
             WindowSet none = {0};
-            Window preview = new_window(d, root, names, &none, 0, opt(argc, argv, "preview-title-suffix", NULL));
+            Window preview = new_window(d, root, names, &none, 0, opt(argc, argv, "preview-title-suffix", NULL), NULL);
             if (!preview) fail("no capture preview");
             sleep_ms(400);
             Window focus;
@@ -197,7 +204,7 @@ static int editor_cmd(int argc, char **argv) {
             XSetInputFocus(d, preview, RevertToPointerRoot, CurrentTime);
             XGetInputFocus(d, &focus, &revert);
             if (focus <= PointerRoot || !is_tool(owner_pid(d, focus), names)) fail("preview lacks focus");
-            tool_windows(d, root, names, &old, 0);
+            tool_windows(d, root, names, &old, 0, NULL);
             asked = press(d, action + 8);
         } else if (!overlay && strcmp(action, "release")) {
             sleep_ms(400);
@@ -209,14 +216,18 @@ static int editor_cmd(int argc, char **argv) {
             }
             free(steps);
         }
-        Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL));
+        double shown;
+        Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL), &shown);
         if (!editor) fail("no editor window");
-        double shown = now_ms(), displayed = shown;
+        if (overlay) shown = now_ms();
+        double displayed = shown;
         const char *method = overlay ? "overlay" : "window";
         if (!overlay && present) {
+            // Keep the full presentation observation budget after discovery finishes.
+            double deadline = now_ms() + 250;
             XID subscription = XPresentSelectInput(d, editor, PresentCompleteNotifyMask);
             XFlush(d);
-            while (now_ms() - shown < 250) {
+            while (now_ms() < deadline) {
                 if (!XPending(d)) { sleep_ms(1); continue; }
                 XEvent e;
                 XNextEvent(d, &e);

@@ -1,7 +1,8 @@
 //! Messages between the tray process and the GPUI processes it starts, over their stdin and
 //! a dedicated report pipe. All integers are little-endian; images are raw RGBA.
 //!
-//! - `Handoff` (tray to editor, every platform): an image for `Enquadre --editor`.
+//! - `Handoff`: an image and its editor metadata.
+//! - `EditorInput`: prepare a capture image, then explicitly reveal its editor.
 //! - `Report` (child to tray, macOS and Linux): results the long-lived tray must act on.
 //!   Copies go through the tray because on Linux the clipboard belongs to a running process:
 //!   an editor that copied and then closed would take the copied image with it.
@@ -64,6 +65,40 @@ pub struct Handoff {
     pub name: String,
     pub anchor: (i32, i32),
     pub previous: isize,
+}
+
+/// Capture editors receive the selected image before an explicit request to reveal it.
+pub(crate) enum EditorInput {
+    Prepare(Handoff),
+    /// Reveal after the triggering X11 input event; zero means no X11 timestamp.
+    Show(u32),
+}
+
+impl EditorInput {
+    pub(crate) fn read(input: &mut impl Read) -> Option<Self> {
+        let mut tag = [0];
+        input.read_exact(&mut tag).ok()?;
+        match tag[0] {
+            b'P' => Handoff::read(input).map(Self::Prepare),
+            b'S' => get_u32(input).ok().map(Self::Show),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn write(&self, output: &mut impl Write) -> io::Result<()> {
+        match self {
+            Self::Prepare(handoff) => {
+                output.write_all(b"P")?;
+                handoff.write(output)
+            }
+            Self::Show(input_time) => {
+                let mut bytes = [0; 5];
+                bytes[0] = b'S';
+                bytes[1..].copy_from_slice(&input_time.to_le_bytes());
+                output.write_all(&bytes)
+            },
+        }
+    }
 }
 
 /// What the editor calls an image that has no file name.
@@ -229,6 +264,18 @@ mod tests {
         assert!(matches!(Report::read(&mut input), Some(Report::SelectionFinished)));
         assert!(matches!(Report::read(&mut input), Some(Report::Shutter)));
         assert!(Report::read(&mut input).is_none());
+    }
+
+    #[test]
+    fn editor_reveal_preserves_input_time_and_message_boundaries() {
+        let mut bytes = Vec::new();
+        EditorInput::Show(u32::MAX).write(&mut bytes).unwrap();
+        EditorInput::Show(0).write(&mut bytes).unwrap();
+        let mut input = bytes.as_slice();
+        assert!(matches!(EditorInput::read(&mut input), Some(EditorInput::Show(u32::MAX))));
+        assert!(matches!(EditorInput::read(&mut input), Some(EditorInput::Show(0))));
+        assert!(EditorInput::read(&mut input).is_none());
+        assert!(EditorInput::read(&mut &bytes[..4]).is_none());
     }
 
     #[test]

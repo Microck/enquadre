@@ -552,7 +552,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn map_window(&mut self) -> anyhow::Result<()> {
         Ok(())
     }
-    fn show_at(&mut self, _bounds: Bounds<Pixels>) -> anyhow::Result<()> {
+    fn show_at(&mut self, _bounds: Bounds<Pixels>, _input_time: u32) -> anyhow::Result<()> {
         anyhow::bail!("this platform cannot position and reveal a hidden window")
     }
     fn window_controls(&self) -> WindowControls {

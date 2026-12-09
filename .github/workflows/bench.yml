@@ -85,13 +85,13 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --profile dist --locked --target x86_64-pc-windows-msvc
+      - run: cargo build --profile dist-windows --locked --target x86_64-pc-windows-msvc
       - name: Package installer and record installed inventory
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $prefix = "enquadre-$env:VERSION-windows-x64"
-          $exe = (Resolve-Path target/x86_64-pc-windows-msvc/dist/Enquadre.exe).Path
+          $exe = (Resolve-Path target/x86_64-pc-windows-msvc/dist-windows/Enquadre.exe).Path
           New-Item -ItemType Directory -Force bench-dist | Out-Null
           Copy-Item $exe bench-dist/Enquadre.exe
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }

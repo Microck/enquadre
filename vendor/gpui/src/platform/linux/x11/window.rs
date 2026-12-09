@@ -58,6 +58,7 @@ x11rb::atom_manager! {
         WM_CHANGE_STATE,
         WM_TRANSIENT_FOR,
         _NET_WM_PID,
+        _NET_WM_USER_TIME,
         _NET_WM_NAME,
         _NET_WM_STATE,
         _NET_WM_STATE_MAXIMIZED_VERT,
@@ -708,6 +709,27 @@ enum WmHintPropertyState {
 }
 
 impl X11Window {
+    fn activate_at(&self, input_time: u32) -> anyhow::Result<()> {
+        let data = [1, input_time, 0, 0, 0];
+        let message = xproto::ClientMessageEvent::new(
+            32,
+            self.0.x_window,
+            self.0.state.borrow().atoms._NET_ACTIVE_WINDOW,
+            data,
+        );
+        self.0
+            .xcb
+            .send_event(
+                false,
+                self.0.state.borrow().x_root_window,
+                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+                message,
+            )?;
+        self.0.xcb.flush()?;
+        Ok(())
+    }
+
+
     pub fn new(
         handle: AnyWindowHandle,
         client: X11ClientStatePtr,
@@ -885,6 +907,7 @@ impl X11WindowStatePtr {
         &self,
         mut state: std::cell::RefMut<X11WindowState>,
     ) -> anyhow::Result<()> {
+        let previous = (state.fullscreen, state.maximized_vertical, state.maximized_horizontal, state.hidden);
         let reply = get_reply(
             || "X11 GetProperty for _NET_WM_STATE failed.",
             self.xcb.get_property(
@@ -920,6 +943,14 @@ impl X11WindowStatePtr {
             } else if atom == state.atoms._NET_WM_STATE_HIDDEN {
                 state.hidden = true;
             }
+        }
+
+        let changed = previous != (state.fullscreen, state.maximized_vertical, state.maximized_horizontal, state.hidden);
+        drop(state);
+        if changed {
+            // ConfigureNotify can precede the state property. Rebuild controls after the
+            // flags change so restoring a window immediately restores its resize hitboxes.
+            self.refresh(RequestFrameOptions { force_render: true, ..Default::default() });
         }
 
         Ok(())
@@ -1233,31 +1264,7 @@ impl PlatformWindow for X11Window {
     }
 
     fn activate(&self) {
-        let data = [1, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
-        let message = xproto::ClientMessageEvent::new(
-            32,
-            self.0.x_window,
-            self.0.state.borrow().atoms._NET_ACTIVE_WINDOW,
-            data,
-        );
-        self.0
-            .xcb
-            .send_event(
-                false,
-                self.0.state.borrow().x_root_window,
-                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
-                message,
-            )
-            .log_err();
-        self.0
-            .xcb
-            .set_input_focus(
-                xproto::InputFocus::POINTER_ROOT,
-                self.0.x_window,
-                xproto::Time::CURRENT_TIME,
-            )
-            .log_err();
-        xcb_flush(&self.0.xcb);
+        self.activate_at(0).log_err();
     }
 
     fn is_active(&self) -> bool {
@@ -1322,15 +1329,35 @@ impl PlatformWindow for X11Window {
         Ok(())
     }
 
-    fn show_at(&mut self, bounds: Bounds<Pixels>) -> anyhow::Result<()> {
+    fn show_at(&mut self, bounds: Bounds<Pixels>, input_time: u32) -> anyhow::Result<()> {
         let bounds = bounds.to_device_pixels(self.0.state.borrow().scale_factor);
+        let mut size_hints = WmSizeHints::get_normal_hints(&*self.0.xcb, self.0.x_window)?.reply()?.unwrap_or_default();
+        let specified = x11rb::properties::WmSizeHintsSpecification::ProgramSpecified;
+        size_hints.position = Some((specified, bounds.origin.x.0, bounds.origin.y.0));
+        size_hints.size = Some((specified, bounds.size.width.0 as i32, bounds.size.height.0 as i32));
+        // A real input timestamp avoids server-time queries and preserves focus-stealing prevention.
+        let user_time = (input_time != 0).then(|| self.0.xcb.change_property32(
+            xproto::PropMode::REPLACE, self.0.x_window,
+            self.0.state.borrow().atoms._NET_WM_USER_TIME, xproto::AtomEnum::CARDINAL,
+            &[input_time],
+        ));
+        let placement = size_hints.set_normal_hints(&*self.0.xcb, self.0.x_window);
+        // Publish the final placement before mapping, preserving existing size constraints.
+        // Queue the reveal requests before checking their replies.
+        let configure = self.0.xcb.configure_window(self.0.x_window, &xproto::ConfigureWindowAux::new()
+            .x(bounds.origin.x.0).y(bounds.origin.y.0)
+            .width(bounds.size.width.0 as u32).height(bounds.size.height.0 as u32));
+        let map = self.0.xcb.map_window(self.0.x_window);
+        self.activate_at(input_time)?;
+        if let Some(user_time) = user_time {
+            check_reply(|| "X11 user time before reveal failed.", user_time)?;
+        }
         check_reply(
             || "X11 ConfigureWindow before reveal failed.",
-            self.0.xcb.configure_window(self.0.x_window, &xproto::ConfigureWindowAux::new()
-                .x(bounds.origin.x.0).y(bounds.origin.y.0)
-                .width(bounds.size.width.0 as u32).height(bounds.size.height.0 as u32)),
+            configure,
         )?;
-        self.map_window()?;
+        check_reply(|| "X11 WM_NORMAL_HINTS before reveal failed.", placement)?;
+        check_reply(|| "X11 MapWindow failed.", map)?;
         self.0.xcb.flush()?;
         Ok(())
     }
@@ -1594,6 +1621,26 @@ impl PlatformWindow for X11Window {
         let Some(()) = success else {
             return;
         };
+
+        // The property's presence identifies client decorations even when their insets are zero.
+        // Publish it before mapping, rather than waiting for the first inset change.
+        match decorations {
+            WindowDecorations::Client => check_reply(
+                || "X11 ChangeProperty for _GTK_FRAME_EXTENTS failed.",
+                self.0.xcb.change_property32(
+                    xproto::PropMode::REPLACE,
+                    self.0.x_window,
+                    state.atoms._GTK_FRAME_EXTENTS,
+                    xproto::AtomEnum::CARDINAL,
+                    &state.last_insets,
+                ),
+            ),
+            WindowDecorations::Server => check_reply(
+                || "X11 DeleteProperty for _GTK_FRAME_EXTENTS failed.",
+                self.0.xcb.delete_property(self.0.x_window, state.atoms._GTK_FRAME_EXTENTS),
+            ),
+        }
+        .log_err();
 
         match decorations {
             WindowDecorations::Server => {

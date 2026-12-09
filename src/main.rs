@@ -221,6 +221,7 @@ fn main() {
             }
             Some("--save") => ("save", Action::Unix(unix::Launch::Save)),
             Some("--editor") => ("editor", Action::Unix(unix::Launch::Editor)),
+            Some("--capture-editor") => ("editor", Action::Unix(unix::Launch::CaptureEditor)),
             Some("--open") => ("open", Action::Unix(unix::Launch::Open)),
             #[cfg(target_os = "linux")]
             Some("--hold-clipboard") => ("hold-clipboard", Action::Unix(unix::Launch::HoldClipboard)),

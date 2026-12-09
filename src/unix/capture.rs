@@ -121,18 +121,23 @@ fn layout(monitor: &xcap::Monitor, width: u32, trigger: settings::Trigger) -> La
 pub(super) fn capture(trigger: settings::Trigger, guard: StartingGuard) {
     let saved = settings::load();
     let quick = saved.quick_actions(trigger);
-    let mut editor = None;
+    let editor = std::cell::RefCell::new(None::<PreparedChild>);
     let capture = crate::x11_overlay::capture(saved.cursor, quick, |monitor| {
         state().lock().unwrap().last.get(monitor).copied()
     }, || {
         if !quick.any() {
-            editor = PreparedChild::start("--editor");
+            *editor.borrow_mut() = PreparedChild::start("--capture-editor");
+        }
+    }, |image, region, anchor| {
+        if let Some(editor) = editor.borrow_mut().as_mut() {
+            editor.prepare(image, region, anchor);
         }
     });
+    let editor = editor.into_inner();
     crate::trace("overlay-closed");
     drop(guard);
     match capture {
-        Ok((outcome, anchor, name)) => native_outcome(outcome, anchor, &name, editor),
+        Ok((outcome, anchor, name, input_time)) => native_outcome(outcome, anchor, &name, editor, input_time),
         Err(error) => eprintln!("Could not open the X11 capture screen: {error}"),
     }
 }
@@ -182,7 +187,7 @@ pub(super) fn capture_native(trigger: settings::Trigger, position: (i32, i32), g
                 let editor = editor.borrow_mut().take();
                 drop(guard);
                 std::thread::spawn(move || {
-                    native_outcome(outcome, anchor, &name, editor);
+                    native_outcome(outcome, anchor, &name, editor, 0);
                     dispatch2::DispatchQueue::main().exec_async(after);
                 });
             }),
@@ -191,7 +196,7 @@ pub(super) fn capture_native(trigger: settings::Trigger, position: (i32, i32), g
 }
 
 /// Handles native captures after the overlay has released its window and input grabs.
-fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor: &str, mut editor: Option<PreparedChild>) {
+fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor: &str, mut editor: Option<PreparedChild>, input_time: u32) {
     use crate::protocol::Outcome;
     if let Some(r) = outcome.region() {
         state().lock().unwrap().last.insert(monitor.to_owned(), r);
@@ -216,9 +221,9 @@ fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor
                 direct_save(image);
             }
         }
-        Outcome::Edit(image, _) => {
+        Outcome::Edit(image, region) => {
             if let Some(editor) = editor {
-                editor.send(image, anchor);
+                editor.show(image, region, anchor, input_time);
             }
         }
     }

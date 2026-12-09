@@ -18,7 +18,7 @@
 
 use crate::{
     editor_ui,
-    protocol::{Handoff, Rect, Report},
+    protocol::{EditorInput, Handoff, Rect, Report},
     render::{self, Format},
     settings,
 };
@@ -71,6 +71,7 @@ pub enum Launch {
     Capture(settings::Trigger),
     Save,
     Editor,
+    CaptureEditor,
     Open,
     File(PathBuf),
     #[cfg(target_os = "linux")]
@@ -142,6 +143,16 @@ pub fn run(launch: Launch) {
             app.run();
         }
         Launch::Save => run_save(),
+        Launch::CaptureEditor => {
+            let (sender, receiver) = async_channel::bounded(2);
+            std::thread::spawn(move || {
+                let mut stdin = std::io::stdin().lock();
+                while let Some(input) = EditorInput::read(&mut stdin) {
+                    if sender.send_blocking(input).is_err() { break; }
+                }
+            });
+            run_editor(receiver, false);
+        }
         Launch::Editor => {
             let (sender, receiver) = async_channel::bounded(1);
             std::thread::spawn(move || {
@@ -149,7 +160,8 @@ pub fn run(launch: Launch) {
                 if let Some(handoff) = Handoff::read(&mut std::io::stdin().lock()) {
                     let (w, h) = handoff.image.dimensions();
                     span.finish_with(|| format!("{w}x{h}"));
-                    let _ = sender.send_blocking(handoff);
+                    let _ = sender.send_blocking(EditorInput::Prepare(handoff));
+                    let _ = sender.send_blocking(EditorInput::Show(0));
                 } else {
                     span.finish_with(|| "empty".into());
                 }
@@ -159,13 +171,14 @@ pub fn run(launch: Launch) {
         Launch::Open => run_editor(async_channel::bounded(1).1, true),
         Launch::File(path) => match image::open(&path) {
             Ok(image) => {
-                let (sender, receiver) = async_channel::bounded(1);
-                let _ = sender.try_send(Handoff {
+                let (sender, receiver) = async_channel::bounded(2);
+                let _ = sender.try_send(EditorInput::Prepare(Handoff {
                     image: image.into_rgba8(),
                     name: crate::protocol::file_name(&path),
                     anchor: cursor(),
                     previous: 0,
-                });
+                }));
+                let _ = sender.try_send(EditorInput::Show(0));
                 run_editor(receiver, false);
             }
             Err(error) => eprintln!("Could not open {}: {error}", path.display()),
@@ -560,11 +573,13 @@ fn release_capture(id: u32) {
 /// waiter reaps it without blocking the capture thread or AppKit.
 pub(crate) struct PreparedChild {
     process: Option<(Child, Option<PipeReader>)>,
+    input: Option<(std::sync::mpsc::SyncSender<EditorInput>, std::thread::JoinHandle<()>)>,
+    prepared_region: Option<Rect>,
 }
 
 impl PreparedChild {
     pub(crate) fn start(arg: &str) -> Option<Self> {
-        let process = if STATE.get().is_some_and(|state| state.lock().unwrap().tray) {
+        let mut process = if STATE.get().is_some_and(|state| state.lock().unwrap().tray) {
             let (child, reports) = spawn(&[arg])?;
             (child, Some(reports))
         } else {
@@ -582,7 +597,53 @@ impl PreparedChild {
             (child, None)
         };
         crate::trace("child-prepared");
-        Some(Self { process: Some(process) })
+        let input = if arg == "--capture-editor" {
+            let mut stdin = process.0.stdin.take()?;
+            let (sender, receiver) = std::sync::mpsc::sync_channel::<EditorInput>(1);
+            // Pipe backpressure belongs on this worker, not on the selection's input loop.
+            let writer = std::thread::spawn(move || {
+                for input in receiver {
+                    if input.write(&mut stdin).is_err() { break; }
+                }
+            });
+            Some((sender, writer))
+        } else { None };
+        Some(Self { process: Some(process), input, prepared_region: None })
+    }
+
+    pub(crate) fn prepare(&mut self, image: &RgbaImage, region: Rect, anchor: (i32, i32)) {
+        let Some((input, _)) = &self.input else { return };
+        let handoff = Handoff {
+            image: image.clone(), name: crate::protocol::CAPTURE.to_owned(), anchor, previous: 0,
+        };
+        if input.try_send(EditorInput::Prepare(handoff)).is_ok() {
+            self.prepared_region = Some(region);
+        }
+    }
+
+    pub(crate) fn show(mut self, image: RgbaImage, region: Rect, anchor: (i32, i32), input_time: u32) {
+        if self.input.is_none() {
+            return self.send(image, anchor);
+        }
+        if let Some((input, writer)) = self.input.take() {
+            if self.prepared_region != Some(region) {
+                // A busy writer may skip a preview; confirmation must send the final crop.
+                let handoff = Handoff {
+                    image, name: crate::protocol::CAPTURE.to_owned(), anchor, previous: 0,
+                };
+                let _ = input.send(EditorInput::Prepare(handoff));
+            }
+            let _ = input.send(EditorInput::Show(input_time));
+            drop(input);
+            // Standalone capture can exit on return; finish writing Show before it does.
+            let _ = writer.join();
+        }
+        let (mut child, reports) = self.process.take().unwrap();
+        if reports.is_some() {
+            listen(child, reports, None, false);
+        } else {
+            std::thread::spawn(move || { let _ = child.wait(); });
+        }
     }
 
     pub(crate) fn send(mut self, image: RgbaImage, anchor: (i32, i32)) {

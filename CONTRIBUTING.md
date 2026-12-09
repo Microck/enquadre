@@ -15,7 +15,7 @@ cargo build --release --locked
 cargo test --release
 ```
 
-Use `--profile dist --locked` to match release binary sizing.
+Use `--profile dist-windows --locked` on Windows or `--profile dist --locked` on macOS and Linux to match release binary sizing.
 
 On Linux, GPUI 0.2.2 depends on `xattr 0.2.3`, which references `libc::ENOATTR` (removed in current `libc`, where it equals `ENODATA`). Patch a local copy when building on Linux:
 

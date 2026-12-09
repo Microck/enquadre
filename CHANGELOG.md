@@ -1,12 +1,9 @@
 # Changelog
 
-## [Unreleased]
-
-- The Linux editor redraws faster while annotating and avoids redrawing unchanged frames on Wayland.
-
 ### 0.1.17
 
 - On Linux, screenshots appear sooner in the editor, and window controls now sit in its header.
+- The Linux editor redraws faster while annotating and avoids redrawing unchanged frames on Wayland.
 - Windows HDR screenshots now preserve normal brightness instead of appearing overexposed.
 - On Windows, the capture overlay keeps a hidden window ready and prepares the dimmed frame before taking focus, reducing first-press capture time.
 - On Windows x64, the editor uses a software renderer and releases its backing bitmap while idle, reducing editing memory and installed size.
