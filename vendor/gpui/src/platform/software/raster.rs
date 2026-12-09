@@ -242,7 +242,6 @@ impl Frame<'_> {
         let mask = rect(q.content_mask.bounds);
         // Square opaque fills need blending only when a sampled center lands on
         // an edge. Test the outermost covered centers before filling whole rows.
-        #[cfg(target_os = "windows")]
         if matches!(q.background.tag, BackgroundTag::Solid)
             && q.background.solid.a == 1.0
             && corners == [0.0; 4]
@@ -333,48 +332,17 @@ impl Frame<'_> {
             b[3] + 2.0 * margin,
         ];
         let mask = rect(shadow.content_mask.bounds);
-        #[cfg(target_os = "windows")]
         if sigma > 0.0 {
             self.blur_shadow_rows(bounds, mask, b, corners, color, sigma);
             return;
         }
-        self.shade(
-            bounds,
-            mask,
-            |x, y| {
-                if sigma <= 0.0 {
-                    let mut c = color;
-                    c[3] *= (0.5 - round_distance(x, y, b, corners)).clamp(0.0, 1.0);
-                    return c;
-                }
-                let cx = x - b[0] - b[2] * 0.5;
-                let cy = y - b[1] - b[3] * 0.5;
-                let r = radius(cx, cy, corners);
-                let low = cy - b[3] * 0.5;
-                let high = cy + b[3] * 0.5;
-                let start = (-margin).clamp(low, high);
-                let end = margin.clamp(low, high);
-                let step = (end - start) * 0.25;
-                let mut alpha = 0.0;
-                for i in 0..4 {
-                    let y = start + step * (i as f32 + 0.5);
-                    let delta = (b[3] * 0.5 - r - (cy - y).abs()).min(0.0);
-                    let curved = b[2] * 0.5 - r + (r * r - delta * delta).max(0.0).sqrt();
-                    let blur = 0.5
-                        * (erf((cx + curved) * FRAC_1_SQRT_2 / sigma)
-                            - erf((cx - curved) * FRAC_1_SQRT_2 / sigma));
-                    alpha += blur * (-y * y / (2.0 * sigma * sigma)).exp()
-                        / ((2.0 * PI).sqrt() * sigma)
-                        * step;
-                }
-                let mut c = color;
-                c[3] *= alpha;
-                c
-            },
-        );
+        self.shade(bounds, mask, |x, y| {
+            let mut pixel = color;
+            pixel[3] *= (0.5 - round_distance(x, y, b, corners)).clamp(0.0, 1.0);
+            pixel
+        });
     }
 
-    #[cfg(target_os = "windows")]
     fn blur_shadow_rows(
         &mut self,
         bounds: Rect,
@@ -468,7 +436,6 @@ impl Frame<'_> {
         let b = rect(sprite.bounds);
         let corners = radii(sprite.corner_radii);
         let mask = rect(sprite.content_mask.bounds);
-        #[cfg(target_os = "windows")]
         if texture.opaque
             && sprite.opacity == 1.0
             && !sprite.grayscale
@@ -906,6 +873,49 @@ mod tests {
         };
         frame.poly_sprite(&sprite, &texture);
         assert_eq!(pixels, vec![0xff5082b4, 0xffff0000, 0xff00ff00, 0xff0000ff]);
+    }
+
+    #[test]
+    fn cached_shadow_rows_match_per_pixel_integration() {
+        for corners in [[0.; 4], [3.; 4], [1., 4., 2., 3.]] {
+            for sigma in [0.5, 2., 6.] {
+                let b = [-2.25, 1.5, 17.5, 12.25];
+                let mask = [0.5, 0.25, 24., 22.];
+                let color = rgba(crate::hsla(0.7, 0.6, 0.3, 0.65));
+                let margin = 3. * sigma;
+                let shadow_bounds = [b[0] - margin, b[1] - margin,
+                    b[2] + 2. * margin, b[3] + 2. * margin];
+                let mut expected = vec![0xff171719; 32 * 24];
+                Frame { pixels: &mut expected, width: 32, height: 24 }
+                    .shade(shadow_bounds, mask, |x, y| {
+                        let cx = x - b[0] - b[2] * 0.5;
+                        let cy = y - b[1] - b[3] * 0.5;
+                        let r = radius(cx, cy, corners);
+                        let low = cy - b[3] * 0.5;
+                        let high = cy + b[3] * 0.5;
+                        let start = (-margin).clamp(low, high);
+                        let end = margin.clamp(low, high);
+                        let step = (end - start) * 0.25;
+                        let mut alpha = 0.;
+                        for i in 0..4 {
+                            let sample_y = start + step * (i as f32 + 0.5);
+                            let delta = (b[3] * 0.5 - r - (cy - sample_y).abs()).min(0.);
+                            let curved = b[2] * 0.5 - r + (r * r - delta * delta).max(0.).sqrt();
+                            let blur = 0.5 * (erf((cx + curved) * FRAC_1_SQRT_2 / sigma)
+                                - erf((cx - curved) * FRAC_1_SQRT_2 / sigma));
+                            alpha += blur * (-sample_y * sample_y / (2. * sigma * sigma)).exp()
+                                / ((2. * PI).sqrt() * sigma) * step;
+                        }
+                        let mut pixel = color;
+                        pixel[3] *= alpha;
+                        pixel
+                    });
+                let mut actual = vec![0xff171719; 32 * 24];
+                Frame { pixels: &mut actual, width: 32, height: 24 }
+                    .blur_shadow_rows(shadow_bounds, mask, b, corners, color, sigma);
+                assert_eq!(actual, expected, "sigma={sigma} corners={corners:?}");
+            }
+        }
     }
 
     #[test]

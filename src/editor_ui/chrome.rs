@@ -123,7 +123,9 @@ impl EditorView {
             .child(label)
     }
 
-    pub(super) fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn header(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let custom_controls = cfg!(windows) || (cfg!(target_os = "linux")
+            && matches!(window.window_decorations(), gpui::Decorations::Client { .. }));
         let (w, h) = self.frame_size;
         // The Copy button only ever says Copy or Copied, at a fixed width, so the header never
         // shifts; other notices (text recognition) show beside the image size instead.
@@ -251,6 +253,19 @@ impl EditorView {
             .bg(rgb(BG))
             .occlude()
             .window_control_area(WindowControlArea::Drag)
+            .when(cfg!(target_os = "linux") && custom_controls, |header| {
+                // Buttons occlude the header hitbox, so these gestures reach only its empty areas.
+                header.on_mouse_down(MouseButton::Left, |event, window, cx| {
+                    if event.click_count == 2 {
+                        if window.window_controls().maximize {
+                            window.zoom_window();
+                        }
+                    } else {
+                        window.start_window_move();
+                    }
+                    cx.stop_propagation();
+                })
+            })
             .child(brand)
             .child(file)
             .child(div().flex_1())
@@ -279,15 +294,48 @@ impl EditorView {
             .child(div().w(px(8.)))
             .child(div().flex().child(save).child(format))
             .child(div().w(px(12.)))
-            // Windows draws no caption buttons for this frameless window, so the header does.
-            // macOS shows its traffic lights and Linux its window manager's title bar instead.
-            .when(cfg!(windows), |header| {
+            // macOS keeps its traffic lights; Linux follows the decoration mode the desktop grants.
+            .when(custom_controls, |header| {
                 header
-                    .child(window_button("minimize", "minus.svg", WindowControlArea::Min, false))
-                    .child(window_button("maximize", "maximize.svg", WindowControlArea::Max, false))
+                    .when(window.window_controls().minimize, |header| {
+                        header.child(window_button("minimize", "minus.svg", WindowControlArea::Min, false))
+                    })
+                    .when(window.window_controls().maximize, |header| {
+                        header.child(window_button("maximize", "maximize.svg", WindowControlArea::Max, false))
+                    })
                     .child(window_button("close", "close.svg", WindowControlArea::Close, true))
             })
-            .when(!cfg!(windows), |header| header.pr(px(16.)))
+            .when(!custom_controls, |header| header.pr(px(16.)))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn resize_handles(window: &Window) -> Vec<AnyElement> {
+        use gpui::{CursorStyle, ResizeEdge};
+        if !matches!(window.window_decorations(), gpui::Decorations::Client { .. })
+            || window.is_maximized() || window.is_fullscreen()
+        {
+            return Vec::new();
+        }
+        // Keep resize hitboxes inside the client surface without adding a painted border.
+        [ResizeEdge::Top, ResizeEdge::Bottom, ResizeEdge::Left, ResizeEdge::Right,
+            ResizeEdge::TopLeft, ResizeEdge::TopRight, ResizeEdge::BottomLeft, ResizeEdge::BottomRight]
+            .into_iter().map(|edge| {
+                let handle = div().absolute().occlude();
+                let (handle, cursor) = match edge {
+                    ResizeEdge::Top => (handle.top_0().left(px(8.)).right(px(8.)).h(px(4.)), CursorStyle::ResizeUpDown),
+                    ResizeEdge::Bottom => (handle.bottom_0().left(px(8.)).right(px(8.)).h(px(4.)), CursorStyle::ResizeUpDown),
+                    ResizeEdge::Left => (handle.left_0().top(px(8.)).bottom(px(8.)).w(px(4.)), CursorStyle::ResizeLeftRight),
+                    ResizeEdge::Right => (handle.right_0().top(px(8.)).bottom(px(8.)).w(px(4.)), CursorStyle::ResizeLeftRight),
+                    ResizeEdge::TopLeft => (handle.top_0().left_0().size(px(8.)), CursorStyle::ResizeUpLeftDownRight),
+                    ResizeEdge::TopRight => (handle.top_0().right_0().size(px(8.)), CursorStyle::ResizeUpRightDownLeft),
+                    ResizeEdge::BottomLeft => (handle.bottom_0().left_0().size(px(8.)), CursorStyle::ResizeUpRightDownLeft),
+                    ResizeEdge::BottomRight => (handle.bottom_0().right_0().size(px(8.)), CursorStyle::ResizeUpLeftDownRight),
+                };
+                handle.cursor(cursor).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.start_window_resize(edge);
+                    cx.stop_propagation();
+                }).into_any_element()
+            }).collect()
     }
 
     pub(super) fn format_menu(&self, cx: &Context<Self>) -> impl IntoElement {

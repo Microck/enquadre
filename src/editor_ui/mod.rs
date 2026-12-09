@@ -279,12 +279,14 @@ pub fn preferred_size((width, height): (u32, u32), scale: f32) -> (f32, f32) {
     )
 }
 
-/// Window options shared by every platform: no native caption, since the header doubles as the
-/// title bar (drag area plus window controls on Windows).
+/// Editor bounds and native decoration preferences. Windows and Linux use the editor header;
+/// macOS keeps its native traffic lights.
 pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui::WindowDecorations::Client),
         titlebar: Some(TitlebarOptions {
             title: Some("Enquadre".into()),
             appears_transparent: true,
@@ -1200,7 +1202,7 @@ impl Render for EditorView {
             .child(picture)
             .children(overlays)
             .children(loupe)
-            .child(self.header(cx))
+            .child(self.header(window, cx))
             .child(centered(HEADER + 4.).child(self.dock(cx)))
             .child(centered(HEADER + 52.).child(self.tray(cx)))
             .when_some(self.picker, |s, hsv| s.child(centered(HEADER + 96.).child(self.picker_panel(hsv, window, cx))))
@@ -1211,6 +1213,8 @@ impl Render for EditorView {
             .when(self.star.showing, |s| s.child(div().absolute().left(px(12.)).bottom(px(12.)).child(self.star_card(cx))))
             .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, window, cx)))
             .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)));
+        #[cfg(target_os = "linux")]
+        let view = view.children(Self::resize_handles(window));
         let shapes = self.model.doc().shapes.len();
         self.render_stats.record_with(render_timer, || {
             format!("{}x{} shapes={shapes}", self.frame_size.0, self.frame_size.1)
