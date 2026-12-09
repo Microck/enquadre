@@ -8,6 +8,15 @@ name: bench
 
 on:
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Which benchmark platforms to run
+        type: choice
+        options:
+          - all
+          - unix
+          - windows
+        default: all
   push:
     branches: [main]
     paths:
@@ -23,6 +32,7 @@ on:
       - 'bench/vm-ci/**'
       - '.github/workflows/bench.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/**'
       - 'vendor/**'
@@ -61,7 +71,9 @@ jobs:
         run: python3 -m unittest discover -s bench/vm-ci -p 'test_*.py' -v
 
   build-windows-x64:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.platforms != 'unix') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: evaluator
     runs-on: windows-latest
     timeout-minutes: 60
@@ -118,7 +130,9 @@ jobs:
           retention-days: 7
 
   build-macos-arm64:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.platforms != 'windows') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: evaluator
     runs-on: macos-15
     timeout-minutes: 60
@@ -156,7 +170,9 @@ jobs:
           retention-days: 7
 
   build-linux-arm64:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.platforms != 'windows') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: evaluator
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
@@ -212,7 +228,10 @@ jobs:
           retention-days: 7
 
   bench-unix:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.platforms != 'windows') ||
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
     needs: [evaluator, build-macos-arm64, build-linux-arm64]
     runs-on: [self-hosted, macOS, ARM64, osmates-bench]
     timeout-minutes: 45
@@ -244,7 +263,7 @@ jobs:
           retention-days: 14
 
   gate:
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: always() && needs.evaluator.result == 'success' && needs.bench-unix.result != 'skipped'
     needs: [evaluator, bench-unix]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -276,8 +295,19 @@ jobs:
           retention-days: 30
 
   bench-windows-x64:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: [evaluator, build-windows-x64]
+    needs: [evaluator, build-windows-x64, gate]
+    if: >-
+      always() &&
+      needs.evaluator.result == 'success' &&
+      needs.build-windows-x64.result == 'success' &&
+      (
+        (github.event_name == 'workflow_dispatch' && inputs.platforms == 'windows') ||
+        (needs.gate.result == 'success' && (
+          (github.event_name == 'workflow_dispatch' && inputs.platforms != 'unix') ||
+          github.event_name == 'push' ||
+          (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
+        ))
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
