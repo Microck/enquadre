@@ -58,8 +58,8 @@ pub fn present_capture_frame(hwnd: HWND, dc: HDC, bounds: RECT, dirty: Option<&R
     let size = SIZE { cx: bounds.right - bounds.left, cy: bounds.bottom - bounds.top };
     let update = UPDATELAYEREDWINDOWINFO {
         cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
-        pptDst: if dirty.is_some() { null() } else { &at },
-        psize: if dirty.is_some() { null() } else { &size },
+        pptDst: &at,
+        psize: &size,
         hdcSrc: dc,
         pptSrc: &origin,
         dwFlags: ULW_OPAQUE,
