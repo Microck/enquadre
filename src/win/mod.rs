@@ -648,9 +648,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 fn paint(hwnd: HWND, kind: usize) {
     let timer = crate::debug::start_frame();
     unsafe {
+        let mut area = RECT::default();
+        // The backing bitmap needs the invalidated bounds even when BeginPaint clips them away.
+        if kind == OVERLAY {
+            GetUpdateRect(hwnd, &mut area, 0);
+        }
         let mut ps = PAINTSTRUCT::default();
         BeginPaint(hwnd, &mut ps);
-        let area = ps.rcPaint;
         if kind == OVERLAY && area.left < area.right && area.top < area.bottom {
             let frame = APP.with(|app| {
                 let mut app = app.borrow_mut();
