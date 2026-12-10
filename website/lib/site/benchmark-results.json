@@ -1,0 +1,340 @@
+{
+  "schema": 1,
+  "version": "0.1.17",
+  "release_commit": "a9cd8efde91e29cc62bea6909f4c3a5bdc893c89",
+  "source_tree": "998a22126570759b518c6188b9fd8d0e568718c0",
+  "platforms": {
+    "macos": {
+      "source_commit": "2372e7a7b1ead61cb0e19d4ebf0ffa369b418371",
+      "environment": {
+        "os": [
+          "Darwin",
+          "microcks-Virtual-Machine.local",
+          "27.2.0",
+          "Darwin Kernel Version 27.2.0: Wed Oct 14 23:44:09 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_VMAPPLE",
+          "arm64"
+        ],
+        "display": "{\n  \"SPDisplaysDataType\" : [\n\n  ]\n}",
+        "observer_sha256": [
+          "034a02068a70926836efe184e049fdbe2834605b4877dbac3195cd80ad200018"
+        ]
+      },
+      "metrics": {
+        "first_ms": 57.4,
+        "warm_ms": 40.75,
+        "idle_mib": 15.9,
+        "editor_ms": 56.2,
+        "editing_mib": 56.4,
+        "after_close_mib": 16.9,
+        "download_bytes": 2157381,
+        "installed_bytes": 4262719,
+        "first_editor_ms": 59.6
+      },
+      "competitor_versions": {
+        "Shottr": "1.10.0b",
+        "CleanShot X": "5.0.4"
+      },
+      "comparison_id": "b7955b7f8a4a6d4eea99c73a2ff7a620fc0afbb3bb262c9353832ae8e0d0d230",
+      "competitors": {
+        "Shottr": {
+          "first_ms": 109.0,
+          "warm_ms": 84.3,
+          "idle_mib": 62.8,
+          "editor_ms": 89.9,
+          "editing_mib": 73.0,
+          "after_close_mib": 71.3,
+          "download_bytes": 2587276,
+          "installed_bytes": 7266713,
+          "first_editor_ms": 221.1
+        },
+        "CleanShot X": {
+          "first_ms": 87.4,
+          "warm_ms": 68.55000000000001,
+          "idle_mib": 73.7,
+          "editor_ms": 191.95,
+          "editing_mib": 92.9,
+          "after_close_mib": 89.8,
+          "download_bytes": 49089982,
+          "installed_bytes": 69649929,
+          "first_editor_ms": 218.7
+        }
+      }
+    },
+    "linux": {
+      "source_commit": "2372e7a7b1ead61cb0e19d4ebf0ffa369b418371",
+      "environment": {
+        "os": [
+          "Linux",
+          "enquadre-linux",
+          "6.12.118+deb13-arm64",
+          "#1 SMP Debian 6.12.118-1 (2026-11-20)",
+          "aarch64"
+        ],
+        "display": "Screen 0: minimum 320 x 200, current 1920 x 1080, maximum 8192 x 8192\nVirtual-1 connected primary 1920x1080+0+0 (normal left inverted right x axis y axis) 384mm x 216mm\n   1920x1080     59.93*+\n   1680x1050     59.95  \n   1600x900      60.00  \n   1440x900      59.89  \n   1280x800      59.81  \n   1280x720      60.00  \n   1024x768      60.00  \n   800x600       60.32  \n   640x480       59.94  \nVirtual-2 disconnected (normal left inverted right x axis y axis)\nVirtual-3 disconnected (normal left inverted right x axis y axis)\nVirtual-4 disconnected (normal left inverted right x axis y axis)\n",
+        "renderer": "name of display: :0\ndisplay: :0  screen: 0\ndirect rendering: Yes\nExtended renderer info (GLX_MESA_query_renderer):\n    Vendor: Mesa (0x1af4)\n    Device: virgl (ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Versio...) (0x1010)\n    Version: 25.0.7\n    Accelerated: yes\n    Video memory: 0MB\n    Unified memory: no\n    Preferred profile: compat (0x2)\n    Max core profile version: 0.0\n    Max compat profile version: 2.1\n    Max GLES1 profile version: 1.1\n    Max GLES[23] profile version: 3.0\nOpenGL vendor string: Mesa\nOpenGL renderer string: virgl (ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Versio...)\nOpenGL version string: 2.1 Mesa 25.0.7-2+deb13u1\nOpenGL shading language version string: 1.20\n\nOpenGL ES profile version string: OpenGL ES 3.0 Mesa 25.0.7-2+deb13u1\nOpenGL ES profile shading language version string: OpenGL ES GLSL ES 3.00\n\n",
+        "observer_sha256": [
+          "af32f8170e6dd9efc0565b3a7752d99f00246389d90ea5a4326af6d2baa79a41"
+        ]
+      },
+      "metrics": {
+        "first_ms": 55.0,
+        "warm_ms": 44.35,
+        "idle_mib": 6.2,
+        "editor_ms": 5.9,
+        "editing_mib": 16.3,
+        "after_close_mib": 7.3,
+        "download_bytes": 3821588,
+        "installed_bytes": 10801161,
+        "first_editor_ms": 5.5
+      },
+      "competitor_versions": {
+        "Flameshot": "12.1.0+ds-2",
+        "ksnip": "1.10.1+git20240308-1+b1",
+        "Spectacle": "4:6.3.5-2",
+        "Shutter": "0.99.6-2"
+      },
+      "comparison_id": "53ea2bb05d0e5d17f17acc406a6e4e553f30f9dbeafb6a17def7b2a01d7eed2c",
+      "competitors": {
+        "Flameshot": {
+          "first_ms": 194.9,
+          "warm_ms": 194.8,
+          "idle_mib": 31.5,
+          "editing_mib": 39.4,
+          "after_close_mib": 31.5,
+          "download_bytes": 26112812,
+          "installed_bytes": 111056275
+        },
+        "ksnip": {
+          "first_ms": 179.3,
+          "warm_ms": 164.9,
+          "idle_mib": 47.4,
+          "editor_ms": 28.299999999999997,
+          "editing_mib": 92.3,
+          "after_close_mib": 92.3,
+          "download_bytes": 15967536,
+          "installed_bytes": 72881837,
+          "first_editor_ms": 7.7
+        },
+        "Spectacle": {
+          "first_ms": 659.2,
+          "warm_ms": 644.1,
+          "editing_mib": 112.6,
+          "download_bytes": 207886452,
+          "installed_bytes": 702116457
+        },
+        "Shutter": {
+          "first_ms": 792.5,
+          "warm_ms": 778.5,
+          "idle_mib": 97.0,
+          "editor_ms": 30.05,
+          "editing_mib": 177.7,
+          "after_close_mib": 173.9,
+          "download_bytes": 39916696,
+          "installed_bytes": 180078736,
+          "first_editor_ms": 65.0
+        }
+      }
+    },
+    "windows": {
+      "source_commit": "2372e7a7b1ead61cb0e19d4ebf0ffa369b418371",
+      "environment": {
+        "os": {
+          "Caption": "Microsoft Windows Server 2025 Standard Evaluation",
+          "Version": "10.0.26100",
+          "BuildNumber": "26100"
+        },
+        "cpu": {
+          "Name": "AMD EPYC 4565P 16-Core Processor               ",
+          "NumberOfLogicalProcessors": 4
+        },
+        "memory": 15028236288,
+        "display": [
+          "dpi\t\\\\.\\DISPLAY2\t96\t96",
+          "monitor\t\\\\.\\DISPLAY2\t1\t0,0,1920,1080\t1920x1080\t0\t60",
+          "path\t\\\\.\\DISPLAY2\tVDD by MTT\t\\\\?\\DISPLAY#MTT1337#1&28a6823a&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}\t00000000:00059b04/0\t00000000:00059b04/256\t0,0\t1920x1080\t1\t60/1\t1920x1080\t60/1",
+          "mode-matches\t1",
+          "monitor-pin\t\\\\.\\DISPLAY2\t\\\\?\\DISPLAY#MTT1337#1&28a6823a&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}\t1\t9436\t1337\t0",
+          "dxgi\t00000000:00004b98\t0\t\\\\.\\DISPLAY2\t1\t0,0,1920,1080\t1\tMicrosoft Basic Render Driver",
+          "adapter\t00000000:00004b98\t1414\t008c\t00000000\t0\t2\tMicrosoft Basic Render Driver",
+          "selected-output\t\\\\.\\DISPLAY2\t00000000:00004b98\t0\t0,0,1920,1080\t1"
+        ],
+        "desktop": "Default console with existing owner apps preserved",
+        "gpu": {
+          "Name": "Virtual Display Driver",
+          "DriverVersion": "11.30.4.434"
+        },
+        "vm": {
+          "schema": 1,
+          "provider": "blacksmith",
+          "runner_label": "blacksmith-4vcpu-windows-2025",
+          "configured_memory_bytes": null,
+          "image": {
+            "ImageOS": "win25",
+            "ImageVersion": "dev",
+            "IMAGE_VERSION": "dev",
+            "os_revision": 33296
+          },
+          "runner": {
+            "RUNNER_NAME": "blacksmith-4vcpu-windows-2025-jhk2nq5wxxtr2ipx",
+            "RUNNER_OS": "Windows",
+            "RUNNER_ARCH": "X64",
+            "RUNNER_ENVIRONMENT": "self-hosted",
+            "GITHUB_RUN_ID": "48657766752",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_JOB": "qualify-enquadre",
+            "GITHUB_SHA": "46d0adcb0ea55bfd79fee150333f0fe950d60594",
+            "GITHUB_WORKFLOW": "Enquadre-only CI qualification (Windows x64)",
+            "GITHUB_REPOSITORY": "micr-dev/enquadre-blacksmith-probe"
+          }
+        },
+        "observer_sha256": [
+          "436f339f01f0178736d9b3fecde60cda687914ddabb82984661540f74d40970c",
+          "73cf45f85a8db9ba80106101403cc0058c877c163bc5686d5d995ac5fdb3d7df",
+          "816e8195ea63a2258926f18de197ee7d54e0eba9e3715af33c29258b92ab17f7"
+        ]
+      },
+      "metrics": {
+        "first_ms": 52.9,
+        "warm_ms": 47.2,
+        "idle_mib": 1.359,
+        "editor_ms": 34.6,
+        "editing_mib": 10.3,
+        "after_close_mib": 1.6,
+        "download_bytes": 1958686,
+        "installed_bytes": 4157761
+      },
+      "competitor_versions": {
+        "ShareX": "22.5.0",
+        "ShareX 21": "21.0.0",
+        "Greenshot": "1.3.328",
+        "Flameshot": "15.0.0",
+        "Lightshot": "5.5.0.7",
+        "XerahS": "0.35.0",
+        "Snipaste": "2.11.3",
+        "PixPin": "3.6.6.0",
+        "ksnip": "1.10.1",
+        "Snow Shot": "1.6.8",
+        "PicPick": "7.7.0",
+        "Snagit": "13.1.2.7933"
+      },
+      "comparison_id": "34ae9715f14712b11ad276cb63419a2278fc1ced8f99d9b4f4f9132b3c93f44b",
+      "competitors": {
+        "ShareX": {
+          "first_ms": 772.1,
+          "warm_ms": 195.25,
+          "idle_mib": 44.402,
+          "editor_ms": 356.65,
+          "editing_mib": 143.4,
+          "after_close_mib": 137.8,
+          "download_bytes": 232582994,
+          "installed_bytes": 541772399
+        },
+        "ShareX 21": {
+          "first_ms": 530.6,
+          "warm_ms": 246.05,
+          "idle_mib": 28.261499999999998,
+          "editor_ms": 221.15,
+          "editing_mib": 124.6,
+          "after_close_mib": 124.7,
+          "download_bytes": 208850419,
+          "installed_bytes": 541619146
+        },
+        "Greenshot": {
+          "first_ms": 258.1,
+          "warm_ms": 178.4,
+          "idle_mib": 18.453,
+          "editor_ms": 162.5,
+          "editing_mib": 30.8,
+          "after_close_mib": 29.8,
+          "download_bytes": 4030256,
+          "installed_bytes": 9863745
+        },
+        "Flameshot": {
+          "first_ms": 157.8,
+          "warm_ms": 112.85,
+          "idle_mib": 12.227,
+          "editing_mib": 31.9,
+          "after_close_mib": 15.2,
+          "download_bytes": 55691917,
+          "installed_bytes": 99653028
+        },
+        "Lightshot": {
+          "first_ms": 396.3,
+          "warm_ms": 142.75,
+          "idle_mib": 2.977,
+          "editing_mib": 11.3,
+          "after_close_mib": 3.4,
+          "download_bytes": 2786328,
+          "installed_bytes": 4243824
+        },
+        "XerahS": {
+          "first_ms": 864.8,
+          "warm_ms": 177.45,
+          "idle_mib": 4.09,
+          "editor_ms": 510.25,
+          "editing_mib": 154.8,
+          "after_close_mib": 148.7,
+          "download_bytes": 250886457,
+          "installed_bytes": 569206737
+        },
+        "Snipaste": {
+          "first_ms": 82.4,
+          "warm_ms": 60.650000000000006,
+          "idle_mib": 21.391,
+          "editing_mib": 39.1,
+          "after_close_mib": 23.2,
+          "download_bytes": 19484393,
+          "installed_bytes": 49136065
+        },
+        "PixPin": {
+          "first_ms": 136.6,
+          "warm_ms": 115.4,
+          "idle_mib": 17.324,
+          "editing_mib": 62.6,
+          "after_close_mib": 30.2,
+          "download_bytes": 80228559,
+          "installed_bytes": 157511219
+        },
+        "ksnip": {
+          "first_ms": 266.5,
+          "warm_ms": 285.3,
+          "idle_mib": 24.262,
+          "editor_ms": 45.35,
+          "editing_mib": 58.7,
+          "after_close_mib": 58.7,
+          "download_bytes": 15047411,
+          "installed_bytes": 39479056
+        },
+        "Snow Shot": {
+          "first_ms": 81.0,
+          "warm_ms": 74.75,
+          "idle_mib": 10.1915,
+          "editing_mib": 40.2,
+          "after_close_mib": 13.4,
+          "download_bytes": 79502971,
+          "installed_bytes": 150670720
+        },
+        "PicPick": {
+          "first_ms": 645.0,
+          "warm_ms": 578.8,
+          "idle_mib": 48.363,
+          "editor_ms": 314.85,
+          "editing_mib": 73.0,
+          "after_close_mib": 73.1,
+          "download_bytes": 92068827,
+          "installed_bytes": 198762098
+        },
+        "Snagit": {
+          "first_ms": 121.2,
+          "warm_ms": 104.5,
+          "idle_mib": 120.6855,
+          "editor_ms": 175.45,
+          "editing_mib": 213.3,
+          "after_close_mib": 213.2,
+          "download_bytes": 106232264,
+          "installed_bytes": 182387955
+        }
+      }
+    }
+  }
+}

@@ -5,67 +5,15 @@ description: How fast enquadre and other screenshot tools show their capture scr
 
 Each platform was measured the same way: a test program fills the screen with its own pattern, presses the tool's shortcut, and stops the clock when the tool's frozen screenshot is on screen. The scripts and the raw numbers for every press are in [`bench/`](https://github.com/Microck/enquadre/tree/main/bench). Times are the median of presses 2 to 21. **First press** is press 1, after the tool has sat idle for 3 minutes.
 
-## Windows
+## Current measurements
 
-| Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download |
-| --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 46.1 ms | 45.0 ms | 1.4 MiB | 1.95 MB |
-| Snipaste 2.11.3 | 60.7 ms | 82.4 ms | 21.4 MiB | 19.5 MB |
-| Snow Shot 1.6.8 | 74.8 ms | 81.0 ms | 10.2 MiB | 79.5 MB |
-| Snagit 13.1.2 | 104.5 ms | 121.2 ms | 120.7 MiB | 106 MB |
-| Flameshot 15.0.0 | 112.9 ms | 157.8 ms | 12.2 MiB | 55.7 MB |
-| PixPin 3.6.6 | 115.4 ms | 136.6 ms | 17.3 MiB | 80.2 MB |
-| Lightshot 5.5.0.7 | 142.8 ms | 396.3 ms | 3.0 MiB | 2.79 MB |
-| XerahS 0.35.0 | 177.5 ms | 864.8 ms | 4.1 MiB | 251 MB |
-| Greenshot 1.3.328 | 178.4 ms | 258.1 ms | 18.5 MiB | 4.03 MB |
-| ShareX 22.5.0 | 195.3 ms | 772.1 ms | 44.4 MiB | 233 MB |
-| ShareX 21.0.0 | 246.1 ms | 530.6 ms | 28.3 MiB | 209 MB |
-| ksnip 1.10.1 | 285.3 ms | 266.5 ms | 24.3 MiB | 15.0 MB |
-| PicPick 7.7.0 | 578.8 ms | 645.0 ms | 48.4 MiB | 92.1 MB |
+import { BenchmarkTables } from '@/components/site/BenchmarksClient';
 
-Measured on Windows Server 2025 x64 (AMD EPYC 4565P, 4 vCPU, 1920 × 1080 display). [Baseline receipts and gate](https://github.com/Microck/enquadre/tree/main/bench/vm-ci).
+<BenchmarkTables />
 
-## macOS
+These tables use the same qualified release results as the benchmark page. Windows runs on an AMD EPYC 4565P with four logical processors, Windows Server 2025 and a 1920 × 1080 display. macOS runs in a Darwin 27.2 Arm64 VM; Linux runs in a Debian 13 Arm64 X11 VM at 1920 × 1080.
 
-| Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk | Price |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 45.8 ms | 73.2 ms | 11.4 MiB | 2.05 MB | 4.06 MB | Free |
-| CleanShot X 5.0.4 | 68.6 ms | 87.4 ms | 73.7 MiB | 49.1 MB | 69.6 MB | $35 |
-| Shottr 1.10.0 | 84.3 ms | 109.0 ms | 62.8 MiB | 2.59 MB | 7.27 MB | $12 |
-
-Measured in a macOS Arm64 VM (Darwin 27.2). Disk is the sum of regular-file lengths in the app bundle. Prices are for one license. [Tested builds and run record](https://github.com/Microck/enquadre/tree/main/bench/release-016).
-
-## Linux
-
-| Tool | Shortcut to frozen capture (median) | First press | Memory at idle | Download | Disk |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 47.2 ms | 42.7 ms | 6.7 MiB | 3.48 MB | 9.56 MB |
-| ksnip 1.10.1 | 148.3 ms | 121.0 ms | 48.3 MiB | 16.0 MB | 72.9 MB |
-| Flameshot 12.1.0 | 183.3 ms | 176.5 ms | 31.7 MiB | 26.1 MB | 111 MB |
-| Spectacle 6.3.5 | 644.7 ms | 698.8 ms | - | 208 MB | 702 MB |
-| Shutter 0.99.6 | 774.7 ms | 781.8 ms | 93.5 MiB | 39.9 MB | 180 MB |
-
-Measured in a Debian 13 Arm64 VM on X11 (1920 × 1080). Spectacle starts on demand, so its resident idle and after-close entries are blank. [Tested builds and run record](https://github.com/Microck/enquadre/tree/main/bench/release-016).
-
-## The editor (Windows)
-
-| Tool | Warm editor open | Memory while editing | Memory after close | Installed folder |
-| --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 34.4 ms | 10.3 MiB | 1.7 MiB | 3.92 MiB |
-| ksnip 1.10.1 | 45.4 ms | 58.7 MiB | 58.7 MiB | 37.7 MiB |
-| Greenshot 1.3.328 | 162.5 ms | 30.8 MiB | 29.8 MiB | 9.41 MiB |
-| Snagit 13.1.2 | 175.5 ms | 213.3 MiB | 213.2 MiB | 174 MiB |
-| ShareX 21.0.0 | 221.2 ms | 124.6 MiB | 124.7 MiB | 517 MiB |
-| PicPick 7.7.0 | 314.9 ms | 73.0 MiB | 73.1 MiB | 190 MiB |
-| ShareX 22.5.0 | 356.7 ms | 143.4 MiB | 137.8 MiB | 517 MiB |
-| XerahS 0.35.0 | 510.3 ms | 154.8 MiB | 148.7 MiB | 543 MiB |
-| Lightshot 5.5.0.7 | - | 11.3 MiB | 3.4 MiB | 4.05 MiB |
-| Flameshot 15.0.0 | - | 31.9 MiB | 15.2 MiB | 95.0 MiB |
-| Snipaste 2.11.3 | - | 39.1 MiB | 23.2 MiB | 46.9 MiB |
-| Snow Shot 1.6.8 | - | 40.2 MiB | 13.4 MiB | 144 MiB |
-| PixPin 3.6.6 | - | 62.6 MiB | 30.2 MiB | 150 MiB |
-
-For standalone editors, timing starts on mouse release and ends at the first composed frame showing the captured image and editor controls. Warm time is the median of ten trials after the first trial. Each standalone editor completed all 11 trials. Private working set is sampled three seconds after open and close. Overlay editors have no separate editor-open time.
+For standalone editors, timing starts on mouse release and ends when the captured image and editor controls appear. Warm time is the median of ten trials after the first. Private memory is sampled three seconds after opening and closing. Overlay editors have no separate editor-open time.
 
 ## How each tool was measured
 
@@ -95,28 +43,6 @@ Earlier versions of this page stopped the clock at the first frame where a large
 - **Snow Shot**'s memory includes the text recognition helper it starts at launch.
 - **Snipaste** and **PixPin** ask whether to stop the capture when you press Esc. The script answers yes.
 
-## macOS editor
-
-| Tool | First open | Warm open | Editing RAM | After closing |
-| --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 66.6 ms | 58.5 ms | 57.9 MiB | 16.6 MiB |
-| Shottr 1.10.0 | 221.1 ms | 89.9 ms | 73.0 MiB | 71.3 MiB |
-| CleanShot X 5.0.4 | 218.7 ms | 192.0 ms | 92.9 MiB | 89.8 MiB |
-
-Warm time is the median of ten editor opens after the first. Private memory is sampled three seconds after opening and closing.
-
-## Linux editor
-
-| Tool | First open | Warm open | Editing RAM | After closing |
-| --- | ---: | ---: | ---: | ---: |
-| enquadre 0.1.16 | 24.2 ms | 24.5 ms | 16.5 MiB | 10.8 MiB |
-| ksnip 1.10.1 | 16.5 ms | 30.8 ms | 92.9 MiB | 92.9 MiB |
-| Shutter 0.99.6 | 66.5 ms | 61.4 ms | 171.6 MiB | 167.0 MiB |
-| Flameshot 12.1.0 | - | - | 39.4 MiB | 31.7 MiB |
-| Spectacle 6.3.5 | - | - | 114.1 MiB | - |
-
-Warm time is the median of ten editor opens after the first. Private memory is sampled three seconds after opening and closing.
-
 ## Wayland
 
 | Tool | First frozen observation | Warm median | Completed |
@@ -127,4 +53,6 @@ The Linux VM ran headless Sway 1.9 at 1920 × 1080 and 60 Hz. The first capture 
 
 ## Tested builds and scope
 
-The 0.1.16 rows identify the release containing the measured code. Measurements and package sizes were recorded on 7 December 2026 using the exact test builds listed in the [run record](https://github.com/Microck/enquadre/tree/main/bench/release-016). The macOS test image was ad-hoc signed. The Wayland table retains its separate capture-only run.
+The release's `benchmark-results.json` records the tested source commits, source tree, machine and observer identities. The qualification gate verifies complete trials and matching competitor environments before publication. Test packages are built from the release source tree; signed release packages are built separately, so their sizes can differ.
+
+The Linux competitors were remeasured together after the X11 observer correction for 0.1.17. Windows and macOS retain their comparable baseline results. Competitor results are refreshed only when the harness, machine, OS or tool version changes. The Wayland table retains its separate capture-only run.

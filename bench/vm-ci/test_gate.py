@@ -68,6 +68,42 @@ def vm_environment():
     }
 
 
+class PublicationTests(unittest.TestCase):
+    def test_publication_requires_complete_matching_passing_evidence(self):
+        import gzip
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("publish_results", Path(__file__).with_name("publish-results.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        baseline, candidate = evidence()
+        unix = {**candidate, "platforms": {p: candidate["platforms"][p] for p in ("macos", "linux")}}
+        windows = {**candidate, "platforms": {"windows": candidate["platforms"]["windows"]}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("baseline.json.gz", "blacksmith-x64-baseline.json.gz"):
+                with gzip.open(root / name, "wt") as stream:
+                    json.dump(baseline, stream)
+            result = module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
+            self.assertEqual(result["platforms"]["linux"]["metrics"]["first_editor_ms"], 10)
+            self.assertEqual(result["platforms"]["linux"]["competitors"]["ksnip"]["first_editor_ms"], 20)
+            with self.assertRaisesRegex(ValueError, "version differs"):
+                module.assemble(unix, windows, root, COMMIT, "d" * 40, "wrong")
+            missing = {**windows, "platforms": {}}
+            with self.assertRaises((ValueError, KeyError)):
+                module.assemble(unix, missing, root, COMMIT, "d" * 40, "test-fixture")
+            windows["platforms"]["windows"]["artifact_commit"] = "e" * 40
+            with self.assertRaisesRegex(ValueError, "wrong artifact source"):
+                module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
+            windows["platforms"]["windows"]["artifact_commit"] = COMMIT
+            windows["platforms"]["windows"]["environment"] = {"fixture": "different"}
+            with self.assertRaisesRegex(ValueError, "machine, OS"):
+                module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
+            windows["platforms"]["windows"]["environment"] = {"fixture": "windows"}
+            windows["platforms"]["windows"]["enquadre"] = tool(30)
+            with self.assertRaisesRegex(ValueError, "gate failed"):
+                module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
+
+
 class EnvironmentTests(unittest.TestCase):
     def test_ephemeral_contract_is_used_by_the_rank_gate(self):
         baseline, candidate = evidence()
