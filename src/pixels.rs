@@ -771,21 +771,10 @@ pub fn blend(dc: HDC, x: i32, y: i32, sprite: &crate::chrome::Sprite) {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let span = crate::debug::span("win.blend_sprite");
-        let drawn = GdiAlphaBlend(dc, x, y, w, h, source, 0, 0, w, h, function);
+        GdiAlphaBlend(dc, x, y, w, h, source, 0, 0, w, h, function);
         SelectObject(source, previous);
         DeleteDC(source);
         DeleteObject(bitmap);
-        span.finish_with(|| {
-            let center = ((sprite.height / 2 * sprite.width + sprite.width / 2) * 4) as usize;
-            let mut clip = RECT::default();
-            let clip_kind = GetClipBox(dc, &mut clip);
-            format!(
-                "at={x},{y} size={w},{h} drawn={drawn} source={:?} destination={} clip_kind={clip_kind} clip={},{},{},{}",
-                &sprite.rgba[center..center + 4], GetPixel(dc, x + w / 2, y + h / 2),
-                clip.left, clip.top, clip.right, clip.bottom,
-            )
-        });
     }
 }
 
