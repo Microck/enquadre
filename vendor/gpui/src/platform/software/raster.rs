@@ -111,10 +111,25 @@ struct Paint {
     bounds: Rect,
     solid: Color,
     stops: [Color; 2],
+    gradient_axis: [f32; 3],
 }
 
 impl Paint {
     fn new(background: Background, bounds: Rect) -> Self {
+        // Gradient direction and length are constant across every pixel of the quad.
+        let gradient_axis = if matches!(background.tag, BackgroundTag::LinearGradient) {
+            let [_, _, width, height] = bounds;
+            let angle = (background.gradient_angle_or_pattern_height % 360.0 - 90.0).to_radians();
+            let (mut dy, mut dx) = angle.sin_cos();
+            if width > height {
+                dy *= height / width;
+            } else {
+                dx *= width / height;
+            }
+            [dx, dy, dx.hypot(dy)]
+        } else {
+            [0.0; 3]
+        };
         let stops = background.colors.map(|stop| {
             let mut c = rgba(stop.color);
             match background.color_space {
@@ -132,6 +147,7 @@ impl Paint {
             bounds,
             solid: rgba(background.solid),
             stops,
+            gradient_axis,
         }
     }
 
@@ -151,15 +167,9 @@ impl Paint {
                 color
             }
             BackgroundTag::LinearGradient => {
-                let angle = (b.gradient_angle_or_pattern_height % 360.0 - 90.0).to_radians();
-                let (mut dy, mut dx) = angle.sin_cos();
-                if width > height {
-                    dy *= height / width
-                } else {
-                    dx *= width / height
-                }
+                let [dx, dy, length] = self.gradient_axis;
                 let mut t =
-                    ((x - left - width * 0.5) * dx + (y - top - height * 0.5) * dy) / dx.hypot(dy);
+                    ((x - left - width * 0.5) * dx + (y - top - height * 0.5) * dy) / length;
                 t = if dx.abs() > dy.abs() {
                     (t + width * 0.5) / width
                 } else {
@@ -812,6 +822,69 @@ mod tests {
             point(ScaledPixels(x), ScaledPixels(y)),
             size(ScaledPixels(w), ScaledPixels(h)),
         )
+    }
+
+    #[test]
+    fn prepared_gradient_axis_matches_per_pixel_geometry() {
+        // Keep the original per-pixel equations independent of the prepared axis.
+        fn reference(paint: &Paint, x: f32, y: f32) -> Color {
+            let b = paint.background;
+            let [left, top, width, height] = paint.bounds;
+            let angle = (b.gradient_angle_or_pattern_height % 360.0 - 90.0).to_radians();
+            let (mut dy, mut dx) = angle.sin_cos();
+            if width > height {
+                dy *= height / width;
+            } else {
+                dx *= width / height;
+            }
+            let mut t =
+                ((x - left - width * 0.5) * dx + (y - top - height * 0.5) * dy) / dx.hypot(dy);
+            t = if dx.abs() > dy.abs() {
+                (t + width * 0.5) / width
+            } else {
+                (t + height * 0.5) / height
+            };
+            t = ((t - b.colors[0].percentage) / (b.colors[1].percentage - b.colors[0].percentage))
+                .clamp(0.0, 1.0);
+            let mut color = mix(paint.stops[0], paint.stops[1], t);
+            match b.color_space {
+                ColorSpace::Srgb => {
+                    for channel in &mut color[..3] {
+                        *channel = linear(*channel);
+                    }
+                }
+                ColorSpace::Oklab => color = from_oklab(color),
+            }
+            color
+        }
+
+        for color_space in [ColorSpace::Srgb, ColorSpace::Oklab] {
+            for bounds in [
+                [7.25, -3.75, 100.5, 20.25],
+                [-20., 13.3, 20., 100.],
+                [0., 0., 47., 47.],
+            ] {
+                for angle in [-720., -30., 0., 45., 90., 135., 180., 270., 360., 450.] {
+                    let mut background = crate::linear_gradient(
+                        angle,
+                        crate::linear_color_stop(crate::hsla(0.1, 0.7, 0.3, 0.2), 0.17),
+                        crate::linear_color_stop(crate::hsla(0.7, 0.4, 0.8, 0.9), 0.83),
+                    );
+                    background.color_space = color_space;
+                    let paint = Paint::new(background, bounds);
+                    for x in [-0.5, 0., 0.5, 20., 99.5] {
+                        for y in [-0.5, 0., 0.5, 20., 99.5] {
+                            let (x, y) = (bounds[0] + x, bounds[1] + y);
+                            assert_eq!(
+                                paint.color(x, y),
+                                reference(&paint, x, y),
+                                "angle={angle}, bounds={bounds:?}, sample=({x}, {y})",
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

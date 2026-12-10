@@ -2,9 +2,11 @@
 // that created the window even when the window manager does not manage it.
 #include <X11/extensions/XRes.h>
 #include <X11/extensions/Xpresent.h>
+#include <X11/Xlib-xcb.h>
 
 typedef struct {
     Window ids[256];
+    double seen_ms[256];
     size_t count;
 } WindowSet;
 
@@ -26,44 +28,114 @@ static int contains(const WindowSet *set, Window win) {
     return 0;
 }
 
-// Walk managed frames and override-redirect windows in front-to-back order.
-// Once a tool window is found, its child widgets do not count as editors.
-static void tool_windows(Display *d, Window parent, const char *names, WindowSet *found, int large) {
+static int title_matches(Display *d, Window w, const char *suffix) {
+    if (!suffix) return 1;
+    XTextProperty title;
+    if (!XGetTextProperty(d, w, &title, XInternAtom(d, "_NET_WM_NAME", False)) || !title.value) return 0;
+    size_t n = title.nitems, k = strlen(suffix);
+    int matches = title.format == 8 && n >= k && !memcmp(title.value + n - k, suffix, k);
+    XFree(title.value);
+    return matches;
+}
+
+static void check_window_error(Display *d, int code) {
+    if (code != BadWindow && code != BadDrawable) {
+        char reason[256];
+        XGetErrorText(d, code, reason, sizeof reason);
+        fail(reason);
+    }
+}
+
+static int eligible_tool_window(int map_state, int window_class, int width, int height) {
+    return map_state == IsViewable && window_class != InputOnly && width >= 100 && height >= 100;
+}
+
+// A compositing WM can leave an iconified window mapped while keeping it off screen.
+// Such a window must neither finish a reveal measurement nor enter its exclusion set.
+static int compositor_hidden(Display *d, Window w) {
+    Atom type;
+    int format;
+    unsigned long count, remaining;
+    unsigned char *bytes = NULL;
+    int status = XGetWindowProperty(d, w, XInternAtom(d, "_NET_WM_STATE", False),
+        0, 0x1fffffff, False, XA_ATOM, &type, &format, &count, &remaining, &bytes);
+    if (status != Success) return 1;
+    Atom hidden = XInternAtom(d, "_NET_WM_STATE_HIDDEN", False);
+    int found = 0;
+    if (format == 32) for (unsigned long i = 0; i < count; i++)
+        if (((Atom *)bytes)[i] == hidden) { found = 1; break; }
+    if (bytes) XFree(bytes);
+    return found;
+}
+
+static void window_query_error(Display *d, xcb_generic_error_t *error) {
+    if (!error) return;
+    check_window_error(d, error->error_code);
+    free(error);
+}
+
+// Batch each level's geometry queries so unrelated windows cannot turn the
+// nominal 1 ms polling interval into a long series of server round trips.
+// Replies are still inspected front-to-back, with the original eligibility checks.
+static void tool_windows(Display *d, Window parent, const char *names, WindowSet *found, int large, const char *title_suffix) {
     Window root, up, *children = NULL;
     unsigned count = 0;
     if (!XQueryTree(d, parent, &root, &up, &children, &count)) return;
+    if (!count) { if (children) XFree(children); return; }
+    struct Queries {
+        xcb_get_window_attributes_cookie_t attributes;
+        xcb_get_geometry_cookie_t geometry;
+    } *queries = calloc(count, sizeof *queries);
+    if (!queries) fail("cannot allocate window queries");
+    // Xlib retains event ownership; XCB only batches requests on the same connection.
+    xcb_connection_t *connection = XGetXCBConnection(d);
+    for (unsigned i = count; i > 0; i--) {
+        queries[i - 1].attributes = xcb_get_window_attributes(connection, children[i - 1]);
+        queries[i - 1].geometry = xcb_get_geometry(connection, children[i - 1]);
+    }
+    xcb_flush(connection);
     while (count) {
         Window w = children[--count];
-        XWindowAttributes a;
-        if (!XGetWindowAttributes(d, w, &a) || a.map_state != IsViewable ||
-            a.class == InputOnly || a.width < 100 || a.height < 100) continue;
+        xcb_generic_error_t *attribute_error = NULL, *geometry_error = NULL;
+        xcb_get_window_attributes_reply_t *attributes = xcb_get_window_attributes_reply(connection, queries[count].attributes, &attribute_error);
+        xcb_get_geometry_reply_t *geometry = xcb_get_geometry_reply(connection, queries[count].geometry, &geometry_error);
+        window_query_error(d, attribute_error);
+        window_query_error(d, geometry_error);
+        int eligible = attributes && geometry && eligible_tool_window(
+            attributes->map_state, attributes->_class, geometry->width, geometry->height);
+        free(attributes);
+        free(geometry);
+        if (!eligible) continue;
         if (is_tool(owner_pid(d, w), names)) {
-            if (large && (long)a.width * a.height < (long)W * H / 2) continue;
+            // A candidate may have changed since its batched reply. Validate its
+            // current visibility and size before accepting the observation.
+            XWindowAttributes current;
+            if (!XGetWindowAttributes(d, w, &current) ||
+                !eligible_tool_window(current.map_state, current.class, current.width, current.height)) continue;
+            if (compositor_hidden(d, w)) continue;
+            if (large && (long)current.width * current.height < (long)W * H / 2) continue;
+            if (!title_matches(d, w, title_suffix)) continue;
             if (found->count == 256) fail("too many tool windows");
+            // Timestamp this candidate before scanning unrelated branches.
+            found->seen_ms[found->count] = now_ms();
             found->ids[found->count++] = w;
         } else {
-            tool_windows(d, w, names, found, large);
+            tool_windows(d, w, names, found, large, title_suffix);
         }
     }
-    if (children) XFree(children);
+    free(queries);
+    XFree(children);
 }
 
-static Window new_window(Display *d, Window root, const char *names, const WindowSet *old, int capture, const char *title_suffix) {
+static Window new_window(Display *d, Window root, const char *names, const WindowSet *old, int capture, const char *title_suffix, double *seen) {
     double deadline = now_ms() + (capture ? 5000 : 10000);
     do {
         WindowSet visible = {0};
-        tool_windows(d, root, names, &visible, capture);
+        tool_windows(d, root, names, &visible, capture, title_suffix);
         for (size_t i = 0; i < visible.count; i++) {
             Window w = visible.ids[i];
             if (contains(old, w)) continue;
-            if (title_suffix) {
-                XTextProperty title;
-                if (!XGetTextProperty(d, w, &title, XInternAtom(d, "_NET_WM_NAME", False)) || !title.value) continue;
-                size_t n = title.nitems, k = strlen(title_suffix);
-                int matches = title.format == 8 && n >= k && !memcmp(title.value + n - k, title_suffix, k);
-                XFree(title.value);
-                if (!matches) continue;
-            }
+            if (seen) *seen = visible.seen_ms[i];
             return w;
         }
         sleep_ms(1);
@@ -89,11 +161,7 @@ static Window root_frame(Display *d, Window root, Window client) {
 }
 
 static int transient_window_error(Display *d, XErrorEvent *e) {
-    if (e->error_code != BadWindow && e->error_code != BadDrawable) {
-        char reason[256];
-        XGetErrorText(d, e->error_code, reason, sizeof reason);
-        fail(reason);
-    }
+    check_window_error(d, e->error_code);
     return 0;
 }
 
@@ -151,13 +219,13 @@ static int editor_cmd(int argc, char **argv) {
         XFree(children);
         if (!count) fail("pattern is missing");
         WindowSet old = {0};
-        tool_windows(d, root, names, &old, 0);
+        tool_windows(d, root, names, &old, 0, NULL);
         if (command) {
             pid_t child = fork();
             if (child < 0) fail("cannot start tool");
             if (child == 0) { execl("/bin/sh", "sh", "-c", command, (char *)NULL); _exit(127); }
         } else press(d, keys);
-        Window capture = new_window(d, root, names, &old, 1, NULL);
+        Window capture = new_window(d, root, names, &old, 1, NULL, NULL);
         if (!capture) fail("no new capture window");
         sleep_ms(500);
         for (int i = 0; i <= 10; i++) {
@@ -173,7 +241,7 @@ static int editor_cmd(int argc, char **argv) {
             if (!i) XTestFakeButtonEvent(d, 1, True, CurrentTime);
             XFlush(d); sleep_ms(15);
         }
-        tool_windows(d, root, names, &old, 0);
+        tool_windows(d, root, names, &old, 0, NULL);
         double asked = now_ms();
         XTestFakeButtonEvent(d, 1, False, CurrentTime); XFlush(d);
         int overlay = !strcmp(action, "overlay");
@@ -189,7 +257,7 @@ static int editor_cmd(int argc, char **argv) {
             if (viewable(d, capture)) fail("selection confirmation did not close capture");
             // Shutter opens successive captures in the same preview window.
             WindowSet none = {0};
-            Window preview = new_window(d, root, names, &none, 0, opt(argc, argv, "preview-title-suffix", NULL));
+            Window preview = new_window(d, root, names, &none, 0, opt(argc, argv, "preview-title-suffix", NULL), NULL);
             if (!preview) fail("no capture preview");
             sleep_ms(400);
             Window focus;
@@ -197,7 +265,7 @@ static int editor_cmd(int argc, char **argv) {
             XSetInputFocus(d, preview, RevertToPointerRoot, CurrentTime);
             XGetInputFocus(d, &focus, &revert);
             if (focus <= PointerRoot || !is_tool(owner_pid(d, focus), names)) fail("preview lacks focus");
-            tool_windows(d, root, names, &old, 0);
+            tool_windows(d, root, names, &old, 0, NULL);
             asked = press(d, action + 8);
         } else if (!overlay && strcmp(action, "release")) {
             sleep_ms(400);
@@ -209,14 +277,18 @@ static int editor_cmd(int argc, char **argv) {
             }
             free(steps);
         }
-        Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL));
+        double shown;
+        Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL), &shown);
         if (!editor) fail("no editor window");
-        double shown = now_ms(), displayed = shown;
+        if (overlay) shown = now_ms();
+        double displayed = shown;
         const char *method = overlay ? "overlay" : "window";
         if (!overlay && present) {
+            // Keep the full presentation observation budget after discovery finishes.
+            double deadline = now_ms() + 250;
             XID subscription = XPresentSelectInput(d, editor, PresentCompleteNotifyMask);
             XFlush(d);
-            while (now_ms() - shown < 250) {
+            while (now_ms() < deadline) {
                 if (!XPending(d)) { sleep_ms(1); continue; }
                 XEvent e;
                 XNextEvent(d, &e);

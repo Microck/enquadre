@@ -76,13 +76,13 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --profile dist --locked
-      - run: cargo build --profile dist --locked --target ${{ matrix.target }}
+      - run: cargo test --profile dist-windows --locked
+      - run: cargo build --profile dist-windows --locked --target ${{ matrix.target }}
       - name: Installer and portable zip
         shell: pwsh
         run: |
           $prefix = "enquadre-$env:VERSION-windows-${{ matrix.arch }}"
-          $exe = (Resolve-Path target/${{ matrix.target }}/dist/Enquadre.exe).Path
+          $exe = (Resolve-Path target/${{ matrix.target }}/dist-windows/Enquadre.exe).Path
           New-Item -ItemType Directory dist, portable | Out-Null
           Copy-Item $exe portable/
           Copy-Item LICENSE portable/LICENSE.txt

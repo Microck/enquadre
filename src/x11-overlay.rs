@@ -222,7 +222,8 @@ pub fn capture(
     quick: QuickActions,
     last_for: impl FnOnce(&str) -> Option<Rect>,
     on_ready: impl FnOnce(),
-) -> Result<(Outcome, (i32, i32), String), Error> {
+    mut on_selection: impl FnMut(&image::RgbaImage, Rect, (i32, i32)),
+) -> Result<(Outcome, (i32, i32), String, u32), Error> {
     use x11rb::protocol::randr::ConnectionExt as _;
     let (c, index) = x11rb::connect(None)?;
     let root = c.setup().roots[index].root;
@@ -261,9 +262,9 @@ pub fn capture(
     );
     sel.instant = quick.any();
     let overlay = Overlay { scale, quick, sel, buttons: Buttons::saved() };
-    let outcome = select(&buffers, overlay, on_ready)?;
     let anchor = ((origin.0 as f32 / scale) as i32, (origin.1 as f32 / scale) as i32);
-    Ok((outcome, anchor, name))
+    let (outcome, input_time) = select(&buffers, overlay, on_ready, |image, region| on_selection(image, region, anchor))?;
+    Ok((outcome, anchor, name, input_time))
 }
 
 /// EWMH orders clients bottom to top. Translate their bare client coordinates to the
@@ -454,7 +455,10 @@ fn freeze(
     Ok(buffers)
 }
 
-fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) -> Result<Outcome, Error> {
+fn select(
+    buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce(),
+    mut on_selection: impl FnMut(&image::RgbaImage, Rect),
+) -> Result<(Outcome, u32), Error> {
     let c = buffers.c;
     let min = c.setup().min_keycode;
     let keys = c.get_keyboard_mapping(min, c.setup().max_keycode - min + 1)?.reply()?;
@@ -471,17 +475,18 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
     c.flush()?;
     on_ready();
     let mut response = Response::Ignored;
+    let mut input_time = 0;
     let mut pending = None;
     let mut crop: Option<(Rect, image::RgbaImage)> = None;
     loop {
         match response {
-            Response::Cancel => return Ok(Outcome::Cancel),
+            Response::Cancel => return Ok((Outcome::Cancel, input_time)),
             Response::PickColor((px, py)) => {
                 let x = px.clamp(0, i32::from(buffers.width) - 1);
                 let y = py.clamp(0, i32::from(buffers.height) - 1);
                 let pixel = read_pixels(c, buffers.argb, [x, y, x + 1, y + 1])?;
                 let [r, g, b, _] = pixel.get_pixel(0, 0).0;
-                return Ok(Outcome::Color(chrome::format_hex([r, g, b])));
+                return Ok((Outcome::Color(chrome::format_hex([r, g, b])), input_time));
             }
             Response::Quick | Response::Done(_) => {
                 crate::trace("selection-finished");
@@ -496,12 +501,12 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
                     }
                 };
                 crate::trace("crop-finished");
-                return Ok(match response {
+                return Ok((match response {
                     Response::Done(Action::Copy) => Outcome::Copy(image, r),
                     Response::Done(Action::Save) => Outcome::Save(image, r),
                     Response::Done(Action::Edit) => Outcome::Edit(image, r),
                     _ => Outcome::Quick(image, r, overlay.quick),
-                });
+                }, input_time));
             }
             Response::Cursor | Response::Redraw => {
                 let timer = crate::debug::start_frame();
@@ -515,6 +520,7 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
                         let read_span = crate::debug::span("x11.read_pixels");
                         let image = read_pixels(c, buffers.argb, rect)?;
                         read_span.finish_with(|| format!("{}x{} preread=true", image.width(), image.height()));
+                        on_selection(&image, rect);
                         crop = Some((rect, image));
                     }
                 } else {
@@ -537,6 +543,13 @@ fn select(buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce()) ->
                     break;
                 }
             }
+        }
+        // Preserve the server timestamp of the input that confirms Edit across the
+        // process handoff, so the window manager can apply its normal focus policy.
+        match &event {
+            Event::ButtonPress(e) | Event::ButtonRelease(e) => input_time = e.time,
+            Event::KeyPress(e) | Event::KeyRelease(e) => input_time = e.time,
+            _ => {}
         }
         response = match event {
             Event::Expose(e) if e.count == 0 => {
@@ -640,7 +653,7 @@ mod tests {
         let mut sel = Selector::new((160, 120), vec![[0, 0, 160, 120]], None, 3);
         sel.instant = true;
         let overlay = Overlay { scale: 1., quick: QuickActions { copy: true, save: false }, sel, buttons: Buttons::Labeled };
-        assert!(matches!(select(&buffers, overlay, || {})?, Outcome::Cancel));
+        assert!(matches!(select(&buffers, overlay, || {}, |_, _| {})?.0, Outcome::Cancel));
         Ok(())
     }
 }

@@ -15,7 +15,7 @@ OSMATES="${OSMATES:-$HOME/.local/bin/osmates}"
 MAC_VM="enquadre-macos"
 LINUX_VM="enquadre-linux"
 MAC_OBSERVER_SHA="034a02068a70926836efe184e049fdbe2834605b4877dbac3195cd80ad200018"
-LINUX_OBSERVER_SHA="b8b2d95aefb5f4f8d26ff94eb0784517400ffeb1414e448346030135838e1d02"
+LINUX_OBSERVER_SHA="af32f8170e6dd9efc0565b3a7752d99f00246389d90ea5a4326af6d2baa79a41"
 
 mkdir -p "$OUTPUT_DIR"
 RUN_ID="$(date -u +%Y%m%d-%H%M%S)-$$"
@@ -31,6 +31,25 @@ assert_no_running_vms() {
     printf '%s\n' "$list" >&2
     exit 1
   fi
+}
+
+# The guest agent can answer before the signed-in desktop helper is ready.
+wait_for_desktop() {
+  python3 - "$OSMATES" "$1" <<'PY'
+import subprocess, sys, time
+command = [sys.argv[1], "vm", "exec", sys.argv[2], "--user", "microck", "--desktop", "--timeout", "5", "--", "/usr/bin/true"]
+last_error = "No desktop response"
+for _ in range(30):
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+        if result.returncode == 0:
+            sys.exit(0)
+        last_error = result.stderr.strip()
+    except subprocess.TimeoutExpired:
+        last_error = "Desktop readiness request timed out"
+    time.sleep(2)
+raise SystemExit(f"Desktop session for {sys.argv[2]} did not become ready: {last_error}")
+PY
 }
 
 STAGE_START="$(ts)"
@@ -94,10 +113,7 @@ cleanup_mac() {
 trap cleanup_mac EXIT
 
 "$OSMATES" vm start "$MAC_VM"
-for _ in $(seq 1 20); do
-  if "$OSMATES" vm exec "$MAC_VM" --user microck -- /usr/bin/true 2>/dev/null; then break; fi
-  sleep 3
-done
+wait_for_desktop "$MAC_VM"
 
 "$OSMATES" vm exec "$MAC_VM" --user microck -- mkdir -p "$MAC_STAGE"
 "$OSMATES" vm copy "$MAC_DMG" "$MAC_VM:$MAC_STAGE/$MAC_PKG_FILE" --owner microck
@@ -186,10 +202,7 @@ cleanup_linux() {
 trap cleanup_linux EXIT
 
 "$OSMATES" vm start "$LINUX_VM"
-for _ in $(seq 1 20); do
-  if "$OSMATES" vm exec "$LINUX_VM" --desktop -- /usr/bin/test -n ready 2>/dev/null; then break; fi
-  sleep 3
-done
+wait_for_desktop "$LINUX_VM"
 
 "$OSMATES" vm exec "$LINUX_VM" --user microck -- mkdir -p "$LINUX_STAGE"
 "$OSMATES" vm copy "$LINUX_TAR" "$LINUX_VM:$LINUX_STAGE/$LINUX_PKG_FILE" --owner microck

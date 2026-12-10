@@ -15,7 +15,7 @@ use overlay::*;
 use shortcut::*;
 use tray::*;
 
-use crate::{chrome::{self, Action}, protocol::Rect, selector::{Key, Mods, Response, Selector}, editor_ui, pixels, protocol::Handoff, render::Format, settings};
+use crate::{chrome::{self, Action}, protocol::Rect, selector::{Key, Mods, Response, Selector}, editor_ui, pixels, protocol::{EditorInput, Handoff}, render::Format, settings};
 use image::RgbaImage;
 use std::{
     cell::RefCell,
@@ -184,21 +184,12 @@ unsafe fn window(kind: usize, title: PCWSTR, style: u32, ex: u32, bounds: RECT) 
 
 unsafe fn activate(hwnd: HWND) {
     unsafe {
-        if SetForegroundWindow(hwnd) == 0 {
-            let foreground = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
-            let owner = GetWindowThreadProcessId(hwnd, null_mut());
-            let current = windows_sys::Win32::System::Threading::GetCurrentThreadId();
-            let attached = foreground != 0
-                && current != foreground
-                && owner == current
-                && windows_sys::Win32::System::Threading::AttachThreadInput(current, foreground, 1)
-                    != 0;
-            BringWindowToTop(hwnd);
-            SetForegroundWindow(hwnd);
-            if attached {
-                windows_sys::Win32::System::Threading::AttachThreadInput(current, foreground, 0);
-            }
-        }
+        let activation = crate::debug::span("win.activate");
+        // Keep input queues separate: an unresponsive foreground app must not block this UI.
+        let requested = SetForegroundWindow(hwnd);
+        activation.finish_with(|| format!(
+            "hwnd={} requested={requested} foreground={}", hwnd as usize, GetForegroundWindow() as usize,
+        ));
     }
 }
 
@@ -571,6 +562,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         } else {
             match msg {
                 WM_ERASEBKGND => return 1,
+                WM_ACTIVATEAPP if kind == OVERLAY => {
+                    capture_activation(hwnd, wp != 0);
+                    return 0;
+                }
                 WM_SIZE => repaint(hwnd),
                 WM_DISPLAYCHANGE if kind == OVERLAY => {
                     if APP.with(|app| app.borrow().window == hwnd) {
@@ -654,9 +649,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 fn paint(hwnd: HWND, kind: usize) {
     let timer = crate::debug::start_frame();
     unsafe {
+        let mut area = RECT::default();
+        // The backing bitmap needs the invalidated bounds even when BeginPaint clips them away.
+        if kind == OVERLAY {
+            GetUpdateRect(hwnd, &mut area, 0);
+        }
         let mut ps = PAINTSTRUCT::default();
         BeginPaint(hwnd, &mut ps);
-        let area = ps.rcPaint;
         if kind == OVERLAY && area.left < area.right && area.top < area.bottom {
             let frame = APP.with(|app| {
                 let mut app = app.borrow_mut();
@@ -754,7 +753,7 @@ pub fn run(launch: Launch) {
                 anchor: (anchor.x, anchor.y),
                 previous: 0,
             }));
-            let _ = sender.try_send(EditorInput::Show);
+            let _ = sender.try_send(EditorInput::Show(0));
             run_editor(receiver, false);
         }
     }

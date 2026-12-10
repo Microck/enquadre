@@ -288,6 +288,15 @@ pub fn format_hex([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
+/// A visible activation prompt while Windows keeps keyboard focus in another app.
+#[cfg(windows)]
+pub fn activation_prompt(scale: f32) -> Sprite {
+    let (path, advance) = ACTIVATE_CAPTURE;
+    let width = advance + 24.;
+    let body = format!(r#"<path transform="translate(12 22)" fill="{TEXT}" d="{path}"/>"#);
+    sprite(&panel(width, 34., 7., false, &body), width, 34., scale, 0.)
+}
+
 /// The "W × H" badge shown above a selection or snapped window.
 pub fn badge(scale: f32, text: &str) -> Sprite {
     let size = 12.;

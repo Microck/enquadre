@@ -22,7 +22,7 @@
 // time, without the desktop's shortcut launcher (Cinnamon's takes ~160 ms on its own).
 //   linux-latency mem --procs flameshot[,more] [--samples 12] [--interval 5] --out f
 //
-// Build: cc -O2 -o linux-latency linux-latency.c -lX11 -lXext -lXtst -lXRes -lXpresent -lpthread
+// Build: cc -O2 -o linux-latency linux-latency.c -lX11 -lX11-xcb -lxcb -lXext -lXtst -lXRes -lXpresent -lpthread
 // (needs a 24/32-bit TrueColor display, the usual case.)
 
 #include <X11/Xatom.h>

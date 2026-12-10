@@ -19,6 +19,7 @@ pub(super) struct Overlay {
     /// What finishing the selection does at once (with `sel.instant`).
     pub(super) quick: settings::QuickActions,
     pub(super) paint_stats: crate::debug::FrameStats,
+    focus_prompt: Option<(Point, chrome::Sprite)>,
 }
 
 /// Size-optimized builds do not vectorize this full-screen loop. SSE2 is baseline on x64.
@@ -71,6 +72,37 @@ fn dim_row(original: &[u8], dimmed: &mut [u8]) {
     }
 }
 
+fn paint_background(original: &[u8], pixels: &mut [u8], stride: usize, area: RECT, clear: RECT) {
+    let left = area.left as usize * 4;
+    let right = area.right as usize * 4;
+    let contiguous_clear = clear.left == 0 && clear.right as usize * 4 == stride;
+    if contiguous_clear {
+        // Full-width rows form one span. A single copy lets the runtime stream large images
+        // instead of selecting its small-copy path separately for every row.
+        let span = clear.top as usize * stride..clear.bottom as usize * stride;
+        pixels[span.clone()].copy_from_slice(&original[span]);
+    }
+    for y in area.top..area.bottom {
+        let is_clear = y >= clear.top && y < clear.bottom;
+        if contiguous_clear && is_clear {
+            continue;
+        }
+        let start = y as usize * stride;
+        let row = start + left..start + right;
+        let original_row = &original[row.clone()];
+        let output_row = &mut pixels[row];
+        if is_clear {
+            let clear_left = clear.left as usize * 4 - left;
+            let clear_right = clear.right as usize * 4 - left;
+            dim_row(&original_row[..clear_left], &mut output_row[..clear_left]);
+            output_row[clear_left..clear_right].copy_from_slice(&original_row[clear_left..clear_right]);
+            dim_row(&original_row[clear_right..], &mut output_row[clear_right..]);
+        } else {
+            dim_row(original_row, output_row);
+        }
+    }
+}
+
 impl Overlay {
     pub(super) fn new(desktop: RECT, original: pixels::Screenshot, targets: Vec<RECT>, last: Option<RECT>, slop: i32, saved: &settings::Settings) -> Option<Self> {
         let size = (desktop.right - desktop.left, desktop.bottom - desktop.top);
@@ -86,6 +118,7 @@ impl Overlay {
             buttons,
             quick: settings::QuickActions::default(),
             paint_stats: crate::debug::FrameStats::new("win.paint"),
+            focus_prompt: None,
         })
     }
 
@@ -98,33 +131,19 @@ impl Overlay {
         if !self.sel.selected && self.sel.loupe {
             paint_loupe(self.frame.dc, self);
         }
+        if let Some((at, prompt)) = &self.focus_prompt {
+            pixels::blend(self.frame.dc, at.0, at.1, prompt);
+        }
     }
 
     fn draw_background(&mut self, area: RECT, live: Option<RECT>) {
         let _span = crate::debug::span("win.draw_background");
         let stride = self.width() as usize * 4;
-        let left = area.left as usize * 4;
-        let right = area.right as usize * 4;
         let mut clear = RECT::default();
         if let Some(live) = live {
             unsafe { IntersectRect(&mut clear, &area, &live) };
         }
-        let pixels = self.frame.pixels_mut();
-        for y in area.top..area.bottom {
-            let start = y as usize * stride;
-            let row = start + left..start + right;
-            let original_row = &self.original[row.clone()];
-            let output_row = &mut pixels[row];
-            if y >= clear.top && y < clear.bottom {
-                let clear_left = clear.left as usize * 4 - left;
-                let clear_right = clear.right as usize * 4 - left;
-                dim_row(&original_row[..clear_left], &mut output_row[..clear_left]);
-                output_row[clear_left..clear_right].copy_from_slice(&original_row[clear_left..clear_right]);
-                dim_row(&original_row[clear_right..], &mut output_row[clear_right..]);
-            } else {
-                dim_row(original_row, output_row);
-            }
-        }
+        paint_background(&self.original, self.frame.pixels_mut(), stride, area, clear);
     }
 
     /// The display scale of the monitor under `p` (overlay coordinates). The capture screen
@@ -249,6 +268,11 @@ pub(super) fn prepare_overlay_window() {
             rect(0, 0, 1, 1),
         )
     };
+    if !hwnd.is_null() {
+        // Selection uses shortcuts, not text composition. Keep IME activation out of
+        // this window's focus path without changing editor or settings input contexts.
+        unsafe { windows_sys::Win32::UI::Input::Ime::ImmAssociateContext(hwnd, null_mut()) };
+    }
     APP.with(|app| app.borrow_mut().hidden_overlay = hwnd);
 }
 
@@ -407,12 +431,21 @@ pub(super) fn capture(quick: settings::QuickActions) {
         app.previous = previous;
         app.overlay = Some(overlay);
     });
-    let shown = {
-        let _show_span = crate::debug::span("win.show_overlay");
+    unsafe { ValidateRect(hwnd, null()); }
+    let (shown, focused) = {
+        let show_span = crate::debug::span("win.show_overlay");
         unsafe {
-            // Submit the complete frame before Win32 negotiates a foreground-window change.
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE) != 0
+            let shown = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) != 0;
+            if shown {
+                SetForegroundWindow(hwnd);
+            }
+            let focused = GetForegroundWindow() == hwnd;
+            show_span.finish_with(|| format!(
+                "hwnd={} shown={shown} focused={focused} foreground={}",
+                hwnd as usize, GetForegroundWindow() as usize,
+            ));
+            (shown, focused)
         }
     };
     if !shown {
@@ -420,15 +453,36 @@ pub(super) fn capture(quick: settings::QuickActions) {
         alert(null_mut(), "Could not open the selection overlay.");
         return;
     }
+    if !focused {
+        capture_activation(hwnd, false);
+        crate::debug::mark("win.capture_focus_denied");
+    }
     crate::trace("window-shown");
-    {
-        let _focus_span = crate::debug::span("win.focus_overlay");
-        unsafe {
-            ValidateRect(hwnd, null());
-            if GetForegroundWindow() != hwnd {
-                activate(hwnd);
-            }
+}
+
+pub(super) fn capture_activation(hwnd: HWND, active: bool) {
+    let dirty = APP.with(|app| {
+        let mut app = app.borrow_mut();
+        if app.window != hwnd { return None; }
+        let overlay = app.overlay.as_mut()?;
+        if active {
+            return overlay.focus_prompt.take().map(|(at, prompt)| {
+                rect(at.0, at.1, prompt.width as i32, prompt.height as i32)
+            });
         }
+        if overlay.focus_prompt.is_some() { return None; }
+        let at = Point(overlay.sel.cursor.0, overlay.sel.cursor.1);
+        let work = monitor_work_area(overlay.screen_at(at)).unwrap_or(overlay.desktop);
+        let scale = overlay.scale_at(at);
+        let prompt = chrome::activation_prompt(scale);
+        let x = work.left - overlay.desktop.left + ((work.right - work.left - prompt.width as i32) / 2).max(0);
+        let y = work.top - overlay.desktop.top + (24. * scale).round() as i32;
+        let dirty = rect(x, y, prompt.width as i32, prompt.height as i32);
+        overlay.focus_prompt = Some((Point(x, y), prompt));
+        Some(dirty)
+    });
+    if let Some(dirty) = dirty {
+        unsafe { InvalidateRect(hwnd, &dirty, 0); }
     }
 }
 
@@ -732,6 +786,12 @@ pub(super) fn paint_loupe(dc: HDC, overlay: &Overlay) {
 }
 
 pub(super) fn pointer(hwnd: HWND, phase: u32, p: Point) {
+    let button_down = matches!(phase, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
+    // Windows can activate this thread before granting foreground ownership, with no
+    // second activation message when the user clicks. Confirm ownership on that input.
+    if button_down && unsafe { GetForegroundWindow() == hwnd } {
+        capture_activation(hwnd, true);
+    }
     let event = APP.with(|app| {
         let mut app = app.borrow_mut();
         let overlay = app.overlay.as_mut()?;
@@ -749,7 +809,7 @@ pub(super) fn pointer(hwnd: HWND, phase: u32, p: Point) {
     });
     if let Some((response, before, captured)) = event {
         unsafe {
-            if matches!(phase, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && captured {
+            if button_down && captured {
                 SetCapture(hwnd);
             }
             if matches!(phase, WM_LBUTTONUP | WM_RBUTTONUP) && !captured && GetCapture() == hwnd {
@@ -863,6 +923,42 @@ pub(super) fn overlay_key(hwnd: HWND, key: u32) {
             refresh_capture_settings();
         }
         respond(hwnd, response, before);
+    }
+}
+
+#[test]
+fn background_copy_preserves_pixels_and_dirty_bounds() {
+    let (width, height) = (19, 11);
+    let original: Vec<_> = (0..width * height * 4).map(|i| (i * 13 % 251) as u8).collect();
+    let full = rect(0, 0, width, height);
+    let cases = [
+        (full, full),
+        (full, rect(0, 3, width, 5)),
+        (full, rect(2, 1, 13, 7)),
+        (full, RECT::default()),
+        (rect(0, 2, width, 7), rect(0, 4, width, 3)),
+        (rect(3, 2, 9, 6), rect(3, 2, 9, 6)),
+        (rect(3, 2, 9, 6), rect(5, 3, 4, 3)),
+        (rect(3, 2, 9, 6), RECT::default()),
+    ];
+    for (area, clear) in cases {
+        let mut pixels = vec![253; original.len()];
+        paint_background(&original, &mut pixels, width as usize * 4, area, clear);
+        for y in 0..height {
+            for x in 0..width {
+                for channel in 0..4 {
+                    let at = ((y * width + x) * 4 + channel) as usize;
+                    let expected = if x < area.left || x >= area.right || y < area.top || y >= area.bottom {
+                        253
+                    } else if x >= clear.left && x < clear.right && y >= clear.top && y < clear.bottom {
+                        original[at]
+                    } else {
+                        (u16::from(original[at]) * 230 / 255) as u8
+                    };
+                    assert_eq!(pixels[at], expected, "pixel {x},{y} channel {channel}");
+                }
+            }
+        }
     }
 }
 

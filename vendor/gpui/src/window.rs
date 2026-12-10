@@ -1209,6 +1209,8 @@ impl Window {
 
         if show {
             platform_window.map_window()?;
+        } else {
+            platform_window.prepare_hidden()?;
         }
 
         Ok(Window {
@@ -1701,9 +1703,10 @@ impl Window {
         self.platform_window.resize(size);
     }
 
-    /// Positions and reveals an existing hidden window on platforms that support placement.
-    pub fn show_at(&mut self, bounds: Bounds<Pixels>) -> Result<()> {
-        self.platform_window.show_at(bounds)
+    /// Positions, reveals and activates a hidden window using its triggering X11 input time.
+    /// A zero timestamp means the caller has no X11 input event.
+    pub fn show_at(&mut self, bounds: Bounds<Pixels>, input_time: u32) -> Result<()> {
+        self.platform_window.show_at(bounds, input_time)
     }
 
     /// Returns whether or not the window is currently fullscreen

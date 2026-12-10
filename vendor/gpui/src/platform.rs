@@ -549,10 +549,14 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         Decorations::Server
     }
     fn set_app_id(&mut self, _app_id: &str) {}
+    /// Prepare a hidden window without displaying it or taking keyboard focus.
+    fn prepare_hidden(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
     fn map_window(&mut self) -> anyhow::Result<()> {
         Ok(())
     }
-    fn show_at(&mut self, _bounds: Bounds<Pixels>) -> anyhow::Result<()> {
+    fn show_at(&mut self, _bounds: Bounds<Pixels>, _input_time: u32) -> anyhow::Result<()> {
         anyhow::bail!("this platform cannot position and reveal a hidden window")
     }
     fn window_controls(&self) -> WindowControls {
