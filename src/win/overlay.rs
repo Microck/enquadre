@@ -447,6 +447,7 @@ pub(super) fn capture(quick: settings::QuickActions) {
 }
 
 pub(super) fn capture_activation(hwnd: HWND, active: bool) {
+    let span = crate::debug::span("win.capture_activation");
     let dirty = APP.with(|app| {
         let mut app = app.borrow_mut();
         if app.window != hwnd { return None; }
@@ -470,6 +471,11 @@ pub(super) fn capture_activation(hwnd: HWND, active: bool) {
     if let Some(dirty) = dirty {
         unsafe { InvalidateRect(hwnd, &dirty, 0); }
     }
+    span.finish_with(|| format!(
+        "hwnd={} active={active} foreground={} dirty={:?}",
+        hwnd as usize, unsafe { GetForegroundWindow() } as usize,
+        dirty.map(|r| (r.left, r.top, r.right, r.bottom)),
+    ));
 }
 
 /// Visible top-level windows front to back, then the monitors, as overlay-relative rects. Taken
