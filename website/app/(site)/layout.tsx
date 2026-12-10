@@ -1,4 +1,5 @@
 import './site.css';
+import { PLATFORM_HEADLINE_STATS } from '@/lib/site/data';
 import { Inter } from 'next/font/google';
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
@@ -23,13 +24,13 @@ export const metadata: Metadata = {
     template: '%s | enquadre',
   },
   description:
-    'Enquadre is a free, offline screenshot tool for Windows, macOS, and Linux. It opens in 46.1 ms, idles at 1.4 MiB on Windows, and stays simple without cloud suites or bloat.',
+    `Enquadre is a free, offline screenshot tool for Windows, macOS, and Linux. It opens in ${PLATFORM_HEADLINE_STATS.windows.capture}, idles at ${PLATFORM_HEADLINE_STATS.windows.idle} on Windows, and stays simple without cloud suites or bloat.`,
   openGraph: {
     type: 'website',
     siteName: 'enquadre',
     title: 'enquadre: fast, bloat-free screenshot tool for Windows, macOS, and Linux',
     description:
-      'Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in 46.1 ms, idles at 1.4 MiB on Windows, and runs natively on macOS and Linux.',
+      `Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in ${PLATFORM_HEADLINE_STATS.windows.capture}, idles at ${PLATFORM_HEADLINE_STATS.windows.idle} on Windows, and runs natively on macOS and Linux.`,
     images: [
       {
         url: '/opengraph-image.png',
@@ -43,7 +44,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'enquadre: fast, bloat-free screenshot tool for Windows, macOS, and Linux',
     description:
-      'Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in 46.1 ms, idles at 1.4 MiB on Windows, and runs natively on macOS and Linux.',
+      `Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in ${PLATFORM_HEADLINE_STATS.windows.capture}, idles at ${PLATFORM_HEADLINE_STATS.windows.idle} on Windows, and runs natively on macOS and Linux.`,
     images: ['/opengraph-image.png'],
   },
   icons: {

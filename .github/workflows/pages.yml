@@ -34,6 +34,10 @@ jobs:
           cache-dependency-path: website/package-lock.json
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - run: npm ci
+      - name: Load qualified release benchmarks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/sync-benchmarks.py
       - run: npm run typecheck
       - run: npm run build
       # Release manifest read by the app's update check and in-place updater (src/update/mod.rs,
@@ -47,7 +51,7 @@ jobs:
           import json, os, subprocess
 
           repo = os.environ["GITHUB_REPOSITORY"]
-          raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/latest"], text=True)
+          raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/{os.environ['BENCHMARK_RELEASE_ID']}"], text=True)
           release = json.loads(raw)
           out = {
               "tag_name": release["tag_name"],

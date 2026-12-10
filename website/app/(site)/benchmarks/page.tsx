@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { BenchmarkTables, SpeedRace } from '@/components/site/BenchmarksClient';
 import { RelatedLinks } from '@/components/site/SitePrimitives';
-import { REPO_URL } from '@/lib/site/data';
+import { REPO_URL, BENCHMARK_SOURCE } from '@/lib/site/data';
 
 export const metadata: Metadata = {
   title: { absolute: 'Benchmarks: enquadre vs. 12 screenshot tools' },
@@ -42,10 +42,10 @@ export default function BenchmarksPage() {
             bench/
           </a>{' '}
           (see the{' '}
-          <a href={`${REPO_URL}/tree/main/bench/release-016`} target="_blank" rel="noopener noreferrer">
-            0.1.16 run record
+          <a href={`${REPO_URL}/releases/download/v${BENCHMARK_SOURCE.version}/benchmark-results.json`} target="_blank" rel="noopener noreferrer">
+            qualified release results
           </a>{' '}
-          for tested builds, hashes, and raw samples).
+          for tested source and benchmark environments).
         </p>
       </section>
 

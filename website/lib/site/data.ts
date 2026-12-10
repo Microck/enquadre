@@ -1,4 +1,7 @@
-export const VERSION = '0.1.16';
+import benchmarkResults from './benchmark-results.json';
+
+export const VERSION = benchmarkResults.version;
+export const BENCHMARK_SOURCE = benchmarkResults;
 
 export type PlatformKey = 'windows' | 'macos' | 'linux';
 
@@ -10,33 +13,70 @@ export interface PlatformHeadlineStat {
   tagline: string;
 }
 
-// Verified figures from docs/COPY.md, scoped to each measured build and OS.
-export const PLATFORM_HEADLINE_STATS: Record<PlatformKey, PlatformHeadlineStat> = {
-  windows: {
-    id: 'windows',
-    label: 'Windows',
-    capture: '46.1 ms',
-    idle: '1.4 MiB',
-    tagline:
-      'Opens in 46.1 ms and idles at 1.4 MiB on Windows, with native offline builds for macOS and Linux.',
-  },
-  macos: {
-    id: 'macos',
-    label: 'macOS',
-    capture: '45.8 ms',
-    idle: '11.4 MiB',
-    tagline:
-      'Opens in 45.8 ms and idles at 11.4 MiB on macOS, with native offline builds for Windows and Linux.',
-  },
-  linux: {
-    id: 'linux',
-    label: 'Linux',
-    capture: '47.2 ms',
-    idle: '6.7 MiB',
-    tagline:
-      'Opens in 47.2 ms and idles at 6.7 MiB on Linux, with native offline builds for Windows and macOS.',
-  },
-};
+export const PLATFORM_HEADLINE_STATS = Object.fromEntries(
+  (['windows', 'macos', 'linux'] as const).map((id) => {
+    const label = { windows: 'Windows', macos: 'macOS', linux: 'Linux' }[id];
+    const metrics = benchmarkResults.platforms[id].metrics;
+    const capture = `${metrics.warm_ms.toFixed(1)} ms`;
+    const idle = `${metrics.idle_mib.toFixed(1)} MiB`;
+    return [id, { id, label, capture, idle,
+      tagline: `Opens in ${capture} and idles at ${idle} on ${label}, with native offline builds for Windows, macOS and Linux.` }];
+  }),
+) as Record<PlatformKey, PlatformHeadlineStat>;
+
+// These unchanged competitor rows belong to these published comparison setups.
+const PUBLISHED_COMPARISONS = {
+  "windows": "34ae9715f14712b11ad276cb63419a2278fc1ced8f99d9b4f4f9132b3c93f44b",
+  "macos": "b7955b7f8a4a6d4eea99c73a2ff7a620fc0afbb3bb262c9353832ae8e0d0d230"
+} as const;
+
+function measuredRow<T extends { tool: string; version: string; isEnquadre?: boolean }>(row: T, platform: PlatformKey): T {
+  const results = benchmarkResults.platforms[platform];
+  const refreshCompetitors = platform === 'linux' || results.comparison_id !== PUBLISHED_COMPARISONS[platform];
+  const tool = row.tool === 'ShareX' && row.version.startsWith('21.') ? 'ShareX 21' : row.tool;
+  const metrics: Record<string, number> | undefined = row.isEnquadre
+    ? results.metrics
+    : refreshCompetitors
+      ? (results.competitors as Record<string, Record<string, number>>)[tool]
+      : undefined;
+  if (!metrics) {
+    if (row.isEnquadre || refreshCompetitors) throw new Error(`Missing qualified result for ${platform}/${tool}`);
+    return row;
+  }
+  return { ...row,
+    version: row.isEnquadre ? benchmarkResults.version : (results.competitor_versions as Record<string, string>)[tool],
+    ...measurementFields(metrics, platform),
+  };
+}
+
+function measuredRows<T extends { tool: string; version: string; isEnquadre?: boolean }>(rows: T[], platform: PlatformKey): T[] {
+  const keys = rows.filter((row) => !row.isEnquadre).map((row) =>
+    row.tool === 'ShareX' && row.version.startsWith('21.') ? 'ShareX 21' : row.tool);
+  const expected = Object.keys(benchmarkResults.platforms[platform].competitors);
+  if (new Set(keys).size !== expected.length || keys.some((key) => !expected.includes(key))) {
+    throw new Error(`Qualified ${platform} roster differs from the website`);
+  }
+  return rows.map((row) => measuredRow(row, platform));
+}
+
+function measurementFields(metrics: Record<string, number>, platform: PlatformKey) {
+  const value = (key: string) => metrics[key] ?? null;
+  const label = (key: string, unit: string) => metrics[key] == null ? '-' : `${metrics[key].toFixed(1)} ${unit}`;
+  const diskDivisor = platform === 'windows' ? 1024 ** 2 : 1_000_000;
+  return {
+    captureMs: metrics.warm_ms, captureLabel: label('warm_ms', 'ms'),
+    firstPressMs: metrics.first_ms, firstPressLabel: label('first_ms', 'ms'),
+    idleMb: value('idle_mib'), idleLabel: label('idle_mib', 'MiB'),
+    firstEditorMs: value('first_editor_ms'),
+    editorOpenMs: value('editor_ms'), editorOpenLabel: label('editor_ms', 'ms'),
+    editingMb: value('editing_mib'), editingLabel: label('editing_mib', 'MiB'),
+    afterCloseMb: value('after_close_mib'), afterCloseLabel: label('after_close_mib', 'MiB'),
+    downloadMb: metrics.download_bytes / 1_000_000,
+    downloadLabel: `${(metrics.download_bytes / 1_000_000).toFixed(2)} MB`,
+    diskMb: metrics.installed_bytes / diskDivisor,
+    diskLabel: `${(metrics.installed_bytes / diskDivisor).toFixed(2)} ${platform === 'windows' ? 'MiB' : 'MB'}`,
+  };
+}
 
 export function detectVisitorPlatform(): PlatformKey {
   if (typeof navigator === 'undefined') return 'windows';
@@ -197,29 +237,14 @@ export interface WindowsBenchRow {
   diskLabel: string;
 }
 
-export const WINDOWS_BENCH: WindowsBenchRow[] = [
+export const WINDOWS_BENCH: WindowsBenchRow[] = measuredRows([
   {
+    ...measurementFields(benchmarkResults.platforms.windows.metrics, 'windows'),
     tool: 'enquadre',
-    version: '0.1.16',
+    version: benchmarkResults.version,
     logo: '/enquadre-icon.png',
     isEnquadre: true,
     featured: true,
-    captureMs: 46.05,
-    captureLabel: '46.1 ms',
-    firstPressMs: 45.0,
-    firstPressLabel: '45.0 ms',
-    idleMb: 1.367,
-    idleLabel: '1.4 MiB',
-    editorOpenMs: 34.35,
-    editorOpenLabel: '34.4 ms',
-    editingMb: 10.3,
-    editingLabel: '10.3 MiB',
-    afterCloseMb: 1.7,
-    afterCloseLabel: '1.7 MiB',
-    downloadMb: 1.946736,
-    downloadLabel: '1.95 MB',
-    diskMb: 3.924622536,
-    diskLabel: '3.92 MiB',
   },
   {
     tool: 'Snipaste',
@@ -479,7 +504,7 @@ export const WINDOWS_BENCH: WindowsBenchRow[] = [
     diskMb: 189.554307938,
     diskLabel: '190 MiB',
   },
-];
+], 'windows');
 
 export interface UnixEditorMetrics {
   firstEditorMs: number | null;
@@ -507,26 +532,13 @@ export interface MacBenchRow extends UnixEditorMetrics {
   priceLabel: string;
 }
 
-export const MAC_BENCH: MacBenchRow[] = [
+export const MAC_BENCH: MacBenchRow[] = measuredRows([
   {
+    ...measurementFields(benchmarkResults.platforms.macos.metrics, 'macos'),
     tool: 'enquadre',
-    firstEditorMs: 66.6,
-    editorOpenMs: 58.5,
-    editingMb: 57.9,
-    afterCloseMb: 16.6,
-    version: '0.1.16',
+    version: benchmarkResults.version,
     logo: '/enquadre-icon.png',
     isEnquadre: true,
-    captureMs: 45.8,
-    captureLabel: '45.8 ms',
-    firstPressMs: 73.2,
-    firstPressLabel: '73.2 ms',
-    idleMb: 11.4,
-    idleLabel: '11.4 MiB',
-    downloadMb: 2.04586,
-    downloadLabel: '2.05 MB',
-    diskMb: 4.059263,
-    diskLabel: '4.06 MB',
     priceUsd: 0,
     priceLabel: 'Free',
   },
@@ -572,7 +584,7 @@ export const MAC_BENCH: MacBenchRow[] = [
     priceUsd: 12,
     priceLabel: '$12',
   },
-];
+], 'macos');
 
 export interface LinuxBenchRow extends UnixEditorMetrics {
   tool: string;
@@ -591,104 +603,39 @@ export interface LinuxBenchRow extends UnixEditorMetrics {
   diskLabel: string;
 }
 
-export const LINUX_BENCH: LinuxBenchRow[] = [
+export const LINUX_BENCH: LinuxBenchRow[] = measuredRows([
   {
+    ...measurementFields(benchmarkResults.platforms.linux.metrics, 'linux'),
     tool: 'enquadre',
-    firstEditorMs: 24.2,
-    editorOpenMs: 24.45,
-    editingMb: 16.5,
-    afterCloseMb: 10.8,
-    version: '0.1.16',
+    version: benchmarkResults.version,
     logo: '/enquadre-icon.png',
     isEnquadre: true,
-    captureMs: 47.2,
-    captureLabel: '47.2 ms',
-    firstPressMs: 42.7,
-    firstPressLabel: '42.7 ms',
-    idleMb: 6.7,
-    idleLabel: '6.7 MiB',
-    downloadMb: 3.483972,
-    downloadLabel: '3.48 MB',
-    diskMb: 9.555869,
-    diskLabel: '9.56 MB',
   },
   {
+    ...measurementFields(benchmarkResults.platforms.linux.competitors['ksnip'], 'linux'),
     tool: 'ksnip',
-    firstEditorMs: 16.5,
-    editorOpenMs: 30.75,
-    editingMb: 92.9,
-    afterCloseMb: 92.9,
     version: '1.10',
     logo: '/logos/ksnip.svg',
-    captureMs: 148.25,
-    captureLabel: '148.3 ms',
-    firstPressMs: 121.0,
-    firstPressLabel: '121.0 ms',
-    idleMb: 48.3,
-    idleLabel: '48.3 MiB',
-    downloadMb: 15.967536,
-    downloadLabel: '16.0 MB',
-    diskMb: 72.881837,
-    diskLabel: '72.9 MB',
   },
   {
+    ...measurementFields(benchmarkResults.platforms.linux.competitors['Flameshot'], 'linux'),
     tool: 'Flameshot',
-    firstEditorMs: null,
-    editorOpenMs: null,
-    editingMb: 39.4,
-    afterCloseMb: 31.7,
     version: '12.1',
     logo: '/logos/flameshot.svg',
-    captureMs: 183.3,
-    captureLabel: '183.3 ms',
-    firstPressMs: 176.5,
-    firstPressLabel: '176.5 ms',
-    idleMb: 31.7,
-    idleLabel: '31.7 MiB',
-    downloadMb: 26.112812,
-    downloadLabel: '26.1 MB',
-    diskMb: 111.056275,
-    diskLabel: '111 MB',
   },
   {
+    ...measurementFields(benchmarkResults.platforms.linux.competitors['Spectacle'], 'linux'),
     tool: 'Spectacle',
-    firstEditorMs: null,
-    editorOpenMs: null,
-    editingMb: 114.1,
-    afterCloseMb: null,
     version: '6.3',
     logo: '/logos/spectacle.svg',
-    captureMs: 644.7,
-    captureLabel: '644.7 ms',
-    firstPressMs: 698.8,
-    firstPressLabel: '698.8 ms',
-    idleMb: null,
-    idleLabel: '-',
-    downloadMb: 207.886452,
-    downloadLabel: '208 MB',
-    diskMb: 702.116457,
-    diskLabel: '702 MB',
   },
   {
+    ...measurementFields(benchmarkResults.platforms.linux.competitors['Shutter'], 'linux'),
     tool: 'Shutter',
-    firstEditorMs: 66.5,
-    editorOpenMs: 61.4,
-    editingMb: 171.6,
-    afterCloseMb: 167.0,
     version: '0.99',
     logo: '/logos/shutter.png',
-    captureMs: 774.7,
-    captureLabel: '774.7 ms',
-    firstPressMs: 781.8,
-    firstPressLabel: '781.8 ms',
-    idleMb: 93.5,
-    idleLabel: '93.5 MiB',
-    downloadMb: 39.916696,
-    downloadLabel: '39.9 MB',
-    diskMb: 180.078736,
-    diskLabel: '180 MB',
   },
-];
+], 'linux');
 
 export interface ChangelogRelease {
   version: string;
@@ -699,9 +646,21 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '0.1.17',
+    date: 'December 10, 2026',
+    label: 'Latest release',
+    changes: [
+      'Windows captures remain available with a click-to-activate prompt when another application prevents automatic focus.',
+      'On Linux, screenshots appear sooner in the editor, and window controls now sit in its header.',
+      'Windows HDR screenshots now preserve normal brightness instead of appearing overexposed.',
+      'On Windows, the capture overlay keeps a hidden window ready and prepares the dimmed frame before taking focus, reducing first-press capture time.',
+      'On Windows x64, the editor uses a software renderer and releases its backing bitmap while idle, reducing editing memory and installed size.',
+    ],
+  },
+
+  {
     version: '0.1.16',
     date: 'December 7, 2026',
-    label: 'Latest release',
     changes: [
       'The Windows editor prepares the selected image before you click Edit, so the screenshot appears sooner.',
       'On Windows Arm64, the editor uses less memory while open and frees the screenshot when you close it.',
@@ -911,7 +870,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'Which Windows metrics does enquadre lead?',
         answer: [
-          'The Windows build tested for 0.1.16 ranked first across all eight published metrics against 12 other tools. Only tools with a completed measurement rank in each metric.',
+          `The Windows build tested for ${VERSION} passed all eight release benchmark gates against 12 other tools. Only tools with a completed measurement rank in each metric.`,
         ],
       },
     ],

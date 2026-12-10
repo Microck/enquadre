@@ -210,6 +210,14 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist
+      - name: Collect qualified release benchmark results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 bench/vm-ci/publish-results.py --repo "$GITHUB_REPOSITORY" \
+            --release-commit "$GITHUB_SHA" --version "$VERSION" \
+            --output dist/benchmark-results.json
       - name: Source archive, checksums and package manifests
         run: |
           git archive --format=tar.gz --prefix="enquadre-$VERSION/" --output="dist/enquadre-$VERSION-source.tar.gz" HEAD
