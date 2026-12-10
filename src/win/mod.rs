@@ -562,8 +562,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         } else {
             match msg {
                 WM_ERASEBKGND => return 1,
-                WM_ACTIVATE if kind == OVERLAY => {
-                    capture_activation(hwnd, wp as u16 != WA_INACTIVE as u16);
+                WM_ACTIVATEAPP if kind == OVERLAY => {
+                    capture_activation(hwnd, wp != 0);
+                    return 0;
                 }
                 WM_SIZE => repaint(hwnd),
                 WM_DISPLAYCHANGE if kind == OVERLAY => {
