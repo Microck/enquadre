@@ -778,6 +778,12 @@ pub(super) fn paint_loupe(dc: HDC, overlay: &Overlay) {
 }
 
 pub(super) fn pointer(hwnd: HWND, phase: u32, p: Point) {
+    let button_down = matches!(phase, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
+    // Windows can activate this thread before granting foreground ownership, with no
+    // second activation message when the user clicks. Confirm ownership on that input.
+    if button_down && unsafe { GetForegroundWindow() == hwnd } {
+        capture_activation(hwnd, true);
+    }
     let event = APP.with(|app| {
         let mut app = app.borrow_mut();
         let overlay = app.overlay.as_mut()?;
@@ -795,7 +801,7 @@ pub(super) fn pointer(hwnd: HWND, phase: u32, p: Point) {
     });
     if let Some((response, before, captured)) = event {
         unsafe {
-            if matches!(phase, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && captured {
+            if button_down && captured {
                 SetCapture(hwnd);
             }
             if matches!(phase, WM_LBUTTONUP | WM_RBUTTONUP) && !captured && GetCapture() == hwnd {
