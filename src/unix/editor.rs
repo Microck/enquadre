@@ -229,6 +229,49 @@ pub(super) fn chrono_name() -> String {
         .unwrap_or_else(|| "capture".to_owned())
 }
 
+fn capture_editor_bounds(dimensions: (u32, u32), area: Option<Bounds<gpui::Pixels>>, scale: f32) -> Bounds<gpui::Pixels> {
+    let (w, h) = editor_ui::preferred_size(dimensions, scale);
+    let (w, h) = area.map_or((w, h), |a| (w.min(f32::from(a.size.width) * 0.9), h.min(f32::from(a.size.height) * 0.9)));
+    match area {
+        Some(a) => Bounds::centered_at(a.center(), size(px(w), px(h))),
+        None => Bounds::new(point(px(80.), px(80.)), size(px(w), px(h))),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn paint_prepared_capture(
+    prepared: gpui::WindowHandle<editor_ui::EditorView>, image: RgbaImage, name: String, cx: &mut gpui::App,
+) -> gpui::Result<()> {
+    prepared.update(cx, |_, window, cx| {
+        window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
+        // Paint while hidden so the compositor reveals the capture, not the blank scene.
+        window.draw(cx).clear();
+        window.present();
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn finish_linux_editor_open(
+    opened: gpui::Result<()>, span: crate::debug::Span, dimensions: (u32, u32), prepared: bool, cx: &mut gpui::App,
+) {
+    let (width, height) = dimensions;
+    if let Err(error) = opened {
+        span.finish_with(|| format!("{width}x{height} prepared={prepared} ok=false"));
+        eprintln!("Could not open the editor: {error}");
+        cx.quit();
+        return;
+    }
+    cx.activate(true);
+    span.finish_with(|| format!("{width}x{height} prepared={prepared} ok=true"));
+    crate::trace("editor-window-open");
+}
+
+enum SelectedCapture {
+    Pending(Handoff),
+    #[cfg(target_os = "linux")]
+    Painted(gpui::WindowHandle<editor_ui::EditorView>, Bounds<gpui::Pixels>, (u32, u32)),
+}
+
 /// Opens an editor window near `anchor` (screen coordinates) and quits when it closes.
 fn open_editor_window(
     image: RgbaImage, name: String, anchor: (i32, i32), cx: &mut gpui::App,
@@ -252,12 +295,9 @@ fn open_editor_window(
     #[cfg(target_os = "macos")]
     let (area, scale) = platform::screen_geometry(anchor)
         .map_or((None, 1.), |(bounds, scale)| (Some(bounds), scale));
-    let (w, h) = editor_ui::preferred_size(image.dimensions(), scale);
-    let (w, h) = area.map_or((w, h), |a| (w.min(f32::from(a.size.width) * 0.9), h.min(f32::from(a.size.height) * 0.9)));
-    let bounds = match area {
-        Some(a) => Bounds::centered_at(a.center(), size(px(w), px(h))),
-        None => Bounds::new(point(px(80.), px(80.)), size(px(w), px(h))),
-    };
+    let bounds = capture_editor_bounds(image.dimensions(), area, scale);
+    #[cfg(target_os = "macos")]
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let (img_w, img_h) = image.dimensions();
     #[cfg(target_os = "macos")]
     cx.spawn(async move |cx| {
@@ -311,11 +351,9 @@ fn open_editor_window(
         let open_span = crate::debug::span("unix.open_editor");
         let had_prepared = prepared.is_some();
         let opened = if let Some(prepared) = prepared {
-            prepared.update(cx, |_, window, cx| -> gpui::Result<()> {
-                window.replace_root(cx, |window, cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx));
-                window.show_at(bounds, _input_time)?;
-                Ok(())
-            }).and_then(|result| result)
+            paint_prepared_capture(prepared, image, name, cx).and_then(|()| {
+                prepared.update(cx, |_, window, _| window.show_at(bounds, _input_time))?
+            })
         } else {
             let mut options = editor_ui::window_options(bounds);
             options.display_id = display.map(|d| d.id());
@@ -324,15 +362,7 @@ fn open_editor_window(
                 cx.new(|cx| editor_ui::EditorView::new(image, name.into(), hooks(), window, cx))
             }).map(|_| ())
         };
-        if let Err(error) = opened {
-            open_span.finish_with(|| format!("{img_w}x{img_h} prepared={had_prepared} ok=false"));
-            eprintln!("Could not open the editor: {error}");
-            cx.quit();
-            return;
-        }
-        cx.activate(true);
-        open_span.finish_with(|| format!("{img_w}x{img_h} prepared={had_prepared} ok=true"));
-        crate::trace("editor-window-open");
+        finish_linux_editor_open(opened, open_span, (img_w, img_h), had_prepared, cx);
     }
 }
 
@@ -365,8 +395,6 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<EditorInput>, ask: boo
             });
             #[cfg(target_os = "linux")]
             let opened = opened.and_then(|window| {
-                // Unmapped X11 windows have no refresh loop. Rasterize the initial
-                // scene built by open_window without revealing the window.
                 window.update(cx, |_, window, _| window.present())?;
                 Ok(window)
             });
@@ -418,13 +446,43 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<EditorInput>, ask: boo
             let mut selected = None;
             while let Ok(input) = handoff.recv().await {
                 match input {
-                    EditorInput::Prepare(image) => selected = Some(image),
-                    EditorInput::Show(input_time) => {
-                        if let Some(Handoff { image, name, anchor, .. }) = selected.take()
-                            && cx.update(|cx| open_editor_window(image, name, anchor, cx, prepared, input_time)).is_ok()
-                        {
-                            return;
+                    EditorInput::Prepare(handoff) => {
+                        #[cfg(target_os = "linux")]
+                        if let Some(window) = prepared {
+                            let painted = cx.update(|cx| -> gpui::Result<SelectedCapture> {
+                                let area = cx.primary_display().map(|display| display.bounds());
+                                let dimensions = handoff.image.dimensions();
+                                let bounds = capture_editor_bounds(dimensions, area, 1.);
+                                paint_prepared_capture(window, handoff.image, handoff.name, cx)?;
+                                Ok(SelectedCapture::Painted(window, bounds, dimensions))
+                            });
+                            match painted {
+                                Ok(Ok(capture)) => selected = Some(capture),
+                                Ok(Err(error)) => {
+                                    eprintln!("Could not open the editor: {error}");
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                            continue;
                         }
+                        selected = Some(SelectedCapture::Pending(handoff));
+                    }
+                    EditorInput::Show(input_time) => {
+                        let Some(capture) = selected.take() else { break };
+                        let shown = cx.update(|cx| match capture {
+                            SelectedCapture::Pending(Handoff { image, name, anchor, .. }) => {
+                                open_editor_window(image, name, anchor, cx, prepared, input_time);
+                            }
+                            #[cfg(target_os = "linux")]
+                            SelectedCapture::Painted(window, bounds, dimensions) => {
+                                crate::trace("editor-window-start");
+                                let span = crate::debug::span("unix.open_editor");
+                                let opened = window.update(cx, |_, window, _| window.show_at(bounds, input_time)).and_then(|result| result);
+                                finish_linux_editor_open(opened, span, dimensions, true, cx);
+                            }
+                        });
+                        if shown.is_ok() { return; }
                         break;
                     }
                 }

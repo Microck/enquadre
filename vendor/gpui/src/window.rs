@@ -1209,6 +1209,8 @@ impl Window {
 
         if show {
             platform_window.map_window()?;
+        } else {
+            platform_window.prepare_hidden()?;
         }
 
         Ok(Window {
