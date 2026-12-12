@@ -588,13 +588,13 @@ impl Editor {
         }
     }
 
-    /// Stores a whole-pixel crop in oriented space, keeping at least one source pixel per axis.
+    /// Keep at least one pixel of overlap with the canvas shown by the crop tool.
     pub fn set_crop(&mut self, rect: Rect) {
-        let (w, h) = self.orient().size();
-        let x0 = rect.x.round().min(w - 1.);
-        let y0 = rect.y.round().min(h - 1.);
-        let x1 = rect.right().round().max(x0 + 1.).max(1.);
-        let y1 = rect.bottom().round().max(y0 + 1.).max(1.);
+        let area = self.layout(true).visible;
+        let x0 = rect.x.round().min(area.right() - 1.);
+        let y0 = rect.y.round().min(area.bottom() - 1.);
+        let x1 = rect.right().round().max(x0 + 1.).max(area.x + 1.);
+        let y1 = rect.bottom().round().max(y0 + 1.).max(area.y + 1.);
         let rect = Rect::spanning(pt(x0, y0), pt(x1, y1));
         if self.set_canvas(rect) {
             let doc = self.edit();

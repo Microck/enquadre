@@ -86,11 +86,10 @@ type BackdropKey = (u32, u32, u32, u32, crate::edit::Frame, bool);
 /// A rectangle of output pixels as (x0, y0, x1, y1), end exclusive.
 type Area = (u32, u32, u32, u32);
 
-pub(super) fn frame(image: &RgbaImage, doc: &Document, padding: u32) -> RgbaImage {
+pub(super) fn frame(image: &RgbaImage, doc: &Document, padding: u32, radius: f32) -> RgbaImage {
     let frame = doc.frame;
     let (w, h) = image.dimensions();
     let (out_w, out_h) = (w + 2 * padding, h + 2 * padding);
-    let radius = frame.radius.min(w.min(h) as f32 / 2.).max(0.);
     // Under an opaque image the backdrop is never seen except at the rounded corners, so it
     // isn't drawn there. Screenshots are always opaque; edited images may not be.
     let corner = (radius.ceil() as u32 + 1).min(w / 2).min(h / 2);

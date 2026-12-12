@@ -372,11 +372,11 @@ impl EditorView {
             }
             Drag::CropMove(offset) => {
                 let crop = self.crop_rect();
-                let (w, h) = self.model.orient().size();
+                let area = self.model.layout(true).visible;
                 let origin = p - offset;
                 self.model.set_crop(Rect {
-                    x: origin.x.clamp(1. - crop.w, w - 1.),
-                    y: origin.y.clamp(1. - crop.h, h - 1.),
+                    x: origin.x.clamp(area.x + 1. - crop.w, area.right() - 1.),
+                    y: origin.y.clamp(area.y + 1. - crop.h, area.bottom() - 1.),
                     ..crop
                 });
             }
