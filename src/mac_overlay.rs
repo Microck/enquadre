@@ -723,13 +723,10 @@ fn pointer(event: &NSEvent, phase: Phase) {
     }
 }
 
-fn command_only(flags: NSEventModifierFlags) -> bool {
-    use NSEventModifierFlags as Flags;
-    flags & (Flags::Command | Flags::Control | Flags::Option | Flags::Shift) == Flags::Command
-}
-
 fn action_shortcut(event: &NSEvent) -> Option<Key> {
-    if !command_only(event.modifierFlags()) {
+    use NSEventModifierFlags as Flags;
+    let chord = Flags::Command | Flags::Control | Flags::Option | Flags::Shift;
+    if event.modifierFlags() & chord != Flags::Command {
         return None;
     }
     let chars = event.charactersIgnoringModifiers()?;
@@ -741,14 +738,14 @@ fn action_shortcut(event: &NSEvent) -> Option<Key> {
     }))
 }
 
-fn key(event: &NSEvent) {
+fn capture_key(event: &NSEvent) -> Option<Key> {
+    if let Some(key) = action_shortcut(event) {
+        return Some(key);
+    }
     let flags = event.modifierFlags();
-    let key = match event.keyCode() {
+    Some(match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
-        8 if command_only(flags) => Key::Action(Action::Copy),
-        1 if command_only(flags) => Key::Action(Action::Save),
-        14 if command_only(flags) => Key::Action(Action::Edit),
         8 if !flags.contains(NSEventModifierFlags::Command)
             && !flags.contains(NSEventModifierFlags::Option)
             && !flags.contains(NSEventModifierFlags::Control) => Key::PickColor,
@@ -761,8 +758,33 @@ fn key(event: &NSEvent) {
         46 => Key::Magnifier, // M
         13 => Key::Snap,      // W
         15 => Key::Repeat,    // R
-        _ => return,
+        _ => return None,
+    })
+}
+
+#[test]
+fn command_shortcuts_follow_the_keyboard_layout() {
+    use objc2_app_kit::NSEventType;
+    use objc2_foundation::NSString;
+    let command = |code, text: &str| {
+        let chars = NSString::from_str(text);
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown, CGPoint::default(), NSEventModifierFlags::Command, 0., 0, None, &chars, &chars, false, code,
+        ).unwrap();
+        capture_key(&event)
     };
+    // Dvorak puts O, J and period on the US S, C and E keys.
+    assert_eq!(command(1, "o"), None);
+    assert_eq!(command(8, "j"), None);
+    assert_eq!(command(14, "."), None);
+    assert_eq!(command(41, "s"), Some(Key::Action(Action::Save)));
+    assert_eq!(command(34, "c"), Some(Key::Action(Action::Copy)));
+    assert_eq!(command(2, "e"), Some(Key::Action(Action::Edit)));
+}
+
+fn key(event: &NSEvent) {
+    let Some(key) = capture_key(event) else { return };
+    let flags = event.modifierFlags();
     let mods = Mods { shift: flags.contains(NSEventModifierFlags::Shift), ctrl: flags.contains(NSEventModifierFlags::Control) };
     if let Some(response) = with_open(|open| open.sel.key(key, mods)) {
         respond(response);
