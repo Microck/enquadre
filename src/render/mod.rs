@@ -95,7 +95,7 @@ pub fn compose(
     // Once a stroke can cross the frame, preserve its order relative to later layers.
     let mut shapes = doc.shapes.as_slice();
     let mut out = if framed {
-        let count = shapes.iter().take_while(|s| matches!(s.kind, Kind::Image(..))).count();
+        let count = shapes.iter().take_while(|s| matches!(s.kind, Kind::Image(..) | Kind::Text(..))).count();
         let (base, rest) = shapes.split_at(count);
         paint(&mut cropped, base, pt(-r.x, -r.y), 0.);
         shapes = rest;
@@ -148,6 +148,12 @@ struct ContentClip {
     radius: f32,
 }
 
+impl ContentClip {
+    fn coverage(&self, x: u32, y: u32) -> f32 {
+        rounded_coverage(self.canvas, self.radius, x as f32 + 0.5, y as f32 + 0.5)
+    }
+}
+
 /// Keep pasted pixels and text inside the crop so adding a frame cannot reveal cropped content.
 fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Option<ContentClip>) {
     let (width, height) = image.dimensions();
@@ -163,12 +169,12 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             for pair in points.windows(2) {
                 mask.capsule(pair[0], pair[1], radius);
             }
-            mask.paint(image, color, 1.);
+            mask.paint(image, color, None);
         }
         Kind::Arrow(from, to) => {
             let mut mask = Mask::around(image, shape.bounds());
             arrow(&mut mask, *from, *to, shape.size);
-            mask.paint(image, color, 1.);
+            mask.paint(image, color, None);
         }
         Kind::Rectangle(r) => {
             let mut mask = Mask::around(image, shape.bounds());
@@ -189,7 +195,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             mask.fill(outer, hollow.then_some(inner), |p| {
                 outer.contains(p, 0.) && !(hollow && inner.contains(p, 0.))
             });
-            mask.paint(image, color, 1.);
+            mask.paint(image, color, None);
         }
         Kind::Highlight(r) => {
             let ink = Rgba([color[0], color[1], color[2], 255]);
@@ -224,7 +230,8 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             };
             let mut mask = Mask::clipped(mask_bounds, clip);
             let color_glyphs = text_mask(&mut mask, *at, text, font_size);
-            mask.paint(image, color, 1.);
+            let rounded = content.as_ref().filter(|c| c.radius > 0.);
+            mask.paint(image, color, rounded);
             for (x0, y0, w, h, bgra) in color_glyphs {
                 for gy in 0..h {
                     let py = y0 + gy as i32;
@@ -240,7 +247,9 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
                         let a = bgra[off + 3];
                         if a > 0 {
                             let src = Rgba([bgra[off + 2], bgra[off + 1], bgra[off], a]);
-                            over(image.get_pixel_mut(px as u32, py as u32), src, 1.);
+                            let (x, y) = (px as u32, py as u32);
+                            let coverage = rounded.map_or(1., |c| c.coverage(x, y));
+                            over(image.get_pixel_mut(x, y), src, coverage);
                         }
                     }
                 }
@@ -250,7 +259,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             let radius = shape.step_radius();
             let mut disc = Mask::around(image, shape.bounds());
             disc.capsule(*at, *at, radius);
-            disc.paint(image, color, 1.);
+            disc.paint(image, color, None);
             // The number in white or near-black, whichever reads on the disc.
             let label = number.to_string();
             let font = radius * 1.15;
@@ -258,7 +267,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             let mut digits = Mask::around(image, shape.bounds());
             text_mask(&mut digits, pt(at.x - w / 2., at.y - h / 2.), &label, font);
             let ink = if crate::chrome::marker_on(color) == [0, 0, 0] { [28, 28, 30] } else { [255; 3] };
-            digits.paint(image, ink, 1.);
+            digits.paint(image, ink, None);
         }
         Kind::Image(r, layer) => {
             let (w, h) = (r.w.round().max(1.) as u32, r.h.round().max(1.) as u32);
@@ -273,7 +282,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
                 if let Some(c) = content.filter(touches_corner) {
                     for oy in y.max(top.into())..(y + i64::from(h)).min(bottom.into()) {
                         for ox in x.max(left.into())..(x + i64::from(w)).min(right.into()) {
-                            let coverage = rounded_coverage(c.canvas, c.radius, ox as f32 + 0.5, oy as f32 + 0.5);
+                            let coverage = c.coverage(ox as u32, oy as u32);
                             if coverage > 0. {
                                 let src = pixels.get_pixel((ox - x) as u32, (oy - y) as u32);
                                 over(image.get_pixel_mut(ox as u32, oy as u32), *src, coverage);
@@ -863,14 +872,15 @@ impl Mask {
         }
     }
 
-    fn paint(&self, image: &mut RgbaImage, color: [u8; 3], opacity: f32) {
+    fn paint(&self, image: &mut RgbaImage, color: [u8; 3], rounded: Option<&ContentClip>) {
         let ink = Rgba([color[0], color[1], color[2], 255]);
         for ly in 0..self.height {
             for lx in 0..self.width {
                 let coverage = self.data[(ly * self.width + lx) as usize];
                 if coverage > 0. {
-                    let pixel = image.get_pixel_mut((self.x0 + lx) as u32, (self.y0 + ly) as u32);
-                    over(pixel, ink, coverage * opacity);
+                    let (x, y) = ((self.x0 + lx) as u32, (self.y0 + ly) as u32);
+                    let edge = rounded.map_or(1., |c| c.coverage(x, y));
+                    over(image.get_pixel_mut(x, y), ink, coverage * edge);
                 }
             }
         }
@@ -989,6 +999,35 @@ mod tests {
         }
         assert_eq!(*image.get_pixel(25, 5), red);
         assert_eq!(*image.get_pixel(25, 25), red);
+    }
+
+    #[test]
+    fn text_respects_rounding_above_and_below_annotations() {
+        let mut editor = Editor::new(solid(80, 80));
+        editor.edit().frame = Frame {
+            enabled: true, padding: 4., radius: 40., shadow: false,
+            background: Background::None,
+        };
+        editor.edit().shapes.push(Shape {
+            crop_with_source: false, kind: Kind::Text(pt(0., 0.), "HH".into()),
+            color: [255, 0, 0], size: 5.,
+        });
+        let mut plain = Editor::new(solid(80, 80));
+        plain.edit().shapes = editor.doc().shapes.clone();
+        let expected = frame::frame(&plain.render(false), editor.doc(), 4, 40.);
+        assert_preview_and_png(&editor, &expected);
+
+        editor.edit().shapes.insert(0, Shape {
+            crop_with_source: false, kind: Kind::Pen(vec![pt(-2., 40.)]),
+            color: [0, 255, 0], size: 2.,
+        });
+        let image = editor.render(false);
+        for (x, y, pixel) in expected.enumerate_pixels() {
+            if y < 35 && pixel.0[3] == 0 {
+                assert_eq!(image.get_pixel(x, y), pixel, "text escaped at {x},{y}");
+            }
+        }
+        assert!(image.pixels().any(|p| p.0 == [255, 0, 0, 255]));
     }
 
     #[test]
