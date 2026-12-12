@@ -58,6 +58,70 @@ fn orient_frame(mut image: RgbaImage, transform: wl_output::Transform, logical: 
     }
 }
 
+/// libwayshot copies the entire stride × height mapping into the image.
+/// Strip any row padding before rotation, color picking or overlay conversion.
+fn packed_frame(frame: image::DynamicImage) -> Option<RgbaImage> {
+    let (w, h) = (frame.width(), frame.height());
+    let row = w as usize * frame.color().bytes_per_pixel() as usize;
+    let height = h as usize;
+    if frame.as_bytes().len() == row * height {
+        return Some(frame.into_rgba8());
+    }
+    let color = frame.color();
+    let mut bytes = frame.into_bytes();
+    let stride = bytes.len().checked_div(height)?;
+    if stride < row || stride * height != bytes.len() {
+        return None;
+    }
+    for y in 1..height {
+        bytes.copy_within(y * stride..y * stride + row, y * row);
+    }
+    bytes.truncate(row * height);
+    match color {
+        image::ColorType::Rgba8 => RgbaImage::from_raw(w, h, bytes),
+        image::ColorType::Rgb8 => Some(image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, bytes)?).into_rgba8()),
+        _ => None,
+    }
+}
+
+/// Premultiplied BGRA for wl_shm's ARGB8888 (little-endian): the capture dimmed to 65%, and
+/// as is. Both come from one pass, split into bands across threads: a full output is millions
+/// of pixels, and this runs before the capture screen can show.
+pub(super) fn to_bgra(image: &RgbaImage) -> (Vec<u8>, Vec<u8>) {
+    fn convert(src: &[u8], dimmed: &mut [u8], bright: &mut [u8]) {
+        let level: [u8; 256] = std::array::from_fn(|c| (c * 166 / 255) as u8);
+        for ((p, d), b) in src.chunks_exact(4).zip(dimmed.chunks_exact_mut(4)).zip(bright.chunks_exact_mut(4)) {
+            b.copy_from_slice(&[p[2], p[1], p[0], 255]);
+            d.copy_from_slice(&[level[p[2] as usize], level[p[1] as usize], level[p[0] as usize], 255]);
+        }
+    }
+
+    // ImageBuffer can own more bytes than its pixels. The Wayland canvas cannot.
+    let pixels = image.width() as usize * image.height() as usize;
+    let src = &image.as_raw()[..pixels * 4];
+    let (mut dimmed, mut bright) = (vec![0; src.len()], vec![0; src.len()]);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let band = pixels.div_ceil(threads).max(128 * 1024) * 4;
+    // Keep one band on this thread. If the OS refuses another worker, finish
+    // the remaining bands here once the successful workers have joined.
+    let done = std::thread::scope(|scope| {
+        let mut done = 0;
+        for ((input, d), b) in src.chunks(band).zip(dimmed.chunks_mut(band)).zip(bright.chunks_mut(band)) {
+            if src.len() - done <= band {
+                convert(input, d, b);
+            } else if std::thread::Builder::new().spawn_scoped(scope, move || convert(input, d, b)).is_err() {
+                break;
+            }
+            done += input.len();
+        }
+        done
+    });
+    if done < src.len() {
+        convert(&src[done..], &mut dimmed[done..], &mut bright[done..]);
+    }
+    (dimmed, bright)
+}
+
 /// Captures every output: wlr-screencopy first (native per output), the portal otherwise.
 pub(super) fn capture(layout: &[OutputLayout]) -> Result<Vec<Shot>, String> {
     // The compositor draws the pointer in when asked; the portal path has no such option.
@@ -68,7 +132,7 @@ pub(super) fn capture(layout: &[OutputLayout]) -> Result<Vec<Shot>, String> {
             .get_all_outputs()
             .iter()
             .filter_map(|output| {
-                let image = wayshot.screenshot_single_output(output, cursor).ok()?.into_rgba8();
+                let image = packed_frame(wayshot.screenshot_single_output(output, cursor).ok()?)?;
                 let region = &output.logical_region.inner;
                 Some(Shot {
                     name: output.name.clone(),
@@ -181,6 +245,41 @@ fn portal_screenshot() -> Result<RgbaImage, String> {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn padded_screencopy_rows_are_packed_before_rotation() {
+        let rgba = RgbaImage::from_raw(1, 2, vec![1, 2, 3, 255, 0, 0, 0, 0, 4, 5, 6, 255, 0, 0, 0, 0]).unwrap();
+        let rgb = image::RgbImage::from_raw(1, 2, vec![1, 2, 3, 0, 4, 5, 6, 0]).unwrap();
+        for frame in [image::DynamicImage::ImageRgba8(rgba), image::DynamicImage::ImageRgb8(rgb)] {
+            let packed = packed_frame(frame).unwrap();
+            assert_eq!(packed.as_raw(), &[1, 2, 3, 255, 4, 5, 6, 255]);
+        }
+    }
+
+    #[test]
+    fn bgra_conversion_ignores_storage_beyond_the_image() {
+        // ImageBuffer permits extra bytes, but a wl_shm canvas is exactly stride * height.
+        let image = RgbaImage::from_raw(1, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        let (dimmed, bright) = to_bgra(&image);
+        assert_eq!(bright, [3, 2, 1, 255]);
+        assert_eq!(dimmed, [1, 1, 0, 255]);
+    }
+
+    #[test]
+    fn bgra_conversion_swaps_channels_and_dims() {
+        let image = RgbaImage::from_raw(2, 1, vec![255, 128, 0, 7, 10, 20, 30, 255]).unwrap();
+        let (dimmed, bright) = to_bgra(&image);
+        assert_eq!(bright, [0, 128, 255, 255, 30, 20, 10, 255]);
+        assert_eq!(dimmed, [0, 83, 166, 255, 19, 13, 6, 255]);
+        // Exercise an uneven final band on multicore machines.
+        let image = RgbaImage::from_fn(1025, 517, |x, y| image::Rgba([x as u8, y as u8, (x + y) as u8, 255]));
+        let (dimmed, bright) = to_bgra(&image);
+        for (i, p) in image.pixels().enumerate() {
+            assert_eq!(bright[i * 4..i * 4 + 4], [p[2], p[1], p[0], 255]);
+            let dim = |v: u8| (u16::from(v) * 166 / 255) as u8;
+            assert_eq!(dimmed[i * 4..i * 4 + 4], [dim(p[2]), dim(p[1]), dim(p[0]), 255]);
+        }
+    }
 
     #[test]
     fn screencopy_pixels_follow_the_output_transform() {

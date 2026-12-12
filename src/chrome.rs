@@ -7,7 +7,7 @@
 //! the Linux preview build can render it to PNG for checking.
 
 use resvg::{tiny_skia, usvg};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// What the capture screen's buttons do. Every capture screen (Windows, X11/macOS, Wayland)
 /// shows these, in this order; the first is the default (Enter).
@@ -258,17 +258,26 @@ fn bar_buttons(buttons: Buttons, hover: Option<usize>, focus: Option<usize>, pre
 }
 
 /// The bar's panel and shadow without buttons, per scale and button style.
-fn bar_base(scale: f32, buttons: Buttons) -> Arc<Sprite> {
-    /// (scale bits, button style, panel): a handful of entries at most.
-    static BASES: Mutex<Vec<(u32, Buttons, Arc<Sprite>)>> = Mutex::new(Vec::new());
+pub(crate) fn bar_base(scale: f32, buttons: Buttons) -> Arc<Sprite> {
+    // Reserve the entry before rendering. If warm-up overlaps the first click,
+    // only callers for the same scale and button style wait for the blur.
+    type Panel = Arc<OnceLock<Arc<Sprite>>>;
+    static BASES: Mutex<Vec<(u32, Buttons, Panel)>> = Mutex::new(Vec::new());
     let key = scale.to_bits();
-    if let Some((_, _, base)) = BASES.lock().unwrap().iter().find(|(s, b, _)| *s == key && *b == buttons) {
-        return base.clone();
-    }
-    let (w, h) = bar_size(buttons);
-    let base = Arc::new(sprite(&panel(w, h, 12., true, ""), w, h, scale, SHADOW));
-    BASES.lock().unwrap().push((key, buttons, base.clone()));
-    base
+    let entry = {
+        let mut bases = BASES.lock().unwrap();
+        if let Some((_, _, entry)) = bases.iter().find(|(s, b, _)| *s == key && *b == buttons) {
+            entry.clone()
+        } else {
+            let entry = Panel::default();
+            bases.push((key, buttons, entry.clone()));
+            entry
+        }
+    };
+    entry.get_or_init(|| {
+        let (w, h) = bar_size(buttons);
+        Arc::new(sprite(&panel(w, h, 12., true, ""), w, h, scale, SHADOW))
+    }).clone()
 }
 
 /// The keyboard focus ring for a button at (x, y, w, h): 1.5 px, inset 1 px, concentric with
@@ -441,6 +450,21 @@ pub fn marker_on(rgb: [u8; 3]) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_bar_requests_share_one_panel() {
+        // The Wayland warm-up worker can race the first user interaction.
+        let start = std::sync::Barrier::new(2);
+        let request = || {
+            start.wait();
+            bar_base(1.375, Buttons::Labeled)
+        };
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(request);
+            let panel = request();
+            assert!(Arc::ptr_eq(&panel, &worker.join().unwrap()));
+        });
+    }
 
     #[test]
     fn bar_over_cached_panel_matches_one_pass() {

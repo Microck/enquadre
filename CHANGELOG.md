@@ -1,5 +1,9 @@
 # Changelog
 
+### Unreleased
+
+- On Wayland, the capture screen opens sooner and redraws less while you select or use the action bar.
+
 ### 0.1.17
 
 - On Linux, screenshots appear sooner in the editor, and window controls now sit in its header.
