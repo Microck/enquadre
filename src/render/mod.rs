@@ -56,6 +56,10 @@ const HIGHLIGHT_ALPHA: f32 = 63. / 255.;
 /// How much Spotlight darkens outside its box (the ShareX default, 30%).
 const SPOTLIGHT_DIM: f32 = 77. / 255.;
 
+fn samples_neighbors(shape: &Shape) -> bool {
+    matches!(shape.kind, Kind::Redact(_, RedactStyle::Blur | RedactStyle::Pixelate, ..))
+}
+
 /// Composes the document. `framed` adds the frame (background, padding, corners, shadow).
 pub fn compose(
     source: RgbaImage,
@@ -99,10 +103,16 @@ pub fn compose(
     let mut out = if framed {
         let (base, rest) = shapes.split_at(shapes.iter().take_while(|s| content(s)).count());
         paint(&mut cropped, base, pt(-r.x, -r.y));
-        // Only strokes underneath later content need both sides of the rounded edge.
-        let reaches_corner = |shape: &Shape| {
+        // Filters that sample a rounded corner need both scenes, even without a
+        // later layer. Away from the corners the input pixels are identical.
+        let before_rounding = |shape: &Shape| {
             if !content(shape) {
-                return false;
+                if !samples_neighbors(shape) {
+                    return false;
+                }
+                if matches!(shape.kind, Kind::Redact(_, _, _, true)) {
+                    return true;
+                }
             }
             let mapped = shape.map(|p| orient.fwd(p));
             let bounds = mapped.bounds();
@@ -114,7 +124,7 @@ pub fn compose(
             (bounds.x < r.x + margin || bounds.right() > r.right() - margin)
                 && (bounds.y < r.y + margin || bounds.bottom() > r.bottom() - margin)
         };
-        let end = if radius > 0. { rest.iter().rposition(reaches_corner).map_or(0, |i| i + 1) } else { 0 };
+        let end = if radius > 0. { rest.iter().rposition(before_rounding).map_or(0, |i| i + 1) } else { 0 };
         let (mixed, top) = rest.split_at(end);
         shapes = top;
         frame::frame(&cropped, doc, layout.padding as u32, radius, |inside, outside| {
@@ -1039,6 +1049,42 @@ mod tests {
             }
         }
         assert!(image.pixels().any(|p| p.0 == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn disjoint_crop_keeps_the_last_overlapping_square() {
+        let mut editor = Editor::new(solid(100, 100));
+        let square = Rect::spanning(pt(95., 50.), pt(105., 60.));
+        editor.set_crop(square);
+        editor.set_crop(Rect::spanning(pt(150., 50.), pt(160., 60.)));
+        assert_eq!(editor.doc().crop, Some(square));
+        assert_eq!(editor.render(false).dimensions(), (10, 10));
+    }
+
+    #[test]
+    fn opposite_corner_layer_keeps_filter_pixels_stable() {
+        for style in [RedactStyle::Pixelate, RedactStyle::Blur] {
+            let mut editor = Editor::new(solid(40, 40));
+            editor.edit().frame = Frame {
+                enabled: true, padding: 5., radius: 12., shadow: false,
+                background: Background::None,
+            };
+            let corner = Rect::spanning(pt(0., 0.), pt(12., 12.));
+            editor.edit().shapes.push(Shape {
+                crop_with_source: false, kind: Kind::Redact(corner, style, 0., false),
+                color: [0; 3], size: 4.,
+            });
+            editor.commit();
+            let before = editor.render(false);
+            editor.add_layer(RgbaImage::from_pixel(8, 8, Rgba([255, 0, 0, 255])), pt(36., 36.)).unwrap();
+            let after = editor.render(false);
+            for y in 5..17 {
+                for x in 5..17 {
+                    assert_eq!(before.get_pixel(x, y), after.get_pixel(x, y), "{style:?} at {x},{y}");
+                }
+            }
+            assert_preview_and_png(&editor, &after);
+        }
     }
 
     #[test]

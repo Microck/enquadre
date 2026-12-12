@@ -591,10 +591,18 @@ impl Editor {
     /// Keep at least one pixel of overlap with the canvas shown by the crop tool.
     pub fn set_crop(&mut self, rect: Rect) {
         let area = self.layout(true).visible;
-        let x0 = rect.x.round().min(area.right() - 1.);
-        let y0 = rect.y.round().min(area.bottom() - 1.);
-        let x1 = rect.right().round().max(x0 + 1.).max(area.x + 1.);
-        let y1 = rect.bottom().round().max(y0 + 1.).max(area.y + 1.);
+        // A click on the far edge selects the last pixel. Never stretch a disjoint
+        // drag to reach the canvas, since that breaks the selected aspect ratio.
+        let axis = |start: f32, end: f32, low: f32, high: f32| {
+            let (start, end) = (start.round(), end.round());
+            if start == end && start == high {
+                return Some((high - 1., high));
+            }
+            let end = end.max(start + 1.);
+            (start < high && end > low).then_some((start, end))
+        };
+        let Some((x0, x1)) = axis(rect.x, rect.right(), area.x, area.right()) else { return };
+        let Some((y0, y1)) = axis(rect.y, rect.bottom(), area.y, area.bottom()) else { return };
         let rect = Rect::spanning(pt(x0, y0), pt(x1, y1));
         if self.set_canvas(rect) {
             let doc = self.edit();

@@ -1,7 +1,7 @@
 //! Frame backdrop rendering: mesh gradient presets, drop shadows, and rounded-corner compositing.
 
-use super::{blend, over, rounded_coverage};
-use crate::edit::{Background, Document, Kind, Rect, RedactStyle, pt};
+use super::{blend, over, rounded_coverage, samples_neighbors};
+use crate::edit::{Background, Document, Rect, pt};
 use image::{Rgba, RgbaImage, imageops};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -98,9 +98,7 @@ pub(super) fn frame(
     let (w, h) = image.dimensions();
     let (out_w, out_h) = (w + 2 * padding, h + 2 * padding);
     // Blur and pixelation can sample covered pixels when painting the outside of a rounded edge.
-    let samples_backdrop = radius > 0. && doc.shapes.iter().any(|shape| {
-        matches!(shape.kind, Kind::Redact(_, RedactStyle::Blur | RedactStyle::Pixelate, ..))
-    });
+    let samples_backdrop = radius > 0. && doc.shapes.iter().any(samples_neighbors);
     let corner = (radius.ceil() as u32 + 1).min(w / 2).min(h / 2);
     let skip_center = !samples_backdrop && image.pixels().all(|p| p.0[3] == 255);
     let hidden = skip_center.then_some((padding + corner, padding + corner, padding + w - corner, padding + h - corner));
