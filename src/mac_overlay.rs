@@ -201,11 +201,13 @@ define_class!(
 
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
-            let Some(key) = action_shortcut(event) else { return false };
-            if let Some(response) = with_open(|open| open.sel.key(key, Mods::default())) {
+            let shortcut = action_shortcut(event);
+            if let Some(key) = shortcut
+                && let Some(response) = with_open(|open| open.sel.key(key, Mods::default()))
+            {
                 respond(response);
             }
-            true
+            shortcut.is_some()
         }
 
         #[unsafe(method(keyDown:))]
