@@ -201,16 +201,13 @@ define_class!(
 
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
-            use NSEventModifierFlags as Flags;
-            let chord = Flags::Command | Flags::Control | Flags::Option | Flags::Shift;
-            let copy = event.modifierFlags() & chord == Flags::Command
-                && event.charactersIgnoringModifiers().is_some_and(|s| s.to_string().eq_ignore_ascii_case("c"));
-            if copy {
-                if let Some(response) = with_open(|open| open.sel.key(Key::Copy, Mods::default())) {
-                    respond(response);
-                }
+            let shortcut = action_shortcut(event);
+            if let Some(key) = shortcut
+                && let Some(response) = with_open(|open| open.sel.key(key, Mods::default()))
+            {
+                respond(response);
             }
-            copy
+            shortcut.is_some()
         }
 
         #[unsafe(method(keyDown:))]
@@ -726,15 +723,29 @@ fn pointer(event: &NSEvent, phase: Phase) {
     }
 }
 
-fn key(event: &NSEvent) {
+fn action_shortcut(event: &NSEvent) -> Option<Key> {
+    use NSEventModifierFlags as Flags;
+    let chord = Flags::Command | Flags::Control | Flags::Option | Flags::Shift;
+    if event.modifierFlags() & chord != Flags::Command {
+        return None;
+    }
+    let chars = event.charactersIgnoringModifiers()?;
+    Some(Key::Action(match chars.to_string().as_str() {
+        "c" | "C" => Action::Copy,
+        "s" | "S" => Action::Save,
+        "e" | "E" => Action::Edit,
+        _ => return None,
+    }))
+}
+
+fn capture_key(event: &NSEvent) -> Option<Key> {
+    if let Some(key) = action_shortcut(event) {
+        return Some(key);
+    }
     let flags = event.modifierFlags();
-    let key = match event.keyCode() {
+    Some(match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
-        8 if flags.contains(NSEventModifierFlags::Command)
-            && !flags.contains(NSEventModifierFlags::Shift)
-            && !flags.contains(NSEventModifierFlags::Option)
-            && !flags.contains(NSEventModifierFlags::Control) => Key::Copy,
         8 if !flags.contains(NSEventModifierFlags::Command)
             && !flags.contains(NSEventModifierFlags::Option)
             && !flags.contains(NSEventModifierFlags::Control) => Key::PickColor,
@@ -747,8 +758,33 @@ fn key(event: &NSEvent) {
         46 => Key::Magnifier, // M
         13 => Key::Snap,      // W
         15 => Key::Repeat,    // R
-        _ => return,
+        _ => return None,
+    })
+}
+
+#[test]
+fn command_shortcuts_follow_the_keyboard_layout() {
+    use objc2_app_kit::NSEventType;
+    use objc2_foundation::NSString;
+    let command = |code, text: &str| {
+        let chars = NSString::from_str(text);
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown, CGPoint::default(), NSEventModifierFlags::Command, 0., 0, None, &chars, &chars, false, code,
+        ).unwrap();
+        capture_key(&event)
     };
+    // Dvorak puts O, J and period on the US S, C and E keys.
+    assert_eq!(command(1, "o"), None);
+    assert_eq!(command(8, "j"), None);
+    assert_eq!(command(14, "."), None);
+    assert_eq!(command(41, "s"), Some(Key::Action(Action::Save)));
+    assert_eq!(command(34, "c"), Some(Key::Action(Action::Copy)));
+    assert_eq!(command(2, "e"), Some(Key::Action(Action::Edit)));
+}
+
+fn key(event: &NSEvent) {
+    let Some(key) = capture_key(event) else { return };
+    let flags = event.modifierFlags();
     let mods = Mods { shift: flags.contains(NSEventModifierFlags::Shift), ctrl: flags.contains(NSEventModifierFlags::Control) };
     if let Some(response) = with_open(|open| open.sel.key(key, mods)) {
         respond(response);

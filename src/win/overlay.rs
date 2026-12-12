@@ -893,12 +893,14 @@ pub(super) fn respond(hwnd: HWND, response: Response, before: Point) {
 
 /// A key pressed on the capture screen, mapped to the selector's keys.
 pub(super) fn overlay_key(hwnd: HWND, key: u32) {
+    let ctrl_only = || held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU) && !held(VK_LWIN) && !held(VK_RWIN);
     let key = match key as u16 {
         VK_ESCAPE => Key::Escape,
         VK_RETURN => Key::Enter,
-        0x43 if held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU)
-            && !held(VK_LWIN) && !held(VK_RWIN) => Key::Copy,
-        0x43 if !held(VK_CONTROL) && !held(VK_MENU)
+        VK_C if ctrl_only() => Key::Action(Action::Copy),
+        VK_S if ctrl_only() => Key::Action(Action::Save),
+        VK_E if ctrl_only() => Key::Action(Action::Edit),
+        VK_C if !held(VK_CONTROL) && !held(VK_MENU)
             && !held(VK_LWIN) && !held(VK_RWIN) => Key::PickColor,
         VK_SPACE => Key::Space,
         VK_TAB => Key::Tab,
