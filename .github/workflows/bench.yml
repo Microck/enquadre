@@ -9,6 +9,12 @@ name: bench
 on:
   workflow_dispatch:
     inputs:
+      pr:
+        description: Optional open PR number (run from main with all platforms)
+        type: string
+      reviewed_sha:
+        description: Full reviewed PR head SHA, required with pr
+        type: string
       platforms:
         description: Which benchmark platforms to run
         type: choice
@@ -51,11 +57,15 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  BENCH_SHA: ${{ inputs.reviewed_sha || github.sha }}
   ENQUADRE_UPDATE_PUBKEY: ${{ vars.ENQUADRE_UPDATE_PUBKEY }}
 
 jobs:
   evaluator:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -63,9 +73,28 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Verify the reviewed PR before building
+        if: inputs.pr || inputs.reviewed_sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$PLATFORMS" == all ]]
+          [[ "$PR" =~ ^[1-9][0-9]*$ && "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
+            jq -e --arg sha "$REVIEWED_SHA" '
+              .state == "open" and (.draft | not) and .base.ref == "main" and .head.sha == $sha'
+          gh api "repos/$GITHUB_REPOSITORY/contents/Cargo.toml?ref=$BENCH_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/candidate.toml"
       - id: version
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          manifest=Cargo.toml
+          if [[ -f "$RUNNER_TEMP/candidate.toml" ]]; then manifest="$RUNNER_TEMP/candidate.toml"; fi
+          version=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$manifest")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Test benchmark gate and committed baseline
         run: python3 -m unittest discover -s bench/vm-ci -p 'test_*.py' -v
@@ -82,9 +111,11 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          ref: ${{ env.BENCH_SHA }}
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: "!inputs.pr"
       - run: cargo build --profile dist-windows --locked --target x86_64-pc-windows-msvc
       - name: Package installer and record installed inventory
         shell: pwsh
@@ -116,7 +147,7 @@ jobs:
           })
           $files | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath bench-dist/installed-inventory.json
           [ordered]@{
-            commit         = $env:GITHUB_SHA
+            commit         = $env:BENCH_SHA
             version        = $env:VERSION
             package_file   = "$prefix-Setup.exe"
             package_sha256 = (Get-FileHash -LiteralPath $setup).Hash.ToLower()
@@ -141,9 +172,11 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          ref: ${{ env.BENCH_SHA }}
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: "!inputs.pr"
       - run: cargo build --profile dist --locked --target aarch64-apple-darwin
       - run: pipx install dmgbuild==1.6.7
       - name: Bundle DMG and record metadata
@@ -157,7 +190,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "bench-dist/$dmg"
           exe_sha=$(shasum -a 256 "$RUNNER_TEMP/mnt/Enquadre.app/Contents/MacOS/Enquadre" | awk '{print $1}')
           hdiutil detach "$RUNNER_TEMP/mnt"
-          python3 - "$GITHUB_SHA" "$VERSION" "$dmg" "$pkg_sha" "$exe_sha" <<'PY'
+          python3 - "$BENCH_SHA" "$VERSION" "$dmg" "$pkg_sha" "$exe_sha" <<'PY'
           import json, sys
           data = dict(zip(["commit", "version", "package_file", "package_sha256", "exe_sha256"], sys.argv[1:]))
           open("bench-dist/metadata.json", "w").write(json.dumps(data, indent=2) + "\n")
@@ -181,9 +214,11 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          ref: ${{ env.BENCH_SHA }}
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: "!inputs.pr"
       - name: System libraries
         run: |
           sudo apt-get update
@@ -215,7 +250,7 @@ jobs:
           tar -cf - -C "$temp" "$name" | xz -T1 --arm64 --lzma2=preset=9e,dict=16MiB > "bench-dist/$name.tar.xz"
           pkg_sha=$(sha256sum "bench-dist/$name.tar.xz" | awk '{print $1}')
           exe_sha=$(sha256sum "$stage/Enquadre" | awk '{print $1}')
-          python3 - "$GITHUB_SHA" "$VERSION" "$name.tar.xz" "$pkg_sha" "$exe_sha" <<'PY'
+          python3 - "$BENCH_SHA" "$VERSION" "$name.tar.xz" "$pkg_sha" "$exe_sha" <<'PY'
           import json, sys
           data = dict(zip(["commit", "version", "package_file", "package_sha256", "exe_sha256"], sys.argv[1:]))
           open("bench-dist/metadata.json", "w").write(json.dumps(data, indent=2) + "\n")
@@ -253,7 +288,7 @@ jobs:
             bench-artifact-macos \
             bench-artifact-linux \
             bench-out \
-            "$GITHUB_SHA"
+            "$BENCH_SHA"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -282,7 +317,7 @@ jobs:
             --baseline bench/vm-ci/baseline.json.gz \
             --receipts-dir receipts \
             --platforms macos linux \
-            --commit "$GITHUB_SHA" \
+            --commit "$BENCH_SHA" \
             --candidate-out candidate.json \
             --report-out gate-report.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -320,11 +355,16 @@ jobs:
           RUNNER_REPO: ${{ vars.BLACKSMITH_RUNNER_REPO || 'micr-dev/enquadre-blacksmith-probe' }}
           SOURCE_REPO: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ github.run_id }}
-          COMMIT_SHA: ${{ github.sha }}
+          PR: ${{ inputs.pr }}
+          COMMIT_SHA: ${{ env.BENCH_SHA }}
           VERSION: ${{ needs.evaluator.outputs.version }}
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
+            if [[ -n "$PR" ]]; then
+              echo "::error::Reviewed PRs require the Blacksmith dispatch token"
+              exit 1
+            fi
             echo "BLACKSMITH_DISPATCH_TOKEN is not configured; skipping org Blacksmith x64 dispatch."
             exit 0
           fi
@@ -364,3 +404,35 @@ jobs:
             gate-report-x64.json
           if-no-files-found: ignore
           retention-days: 30
+
+  pr-pending:
+    if: inputs.pr
+    needs: evaluator
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Mark native benchmarks pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$BENCH_SHA" \
+            -f context=bench/native -f state=pending \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+  pr-result:
+    if: always() && inputs.pr && needs.evaluator.result == 'success'
+    needs: [evaluator, pr-pending, gate, bench-windows-x64]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Report both gates on the reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.gate.result == 'success' && needs.bench-windows-x64.result == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$BENCH_SHA" \
+            -f context=bench/native -f state="$STATE" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          test "$STATE" = success
