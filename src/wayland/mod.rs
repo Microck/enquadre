@@ -64,7 +64,7 @@ pub fn is_session() -> bool {
 }
 
 mod capture;
-use capture::{OutputLayout, capture};
+use capture::{OutputLayout, capture, to_bgra};
 
 /// What the capture ended with.
 enum Outcome {
@@ -99,15 +99,53 @@ struct Screen {
     /// Two buffers reused for every frame. A fresh wl_buffer per frame makes the compositor
     /// import (upload) the whole output each time; a reused one only needs its damage.
     buffers: Vec<Buffer>,
-    /// Overlay bounds in the last two committed frames. Each reused buffer last held the
-    /// frame before the previous one, so the damage covers both.
-    shown: [Option<Bounds>; 2],
+    /// Per buffer, what was drawn over the dimmed capture when it was last committed. Only
+    /// that needs dimming again before the buffer is reused, not the whole output.
+    painted: [Option<Bounds>; 2],
+    /// The pixels underneath a stationary action bar, shared across both buffers.
+    backdrop: Option<BarBackdrop>,
+    /// Last frame committed to the surface, regardless of which buffer it used.
+    shown: Option<Bounds>,
     /// The next commit must damage everything (first frame, or a new surface size).
     full: bool,
 }
 
 /// A buffer-pixel rectangle: x0, y0, x1, y1.
 type Bounds = (i32, i32, i32, i32);
+
+/// The screenshot, outline and badge are immutable while the selection stays put.
+/// Save just the clipped rows behind the bar, including its translucent shadow. Each
+/// buffer must have drawn this selection once before it can take the shortcut.
+struct BarBackdrop {
+    selection: Rect,
+    bounds: Bounds,
+    pixels: Vec<u8>,
+    ready: [bool; 2],
+}
+
+impl BarBackdrop {
+    fn new(selection: Rect, canvas: &[u8], w: i32, h: i32, (x0, y0, x1, y1): Bounds) -> Self {
+        let bounds = (x0.clamp(0, w), y0.clamp(0, h), x1.clamp(0, w), y1.clamp(0, h));
+        let mut pixels = Vec::with_capacity(((bounds.2 - bounds.0) * (bounds.3 - bounds.1) * 4) as usize);
+        for row in Self::rows(bounds, w) {
+            pixels.extend_from_slice(&canvas[row]);
+        }
+        Self { selection, bounds, pixels, ready: [false; 2] }
+    }
+
+    fn rows((x0, y0, x1, y1): Bounds, w: i32) -> impl Iterator<Item = std::ops::Range<usize>> {
+        (y0..y1).map(move |y| ((y * w + x0) as usize * 4)..((y * w + x1) as usize * 4))
+    }
+
+    fn restore(&self, canvas: &mut [u8], w: i32) {
+        let mut src = self.pixels.as_slice();
+        for row in Self::rows(self.bounds, w) {
+            let (line, rest) = src.split_at(row.len());
+            canvas[row].copy_from_slice(line);
+            src = rest;
+        }
+    }
+}
 
 fn union(a: Option<Bounds>, b: Option<Bounds>) -> Option<Bounds> {
     match (a, b) {
@@ -281,13 +319,22 @@ impl App {
         let Some(canvas) = screen.buffers[slot].canvas(&mut screen.pool) else {
             return;
         };
-        canvas.copy_from_slice(&screen.dimmed);
-        if let Some(r) = live {
-            for y in r[1].max(0)..r[3].min(h) {
-                let row = (y * w) as usize * 4;
-                let (a, b) = (row + r[0].max(0) as usize * 4, row + r[2].min(w) as usize * 4);
-                canvas[a..b].copy_from_slice(&screen.bright[a..b]);
-            }
+        // The layout and scale are fixed for a given selection on this output.
+        if screen.full || bar.is_none() || screen.backdrop.as_ref().map(|b| b.selection) != live {
+            screen.backdrop = None;
+        }
+        let cached = screen.backdrop.as_ref().filter(|b| b.ready[slot]);
+        let bar_damage = cached.map(|b| b.bounds);
+        if let Some(backdrop) = cached {
+            backdrop.restore(canvas, w);
+            drawn = screen.painted[slot];
+        } else if fresh {
+            canvas.copy_from_slice(&screen.dimmed);
+        } else if let Some(stale) = screen.painted[slot] {
+            restore(canvas, &screen.dimmed, w, h, stale);
+        }
+        if let Some(r) = live.filter(|_| cached.is_none()) {
+            restore(canvas, &screen.bright, w, h, (r[0], r[1], r[2], r[3]));
             let line = (k.round() as i32).max(1);
             let accent = [0x95, 0x7a, 0xe0, 0xff];
             drawn = union(drawn, Some((r[0] - line, r[1] - line, r[2] + line, r[3] + line)));
@@ -309,29 +356,47 @@ impl App {
         if let Some((layout, k)) = bar {
             let (x, y) = layout.origin;
             let sprite = chrome::bar(k, buttons, hot, focus, pressed);
-            drawn = union(drawn, Some(sprite_bounds(x, y, &sprite)));
+            let bounds = sprite_bounds(x, y, &sprite);
+            let backdrop = screen.backdrop.get_or_insert_with(|| BarBackdrop::new(sel.rect(), canvas, w, h, bounds));
+            backdrop.ready[slot] = true;
+            drawn = union(drawn, Some(bounds));
             blend(canvas, w, h, x, y, &sprite);
         }
         if let Some(at) = loupe {
             drawn = union(drawn, Some(draw_loupe(canvas, w, h, &screen.image, at, k)));
         }
-        // Damage what is drawn now plus what the previous buffer showed (now dimmed again),
-        // so the compositor re-uploads a few hundred pixels instead of the whole output.
+        // Buffers can be released out of order. Cover changes relative both to
+        // the last displayed frame and to the last contents of this exact slot.
+        let damage = bar_damage.or_else(|| union(union(screen.shown, screen.painted[slot]), drawn));
         let was_full = screen.full || fresh;
         if was_full {
             screen.surface.damage_buffer(0, 0, w, h);
-        } else if let Some((x0, y0, x1, y1)) = union(union(screen.shown[0], screen.shown[1]), drawn) {
+        } else if let Some((x0, y0, x1, y1)) = damage {
             let pad = 2;
             screen.surface.damage_buffer(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
         }
-        screen.full = false;
-        screen.shown = [drawn, screen.shown[0]];
+        screen.painted[slot] = drawn;
         if screen.buffers[slot].attach_to(&screen.surface).is_ok() {
+            screen.full = false;
+            screen.shown = drawn;
             screen.surface.frame(qh, screen.surface.clone());
             screen.waiting = true;
             screen.surface.commit();
         }
-        self.draw_stats.record_with(draw_timer, || format!("{w}x{h} full={was_full}"));
+        self.draw_stats.record_with(draw_timer, || format!("{w}x{h} full={was_full} bar_only={}", bar_damage.is_some()));
+    }
+}
+
+/// Copies a rectangle of `src` (a full BGRA buffer of the same size) back over `canvas`, clipped.
+fn restore(canvas: &mut [u8], src: &[u8], w: i32, h: i32, (x0, y0, x1, y1): Bounds) {
+    let (x0, x1) = (x0.clamp(0, w), x1.clamp(0, w));
+    if x0 >= x1 {
+        return;
+    }
+    for y in y0.max(0)..y1.min(h) {
+        let row = (y * w) as usize * 4;
+        let (a, b) = (row + x0 as usize * 4, row + x1 as usize * 4);
+        canvas[a..b].copy_from_slice(&src[a..b]);
     }
 }
 
@@ -414,18 +479,6 @@ fn draw_loupe(canvas: &mut [u8], w: i32, h: i32, image: &RgbaImage, at: (i32, i3
     let by = y + side + (4. * k) as i32;
     blend(canvas, w, h, x, by, &badge);
     union(Some((x, y, x + side, y + side)), Some(sprite_bounds(x, by, &badge))).unwrap()
-}
-
-/// Premultiplied BGRA for wl_shm's ARGB8888 (little-endian), optionally dimmed to 65%.
-fn to_bgra(image: &RgbaImage, dim: bool) -> Vec<u8> {
-    image
-        .pixels()
-        .flat_map(|p| {
-            let [r, g, b, _] = p.0;
-            let k = |c: u8| if dim { (u16::from(c) * 166 / 255) as u8 } else { c };
-            [k(b), k(g), k(r), 255]
-        })
-        .collect()
 }
 
 /// Runs the capture screen on every output and acts on the choice. Returns once the screen is
@@ -511,12 +564,13 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
         } else {
             return Err("this compositor has neither layer-shell nor xdg-shell".into());
         }
-        let bytes = (shot.image.width() * shot.image.height() * 4) as usize;
+        let (dimmed, bright) = to_bgra(&shot.image);
+        let bytes = dimmed.len();
         app.screens.push(Screen {
             name: shot.name,
             logical: shot.logical,
-            dimmed: to_bgra(&shot.image, true),
-            bright: to_bgra(&shot.image, false),
+            dimmed,
+            bright,
             image: shot.image,
             layer,
             window,
@@ -526,7 +580,9 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
             waiting: false,
             dirty: false,
             buffers: Vec::new(),
-            shown: [None, None],
+            painted: [None, None],
+            backdrop: None,
+            shown: None,
             full: true,
             pool: SlotPool::new(bytes * 2, &app.shm).map_err(|e| e.to_string())?,
         });
@@ -559,6 +615,15 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
         }
         if !prepared && app.screens.iter().any(|screen| screen.waiting) {
             conn.flush().map_err(|e| e.to_string())?;
+            // The first bar otherwise pays for a two-pass shadow blur on the input
+            // thread. Warm the per-scale cache only after the overlay is on its way.
+            let scales: Vec<_> = app.screens.iter().map(Screen::k).collect();
+            let buttons = app.buttons;
+            let _ = std::thread::Builder::new().spawn(move || {
+                for scale in scales {
+                    chrome::bar_base(scale, buttons);
+                }
+            });
             editor = super::unix::PreparedChild::start("--editor");
             prepared = true;
         }
@@ -848,6 +913,46 @@ mod tests {
             assert!(!region_fits(region, size));
         }
         assert!(region_fits([0, 0, 1280, 720], size));
+    }
+
+    #[test]
+    fn bar_backdrop_restores_only_the_clipped_shadow_and_buttons() {
+        let (w, h) = (37, 19);
+        let original: Vec<u8> = (0..w * h * 4).map(|i| (i % 251) as u8).collect();
+        for bounds in [(-3, -2, 20, 6), (17, 7, 42, 26), (3, 5, 28, 17)] {
+            let backdrop = BarBackdrop::new([1, 2, 3, 4], &original, w, h, bounds);
+            let mut canvas = original.clone();
+            for color in [[0, 0, 0, 255], [255, 50, 90, 255]] {
+                fill(&mut canvas, w, h, bounds, color);
+                backdrop.restore(&mut canvas, w);
+                assert_eq!(canvas, original);
+            }
+            // Restoring the bar must leave the rest of the selection alone.
+            canvas.fill(0);
+            backdrop.restore(&mut canvas, w);
+            let mut outside = original.clone();
+            fill(&mut outside, w, h, bounds, [0; 4]);
+            for ((before, after), other) in original.iter().zip(canvas).zip(outside) {
+                assert_eq!(*before, after + other);
+            }
+        }
+    }
+
+    #[test]
+    fn restoring_the_painted_bounds_brings_back_the_dimmed_capture() {
+        let (w, h) = (16, 9);
+        let dimmed: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
+        let mut canvas = dimmed.clone();
+        let mut painted = None;
+        // Overlays that stick out of the buffer are clipped when drawn and when restored.
+        for bounds in [(2, 1, 6, 4), (-3, -2, 4, 3), (12, 6, 20, 12), (5, 5, 5, 8)] {
+            if let Some(stale) = painted {
+                restore(&mut canvas, &dimmed, w, h, stale);
+            }
+            assert_eq!(canvas, dimmed);
+            fill(&mut canvas, w, h, bounds, [1, 2, 3, 255]);
+            painted = Some(bounds);
+        }
     }
 }
 
