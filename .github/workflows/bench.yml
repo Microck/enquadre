@@ -368,22 +368,14 @@ jobs:
             echo "BLACKSMITH_DISPATCH_TOKEN is not configured; skipping org Blacksmith x64 dispatch."
             exit 0
           fi
-          before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          gh workflow run qualify-ci.yml -R "$RUNNER_REPO" --ref main \
-            -f source_repo="$SOURCE_REPO" \
-            -f source_run_id="$SOURCE_RUN_ID" \
-            -f commit="$COMMIT_SHA" \
-            -f version="$VERSION"
-          run_id=""
-          for _ in $(seq 1 30); do
-            sleep 5
-            run_id=$(gh run list -R "$RUNNER_REPO" --workflow qualify-ci.yml --created ">=$before" -L 1 --json databaseId --jq '.[0].databaseId // ""')
-            [ -n "$run_id" ] && break
-          done
-          if [ -z "$run_id" ]; then
-            echo "Timed out waiting for Blacksmith qualify-ci.yml run to start" >&2
-            exit 1
-          fi
+          run_id=$(gh api "repos/$RUNNER_REPO/actions/workflows/qualify-ci.yml/dispatches" \
+            -f ref=main -F return_run_details=true \
+            -f "inputs[source_repo]=$SOURCE_REPO" \
+            -f "inputs[source_run_id]=$SOURCE_RUN_ID" \
+            -f "inputs[commit]=$COMMIT_SHA" \
+            -f "inputs[version]=$VERSION" \
+            --jq '.workflow_run_id')
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::Missing Blacksmith run ID"; exit 1; }
           echo "Watching Blacksmith Enquadre-only run: https://github.com/$RUNNER_REPO/actions/runs/$run_id"
           gh run watch "$run_id" -R "$RUNNER_REPO" --exit-status
           mkdir -p receipts-x64
