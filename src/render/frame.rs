@@ -142,6 +142,20 @@ pub(super) fn paste(
     }
     let mut outside = Cow::Borrowed(backdrop);
     paint(&mut out, &mut outside);
+    // Padding has zero image coverage. Use the painted backdrop there too, since
+    // filtering the rectangular image can spread hidden corner colors past its edges.
+    if padding > 0 && matches!(outside, Cow::Owned(_)) {
+        let raw: &mut [u8] = &mut out;
+        let rows = raw.chunks_exact_mut(stride).zip(outside.as_raw().chunks_exact(stride));
+        for (y, (dst, src)) in rows.enumerate() {
+            if (padding..padding + h).contains(&(y as u32)) {
+                dst[..left].copy_from_slice(&src[..left]);
+                dst[left + row_len..].copy_from_slice(&src[left + row_len..]);
+            } else {
+                dst.copy_from_slice(src);
+            }
+        }
+    }
     // Each edge pixel straddles two scenes. Mix their premultiplied colors exactly once.
     let corner = radius.ceil() as u32;
     let edges = |n: u32| (0..corner.min(n / 2)).chain((n - corner).max(n / 2)..n);

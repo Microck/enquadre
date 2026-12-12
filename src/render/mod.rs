@@ -103,19 +103,23 @@ pub fn compose(
     let mut out = if framed {
         let (base, rest) = shapes.split_at(shapes.iter().take_while(|s| content(s)).count());
         paint(&mut cropped, base, pt(-r.x, -r.y));
-        // Filters that sample a rounded corner need both scenes, even without a
-        // later layer. Away from the corners the input pixels are identical.
+        // Filters crossing into padding or sampling a corner need both scenes,
+        // even when there is no later layer.
         let before_rounding = |shape: &Shape| {
-            if !content(shape) {
-                if !samples_neighbors(shape) {
-                    return false;
-                }
-                if matches!(shape.kind, Kind::Redact(_, _, _, true)) {
-                    return true;
-                }
+            let filter = samples_neighbors(shape);
+            if !content(shape) && !filter {
+                return false;
+            }
+            if matches!(shape.kind, Kind::Redact(_, _, _, true)) {
+                return true;
             }
             let mapped = shape.map(|p| orient.fwd(p));
             let bounds = mapped.bounds();
+            let crosses_edge = bounds.x < r.x || bounds.y < r.y
+                || bounds.right() > r.right() || bounds.bottom() > r.bottom();
+            if filter && crosses_edge {
+                return true;
+            }
             let margin = radius + if matches!(mapped.kind, Kind::Text(..)) {
                 (mapped.font_size() * 0.25).ceil()
             } else {
@@ -1059,6 +1063,30 @@ mod tests {
         editor.set_crop(Rect::spanning(pt(150., 50.), pt(160., 60.)));
         assert_eq!(editor.doc().crop, Some(square));
         assert_eq!(editor.render(false).dimensions(), (10, 10));
+    }
+
+    #[test]
+    fn corner_filters_keep_hidden_source_out_of_padding() {
+        for style in [RedactStyle::Pixelate, RedactStyle::Blur] {
+            let mut editor = Editor::new(solid(40, 40));
+            editor.edit().frame = Frame {
+                enabled: true, padding: 5., radius: 12., shadow: false,
+                background: Background::None,
+            };
+            let corner = Rect::spanning(pt(-1., -1.), pt(2., 2.));
+            editor.edit().shapes.push(Shape {
+                crop_with_source: false, kind: Kind::Redact(corner, style, 0., false),
+                color: [0; 3], size: 4.,
+            });
+            editor.commit();
+            let image = editor.render(false);
+            for y in 4..7 {
+                for x in 4..7 {
+                    assert_eq!(image.get_pixel(x, y).0, [0; 4], "{style:?} at {x},{y}");
+                }
+            }
+            assert_preview_and_png(&editor, &image);
+        }
     }
 
     #[test]
