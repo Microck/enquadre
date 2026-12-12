@@ -94,7 +94,7 @@ jobs:
           manifest=Cargo.toml
           if [[ -f "$RUNNER_TEMP/candidate.toml" ]]; then manifest="$RUNNER_TEMP/candidate.toml"; fi
           version=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$manifest")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?([+][A-Za-z0-9.-]+)?$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Test benchmark gate and committed baseline
         run: python3 -m unittest discover -s bench/vm-ci -p 'test_*.py' -v
