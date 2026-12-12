@@ -12,13 +12,13 @@ EXPECTED_COMMIT="$4"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OSMATES="${OSMATES:-$HOME/.local/bin/osmates}"
-MAC_VM="enquadre-macos"
-LINUX_VM="enquadre-linux"
 MAC_OBSERVER_SHA="034a02068a70926836efe184e049fdbe2834605b4877dbac3195cd80ad200018"
 LINUX_OBSERVER_SHA="af32f8170e6dd9efc0565b3a7752d99f00246389d90ea5a4326af6d2baa79a41"
 
 mkdir -p "$OUTPUT_DIR"
 RUN_ID="$(date -u +%Y%m%d-%H%M%S)-$$"
+MAC_VM="bench-macos-$RUN_ID"
+LINUX_VM="bench-linux-$RUN_ID"
 TIMINGS_FILE="$OUTPUT_DIR/unix-timings.json"
 
 ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -31,6 +31,12 @@ assert_no_running_vms() {
     printf '%s\n' "$list" >&2
     exit 1
   fi
+}
+
+# The sandbox has no host shares or clipboard and is deleted on stop.
+# Tie it to this shell so cancellation also stops the guest.
+clone_guest() {
+  "$OSMATES" vm clone "$1" "$2" --preset agent-sandbox --egress blocked --owner-pid "$$"
 }
 
 # The guest agent can answer before the signed-in desktop helper is ready.
@@ -100,16 +106,16 @@ MAC_OUT="$OUTPUT_DIR/macos-run"
 mkdir -p "$MAC_OUT"
 
 cleanup_mac() {
+  trap - EXIT
   local copy_ok=1
-  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/trial" "$MAC_OUT/trial" 2>/dev/null || copy_ok=0
-  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/installed-inventory.json" "$MAC_OUT/installed-inventory.json" 2>/dev/null || copy_ok=0
-  if [[ $copy_ok == 1 ]]; then
-    "$OSMATES" vm exec "$MAC_VM" --user microck -- rm -rf "$MAC_STAGE" 2>/dev/null || true
-  fi
-  "$OSMATES" vm stop "$MAC_VM" || true
+  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/trial" "$MAC_OUT/trial" || copy_ok=0
+  "$OSMATES" vm copy "$MAC_VM:$MAC_STAGE/installed-inventory.json" "$MAC_OUT/installed-inventory.json" || copy_ok=0
+  "$OSMATES" vm stop "$MAC_VM"
   MAC_CLEANUP_END="$(ts)"
   write_timings
+  [[ $copy_ok == 1 ]]
 }
+clone_guest enquadre-macos "$MAC_VM"
 trap cleanup_mac EXIT
 
 "$OSMATES" vm start "$MAC_VM"
@@ -170,7 +176,6 @@ EOF
 
 MAC_END="$(ts)"
 cleanup_mac
-trap - EXIT
 assert_no_running_vms
 
 python3 "$SCRIPT_DIR/receipts.py" macos enquadre "$MAC_VER" arm64 \
@@ -189,16 +194,16 @@ LINUX_OUT="$OUTPUT_DIR/linux-run"
 mkdir -p "$LINUX_OUT"
 
 cleanup_linux() {
+  trap - EXIT
   local copy_ok=1
-  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/trial" "$LINUX_OUT/trial" 2>/dev/null || copy_ok=0
-  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/installed-inventory.json" "$LINUX_OUT/installed-inventory.json" 2>/dev/null || copy_ok=0
-  if [[ $copy_ok == 1 ]]; then
-    "$OSMATES" vm exec "$LINUX_VM" --user microck -- rm -rf "$LINUX_STAGE" 2>/dev/null || true
-  fi
-  "$OSMATES" vm stop "$LINUX_VM" || true
+  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/trial" "$LINUX_OUT/trial" || copy_ok=0
+  "$OSMATES" vm copy "$LINUX_VM:$LINUX_STAGE/installed-inventory.json" "$LINUX_OUT/installed-inventory.json" || copy_ok=0
+  "$OSMATES" vm stop "$LINUX_VM"
   LINUX_CLEANUP_END="$(ts)"
   write_timings
+  [[ $copy_ok == 1 ]]
 }
+clone_guest enquadre-linux "$LINUX_VM"
 trap cleanup_linux EXIT
 
 "$OSMATES" vm start "$LINUX_VM"
@@ -250,7 +255,6 @@ EOF
 
 LINUX_END="$(ts)"
 cleanup_linux
-trap - EXIT
 assert_no_running_vms
 
 python3 "$SCRIPT_DIR/receipts.py" linux enquadre "$LINUX_VER" arm64 \

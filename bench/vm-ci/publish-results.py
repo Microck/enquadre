@@ -58,6 +58,14 @@ def assemble(unix, windows, root, release_commit, tree, version):
             "source_tree": tree, "platforms": platforms}
 
 
+def bound_to_run(run, commit, successful_jobs):
+    if run["event"] == "workflow_dispatch" and any(name.startswith("reviewed-pr-") for name in successful_jobs):
+        return run["head_branch"] == "main" and f"reviewed-pr-{commit['sha']}" in successful_jobs
+    if commit["sha"] == run["head_sha"]:
+        return True
+    return run["event"] == "pull_request" and any(p["sha"] == run["head_sha"] for p in commit["parents"])
+
+
 def collect(repo, tree, directory):
     # A PR merge commit and its final merge can have different SHAs but identical trees.
     runs = json.loads(gh("api", f"repos/{repo}/actions/workflows/bench.yml/runs?status=success&per_page=100"))["workflow_runs"]
@@ -70,8 +78,8 @@ def collect(repo, tree, directory):
         if not required <= names:
             continue
         jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
-        if not all(any(job["name"] == name and job["conclusion"] == "success" for job in jobs)
-                   for name in ("gate", "bench-windows-x64")):
+        successful_jobs = {job["name"] for job in jobs if job["conclusion"] == "success"}
+        if not {"gate", "bench-windows-x64"} <= successful_jobs:
             continue
         target = directory / str(run["id"])
         for name in required:
@@ -82,8 +90,7 @@ def collect(repo, tree, directory):
         for candidate, report_file in ((unix, "gate-report.json"), (windows, "gate-report-x64.json")):
             commit = source_commit(repo, candidate["commit"])
             report = load_json(target / report_file)
-            bound_to_run = candidate["commit"] == run["head_sha"] or run["head_sha"] in [p["sha"] for p in commit["parents"]]
-            matched &= (bound_to_run and commit["tree"]["sha"] == tree
+            matched &= (bound_to_run(run, commit, successful_jobs) and commit["tree"]["sha"] == tree
                         and report["commit"] == candidate["commit"] and report["passed"] is True)
         if matched:
             return unix, windows
