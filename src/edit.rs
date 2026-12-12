@@ -129,8 +129,8 @@ pub enum Kind {
     Highlight(Rect),
     /// Text with its top-left corner at the point. Text stays upright when the image rotates.
     Text(Pt, String),
-    /// Pixelate, blur or black out a box. `strength` is 0..1.
-    Redact(Rect, RedactStyle, f32),
+    /// Redaction box, style, strength (0..1), and whether to redact outside the box.
+    Redact(Rect, RedactStyle, f32, bool),
     /// Dims everything outside the box.
     Spotlight(Rect),
     /// A numbered step marker: a filled disc with its number, centered on the point.
@@ -157,31 +157,22 @@ impl std::fmt::Debug for Layer {
     }
 }
 
-/// Largest share of the visible image's width and height a new image layer takes.
-pub const LAYER_FIT: f32 = 0.6;
-
-/// An image layer's box is at most this many times the image's width and height. The renderer
-/// scales the whole layer to its box before clipping it to the image, so an unbounded box (a
-/// 1 x 1000 picture pulled wide) would ask for gigabytes; twice the image still lets a layer be
-/// enlarged past the edges to show only part of it.
+/// Bound the scaled layer allocation even for very thin pictures.
 pub const LAYER_MAX: f32 = 2.;
 
-/// Where a new image layer of `size` pixels goes inside `area` (the visible part of the image,
-/// in oriented space): centered on `center`, scaled down (never up) to [`LAYER_FIT`] of the
-/// area, and moved as needed to sit wholly inside it. Whole pixels, so an unscaled paste stays
-/// sharp.
-pub fn layer_rect(size: (u32, u32), area: Rect, center: Pt) -> Rect {
+/// Keep the drop point and native pixels, subject to the same size limit as resizing.
+fn layer_rect(size: (u32, u32), image: (f32, f32), center: Pt) -> Rect {
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
-    let k = (LAYER_FIT * area.w / w).min(LAYER_FIT * area.h / h).min(1.);
-    let (w, h) = ((w * k).round().max(1.), (h * k).round().max(1.));
-    let x = (center.x - w / 2.).round().min(area.right() - w).max(area.x);
-    let y = (center.y - h / 2.).round().min(area.bottom() - h).max(area.y);
-    Rect { x, y, w, h }
+    let scale = (LAYER_MAX * image.0 / w).min(LAYER_MAX * image.1 / h).min(1.);
+    let (w, h) = ((w * scale).round().max(1.), (h * scale).round().max(1.));
+    Rect { x: (center.x - w / 2.).round(), y: (center.y - h / 2.).round(), w, h }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     pub kind: Kind,
+    /// A manual crop clips existing text and pictures until they are repositioned.
+    pub crop_with_source: bool,
     pub color: [u8; 3],
     /// Stroke width in pixels. Text uses `size * TEXT_SIZE_FACTOR` as its font size.
     pub size: f32,
@@ -201,7 +192,7 @@ impl Shape {
             Kind::Rectangle(r) => Kind::Rectangle(rect(r)),
             Kind::Highlight(r) => Kind::Highlight(rect(r)),
             Kind::Text(at, text) => Kind::Text(f(*at), text.clone()),
-            Kind::Redact(r, style, strength) => Kind::Redact(rect(r), *style, *strength),
+            Kind::Redact(r, style, strength, outside) => Kind::Redact(rect(r), *style, *strength, *outside),
             Kind::Spotlight(r) => Kind::Spotlight(rect(r)),
             Kind::Step(at, n) => Kind::Step(f(*at), *n),
             Kind::Image(r, layer) => Kind::Image(rect(r), layer.clone()),
@@ -359,12 +350,14 @@ pub fn distance(p: Pt, a: Pt, b: Pt) -> f32 {
     (v.x - t * d.x).hypot(v.y - t * d.y)
 }
 
-/// Frame background: none (transparent), one of [`render::PRESETS`], or a solid color.
+/// Frame background: none (transparent), one of [`render::PRESETS`], or a custom fill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Background {
     None,
     Preset(usize),
     Solid([u8; 3]),
+    /// Two RGB stops and a clockwise angle in degrees from the top.
+    Gradient([u32; 2], u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -442,6 +435,8 @@ pub struct Document {
     pub flip: bool,
     /// Crop in oriented space, whole pixels. `None` keeps the whole image.
     pub crop: Option<Rect>,
+    /// Source pixels visible before an image layer extended the canvas beyond a manual crop.
+    pub source_clip: Option<Rect>,
     pub frame: Frame,
 }
 
@@ -449,9 +444,9 @@ impl Document {
     /// Rotates 90° clockwise, carrying the crop along.
     pub fn rotate(&mut self, oriented: (f32, f32)) {
         let h = oriented.1;
-        self.crop = self
-            .crop
-            .map(|c| Rect::spanning(pt(h - c.y, c.x), pt(h - c.bottom(), c.right())));
+        for c in [&mut self.crop, &mut self.source_clip].into_iter().flatten() {
+            *c = Rect::spanning(pt(h - c.y, c.x), pt(h - c.bottom(), c.right()));
+        }
         self.turns = (self.turns + 1) % 4;
     }
 
@@ -465,10 +460,9 @@ impl Document {
             self.turns = (self.turns + 2) % 4;
         }
         let w = oriented.0;
-        self.crop = self.crop.map(|c| Rect {
-            x: w - c.right(),
-            ..c
-        });
+        for c in [&mut self.crop, &mut self.source_clip].into_iter().flatten() {
+            c.x = w - c.right();
+        }
     }
 }
 
@@ -477,6 +471,7 @@ impl Document {
 pub struct Layout {
     /// Visible part of the oriented image.
     pub visible: Rect,
+    pub source_clip: Option<Rect>,
     pub padding: f32,
 }
 
@@ -526,6 +521,7 @@ impl Editor {
             turns: 0,
             flip: false,
             crop: None,
+            source_clip: None,
             frame: Frame::for_size(w, h),
         };
         Self {
@@ -595,12 +591,29 @@ impl Editor {
     /// Stores a whole-pixel crop in oriented space, keeping at least one source pixel per axis.
     pub fn set_crop(&mut self, rect: Rect) {
         let (w, h) = self.orient().size();
-        let x0 = rect.x.round().clamp(0., (w - 1.).max(0.));
-        let y0 = rect.y.round().clamp(0., (h - 1.).max(0.));
-        let x1 = rect.right().round().clamp((x0 + 1.).min(w), w);
-        let y1 = rect.bottom().round().clamp((y0 + 1.).min(h), h);
+        let x0 = rect.x.round().min(w - 1.);
+        let y0 = rect.y.round().min(h - 1.);
+        let x1 = rect.right().round().max(x0 + 1.).max(1.);
+        let y1 = rect.bottom().round().max(y0 + 1.).max(1.);
         let rect = Rect::spanning(pt(x0, y0), pt(x1, y1));
+        if self.set_canvas(rect) {
+            let doc = self.edit();
+            doc.source_clip = doc.crop;
+            for shape in &mut doc.shapes {
+                shape.crop_with_source = doc.crop.is_some() && matches!(shape.kind, Kind::Image(..) | Kind::Text(..));
+            }
+        }
+    }
+
+    fn set_canvas(&mut self, rect: Rect) -> bool {
+        let (w, h) = self.orient().size();
+        // At low zoom a short pointer movement can otherwise allocate gigabytes.
+        let canvas = rect.union(Rect { x: 0., y: 0., w, h });
+        if canvas.w * canvas.h > (w * h).max(64_000_000.) || canvas.w.max(canvas.h) > w.max(h).max(16384.) {
+            return false;
+        }
         self.edit().crop = (rect != Rect { x: 0., y: 0., w, h }).then_some(rect);
+        true
     }
 
     /// Output placement. `uncropped` shows the whole oriented image without the frame, for the
@@ -611,11 +624,14 @@ impl Editor {
         let whole = Rect { x: 0., y: 0., w, h };
         if uncropped {
             return Layout {
-                visible: whole,
+                // Keep the viewport fixed during a drag, then fit the expanded canvas on release.
+                source_clip: None,
+                visible: self.history[self.index].crop.map_or(whole, |crop| whole.union(crop)),
                 padding: 0.,
             };
         }
         Layout {
+            source_clip: doc.source_clip,
             visible: doc.crop.unwrap_or(whole),
             padding: if doc.frame.enabled {
                 doc.frame.padding.round()
@@ -634,28 +650,62 @@ impl Editor {
     /// Replaces shape `index` with `shape`, given in oriented space.
     pub fn set_oriented(&mut self, index: usize, shape: &Shape) {
         let orient = self.orient();
-        self.edit().shapes[index] = shape.map(|p| orient.inv(p));
+        let mut placed = shape.map(|p| orient.inv(p));
+        placed.crop_with_source = false;
+        self.edit().shapes[index] = placed;
     }
 
     /// Topmost shape under `p` (oriented space).
     pub fn hit(&self, p: Pt, tolerance: f32) -> Option<usize> {
-        (0..self.doc().shapes.len())
-            .rev()
-            .find(|&i| self.oriented(i).hit(p, tolerance))
+        // Hover runs on every pointer move. Transform the pointer once instead of cloning
+        // each stroke. Text stays upright, so only its origin moves with the image.
+        let orient = self.orient();
+        let source = orient.inv(p);
+        let doc = self.doc();
+        doc.shapes.iter().rposition(|shape| {
+            if shape.crop_with_source && doc.source_clip.is_some_and(|clip| !clip.contains(p, 0.)) {
+                return false;
+            }
+            let local = match &shape.kind {
+                Kind::Text(at, _) => p - orient.fwd(*at) + *at,
+                _ => source,
+            };
+            shape.hit(local, tolerance)
+        })
     }
 
-    /// Adds `pixels` on top as an image layer, placed by [`layer_rect`] in the visible image
-    /// around `center` (oriented space), as one undo step. Returns the layer's index.
-    pub fn add_layer(&mut self, pixels: RgbaImage, center: Pt) -> usize {
-        let rect = layer_rect(pixels.dimensions(), self.layout(false).visible, center);
+    /// Fit once on release so resizing the viewport cannot move the pointer's anchor mid-drag.
+    pub fn commit_placement(&mut self, index: usize) -> Option<usize> {
+        if let Some(doc) = &self.live
+            && matches!(doc.shapes[index].kind, Kind::Image(..))
+            && let Some(rect) = self.oriented(index).rect()
+        {
+            let layer = Rect {
+                x: rect.x.round(), y: rect.y.round(),
+                w: rect.w.round().max(1.), h: rect.h.round().max(1.),
+            };
+            let visible = self.layout(false).visible;
+            let expanded = visible.union(layer);
+            if expanded != visible && !self.set_canvas(expanded) {
+                self.cancel();
+                return None;
+            }
+        }
+        self.commit();
+        Some(index)
+    }
+
+    /// Adding the layer and any extra canvas takes one undo step.
+    pub fn add_layer(&mut self, pixels: RgbaImage, center: Pt) -> Option<usize> {
+        let rect = layer_rect(pixels.dimensions(), self.orient().size(), center);
         let (orient, doc) = (self.orient(), self.doc());
         // Stored like the capture: turned back to source orientation, so the layer shows
         // upright now and follows later turns and flips.
         let layer = Layer(Arc::new(render::unoriented(&pixels, doc.turns, doc.flip)));
-        let shape = Shape { kind: Kind::Image(rect, layer), color: [0; 3], size: 0. };
+        let shape = Shape { crop_with_source: false, kind: Kind::Image(rect, layer), color: [0; 3], size: 0. };
         self.edit().shapes.push(shape.map(|p| orient.inv(p)));
-        self.commit();
-        self.doc().shapes.len() - 1
+        let index = self.doc().shapes.len() - 1;
+        self.commit_placement(index)
     }
 
     /// Composes the document into the output image used by the preview, Copy and Save.
@@ -671,8 +721,11 @@ impl Editor {
 
     pub fn display(&self, uncropped: bool) -> Arc<gpui::RenderImage> {
         let doc = self.doc();
+        let layout = self.layout(uncropped);
+        let (w, h) = self.orient().size();
         if doc.shapes.is_empty() && doc.turns == 0 && !doc.flip
-            && (uncropped || (doc.crop.is_none() && !doc.frame.enabled))
+            && layout.source_clip.is_none() && (uncropped || !doc.frame.enabled)
+            && layout.visible == (Rect { x: 0., y: 0., w, h })
         {
             return self.source.clone();
         }
@@ -726,6 +779,7 @@ mod tests {
     fn history_records_one_step_per_gesture() {
         let mut editor = Editor::new(RgbaImage::new(10, 10));
         let shape = Shape {
+            crop_with_source: false,
             kind: Kind::Arrow(pt(1., 1.), pt(2., 2.)),
             color: [255, 0, 0],
             size: 4.,
@@ -746,21 +800,75 @@ mod tests {
     }
 
     #[test]
-    fn layers_shrink_to_fit_and_stay_inside_the_visible_image() {
-        let area = Rect { x: 0., y: 0., w: 1000., h: 500. };
-        // Small pictures keep their size, centered on the point.
-        assert_eq!(layer_rect((100, 50), area, pt(500., 250.)), Rect { x: 450., y: 225., w: 100., h: 50. });
-        // Large ones shrink to 60% of the tighter axis, keeping their ratio.
-        assert_eq!(layer_rect((2000, 500), area, pt(500., 250.)), Rect { x: 200., y: 175., w: 600., h: 150. });
-        // A drop near a corner slides back inside, here inside a crop.
-        let crop = Rect { x: 100., y: 100., w: 200., h: 200. };
-        assert_eq!(layer_rect((50, 50), crop, pt(0., 290.)), Rect { x: 100., y: 250., w: 50., h: 50. });
+    fn image_placement_grows_the_canvas_in_one_undo_step() {
+        let source = RgbaImage::from_pixel(20, 10, image::Rgba([255; 4]));
+        let mut editor = Editor::new(source.clone());
+        let red = image::Rgba([255, 0, 0, 255]);
+        let index = editor.add_layer(RgbaImage::from_pixel(30, 4, red), pt(10., 5.)).unwrap();
+        let pasted = editor.render(false);
+        assert_eq!(pasted.dimensions(), (30, 10));
+        assert_eq!(pasted.get_pixel(0, 0).0, [0; 4]);
+        assert_eq!(*pasted.get_pixel(29, 4), red);
+
+        let moved = editor.oriented(index).map(|p| p + pt(-7., -6.));
+        editor.set_oriented(index, &moved);
+        editor.commit_placement(index).unwrap();
+        let shifted = editor.render(false);
+        assert_eq!(shifted.dimensions(), (37, 13));
+        assert_eq!(*shifted.get_pixel(0, 0), red);
+        assert_eq!(shifted.get_pixel(36, 12).0, [0; 4]);
+        editor.undo();
+        assert_eq!(editor.render(false), pasted);
+        editor.undo();
+        assert_eq!(editor.render(false), source);
+        editor.redo();
+        assert_eq!(editor.render(false), pasted);
+    }
+
+    #[test]
+    fn expanding_a_layer_does_not_uncover_the_cropped_source() {
+        let mut editor = Editor::new(RgbaImage::from_pixel(40, 30, image::Rgba([255; 4])));
+        editor.set_crop(Rect::spanning(pt(10., 10.), pt(30., 20.)));
+        editor.commit();
+        let red = image::Rgba([255, 0, 0, 255]);
+        let index = editor.add_layer(RgbaImage::from_pixel(6, 6, red), pt(30., 20.)).unwrap();
+        let mut shape = editor.oriented(index);
+        shape.drag_handle(2, pt(27., 17.), pt(39., 29.), (40., 30.));
+        editor.set_oriented(index, &shape);
+        editor.commit_placement(index).unwrap();
+        let expanded = editor.render(false);
+        assert_eq!(expanded.dimensions(), (29, 19));
+        assert_eq!(expanded.get_pixel(28, 0).0, [0; 4]);
+        assert_eq!(*expanded.get_pixel(28, 18), red);
+        editor.edit().rotate((40., 30.));
+        editor.commit();
+        assert_eq!(editor.render(false), image::imageops::rotate90(&expanded));
+        editor.undo();
+        editor.undo();
+        assert_eq!(editor.render(false).dimensions(), (23, 13));
+    }
+
+    #[test]
+    fn expansion_respects_prior_crops_and_rejects_unrepresentable_drops() {
+        let mut editor = Editor::new(RgbaImage::from_pixel(40, 30, image::Rgba([255; 4])));
+        let red = RgbaImage::from_pixel(10, 10, image::Rgba([255, 0, 0, 255]));
+        editor.add_layer(red.clone(), pt(5., 5.)).unwrap();
+        editor.set_crop(Rect::spanning(pt(10., 0.), pt(40., 30.)));
+        editor.commit();
+        editor.add_layer(red.clone(), pt(5., 25.)).unwrap();
+        assert_eq!(editor.render(false).get_pixel(0, 0).0, [0; 4]);
+        editor.edit().shapes.clear();
+        editor.commit();
+        assert_eq!(editor.display(false).as_bytes(0).unwrap()[3], 0);
+        assert!(editor.add_layer(red, pt(20000., 0.)).is_none());
+        assert!(editor.doc().shapes.is_empty());
     }
 
     #[test]
     fn image_layer_resizes_without_stretching() {
         let pixels = Layer(Arc::new(RgbaImage::new(4, 2)));
         let mut shape = Shape {
+            crop_with_source: false,
             kind: Kind::Image(Rect { x: 0., y: 0., w: 40., h: 20. }, pixels),
             color: [0; 3],
             size: 0.,
@@ -776,10 +884,9 @@ mod tests {
     #[test]
     fn image_layer_stays_within_twice_the_image() {
         // A 1 x 1000 picture pasted into a 1000 x 1000 image, then pulled 1000 px wide: the
-        // width would make it 600000 px tall, so the height stops at twice the image instead.
-        let area = Rect { x: 0., y: 0., w: 1000., h: 1000. };
+        // width would make it 1000000 px tall, so the height stops at twice the image instead.
         let pixels = Layer(Arc::new(RgbaImage::new(1, 1000)));
-        let mut shape = Shape { kind: Kind::Image(layer_rect((1, 1000), area, pt(500., 500.)), pixels), color: [0; 3], size: 0. };
+        let mut shape = Shape { crop_with_source: false, kind: Kind::Image(layer_rect((1, 1000), (1000., 1000.), pt(500., 500.)), pixels), color: [0; 3], size: 0. };
         let r = shape.rect().unwrap();
         assert!(r.w <= 1000. && r.h <= 1000., "a new layer fits the image: {r:?}");
         let aspect = r.w / r.h;
@@ -790,7 +897,7 @@ mod tests {
         assert!((r.w / r.h - aspect).abs() < 1e-6, "the ratio holds: {r:?}");
         // A wide picture is held by the width the same way.
         let pixels = Layer(Arc::new(RgbaImage::new(40, 20)));
-        let mut shape = Shape { kind: Kind::Image(Rect { x: 0., y: 0., w: 40., h: 20. }, pixels), color: [0; 3], size: 0. };
+        let mut shape = Shape { crop_with_source: false, kind: Kind::Image(Rect { x: 0., y: 0., w: 40., h: 20. }, pixels), color: [0; 3], size: 0. };
         shape.drag_handle(2, pt(0., 0.), pt(1e6, 1e6), (1000., 1000.));
         assert_eq!(shape.rect(), Some(Rect { x: 0., y: 0., w: 2000., h: 1000. }));
     }
@@ -804,7 +911,7 @@ mod tests {
         let mut pixels = RgbaImage::new(2, 1);
         pixels.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
         pixels.put_pixel(1, 0, image::Rgba([0, 0, 255, 255]));
-        let index = editor.add_layer(pixels, pt(10., 20.));
+        let index = editor.add_layer(pixels, pt(10., 20.)).unwrap();
         let out = editor.render(false);
         assert_eq!(out.dimensions(), (20, 40));
         assert_eq!(*out.get_pixel(9, 20), image::Rgba([255, 0, 0, 255]));
@@ -826,6 +933,7 @@ mod tests {
     #[test]
     fn box_handle_keeps_its_anchor_across_successive_moves() {
         let mut shape = Shape {
+            crop_with_source: false,
             kind: Kind::Rectangle(Rect::spanning(pt(20., 20.), pt(100., 100.))),
             color: [255, 0, 0],
             size: 4.,
