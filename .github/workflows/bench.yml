@@ -421,6 +421,7 @@ jobs:
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   pr-result:
+    name: reviewed-pr-${{ inputs.reviewed_sha }}
     if: always() && inputs.pr && needs.evaluator.result == 'success'
     needs: [evaluator, pr-pending, gate, bench-windows-x64]
     runs-on: ubuntu-latest

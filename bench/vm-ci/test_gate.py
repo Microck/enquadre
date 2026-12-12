@@ -69,12 +69,28 @@ def vm_environment():
 
 
 class PublicationTests(unittest.TestCase):
-    def test_publication_requires_complete_matching_passing_evidence(self):
-        import gzip
+    @classmethod
+    def setUpClass(cls):
         import importlib.util
         spec = importlib.util.spec_from_file_location("publish_results", Path(__file__).with_name("publish-results.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        cls.publisher = module
+
+    def test_reviewed_dispatch_binds_to_exact_successful_job(self):
+        run = {"event": "workflow_dispatch", "head_branch": "main", "head_sha": "b" * 40}
+        commit = {"sha": COMMIT, "parents": [{"sha": "c" * 40}]}
+        bound = self.publisher.bound_to_run
+        self.assertTrue(bound(run, commit, {f"reviewed-pr-{COMMIT}"}))
+        self.assertFalse(bound(run, commit, {"reviewed-pr-" + "c" * 40}))
+        self.assertFalse(bound({**run, "head_branch": "other"}, commit, {f"reviewed-pr-{COMMIT}"}))
+        commit["parents"] = [{"sha": run["head_sha"]}]
+        self.assertFalse(bound(run, commit, set()))
+        self.assertTrue(bound({**run, "event": "pull_request"}, commit, set()))
+
+    def test_publication_requires_complete_matching_passing_evidence(self):
+        import gzip
+        module = self.publisher
         baseline, candidate = evidence()
         unix = {**candidate, "platforms": {p: candidate["platforms"][p] for p in ("macos", "linux")}}
         windows = {**candidate, "platforms": {"windows": candidate["platforms"]["windows"]}}
