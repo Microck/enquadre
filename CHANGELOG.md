@@ -1,7 +1,12 @@
 # Changelog
 
-### Unreleased
+### 0.1.18
 
+- After selecting a capture, press Ctrl+S to save or Ctrl+E to edit. On macOS, use Command+S or Command+E.
+- Drag editor sliders to adjust settings. Crop handles now appear at corners and edge midpoints, and the cursor shows which way you can resize.
+- Extend a crop past the screenshot to add transparent space. Moving or resizing a pasted image beyond the canvas expands it automatically.
+- Draw across the frame and choose custom gradient colors for its background.
+- Redact everything outside a selection to keep just that area visible.
 - On Wayland, the capture screen opens sooner and redraws less while you select or use the action bar.
 
 ### 0.1.17
