@@ -88,16 +88,31 @@ pub fn compose(
         canvas
     };
     let radius = if framed { doc.frame.radius.clamp(0., r.w.min(r.h) / 2.) } else { 0. };
+    let offset = layout.to_output(pt(0., 0.));
+    // Keep the dim layer at the first spotlight, even when a frame splits the paint passes.
+    let mut first_spot = None;
+    let mut openings = Vec::new();
+    let padding = 2 * layout.padding as u32;
+    for shape in &doc.shapes {
+        if matches!(shape.kind, Kind::Spotlight(r) if r.w > 0. && r.h > 0.) {
+            first_spot.get_or_insert(shape);
+            let area = shape.map(|p| orient.fwd(p) + offset).bounds();
+            openings.push(area.pixels(r.w as u32 + padding, r.h as u32 + padding));
+        }
+    }
+    openings.sort_unstable_by_key(|area| area.0);
     let paint = |target: &mut RgbaImage, shapes: &[Shape], offset: Pt| {
         let canvas = r.offset(offset);
         let source = layout.source_clip.unwrap_or(r).offset(offset);
         for shape in shapes {
+            if matches!(shape.kind, Kind::Spotlight(_)) && !first_spot.is_some_and(|s| std::ptr::eq(shape, s)) {
+                continue;
+            }
             let shape = shape.map(|p| orient.fwd(p) + offset);
             let bounds = if shape.crop_with_source { source } else { canvas };
-            draw(target, &shape, doc.turns, doc.flip, Some((bounds, long_edge)));
+            draw(target, &shape, doc.turns, doc.flip, PaintContext { bounds, long_edge, openings: &openings });
         }
     };
-    let offset = layout.to_output(pt(0., 0.));
     let content = |s: &Shape| matches!(s.kind, Kind::Image(..) | Kind::Text(..));
     let mut shapes = doc.shapes.as_slice();
     let mut out = if framed {
@@ -179,10 +194,17 @@ pub fn unoriented(image: &RgbaImage, turns: u8, flip: bool) -> RgbaImage {
     if flip { imageops::flip_horizontal(&turned) } else { turned }
 }
 
+#[derive(Clone, Copy)]
+struct PaintContext<'a> {
+    bounds: Rect,
+    long_edge: f32,
+    openings: &'a [(u32, u32, u32, u32)],
+}
+
 /// Keep pasted pixels and text inside the crop so adding a frame cannot reveal cropped content.
-fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Option<(Rect, f32)>) {
+fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: PaintContext<'_>) {
     let (width, height) = image.dimensions();
-    let clip = content.map_or((0, 0, width, height), |(r, _)| r.pixels(width, height));
+    let clip = content.bounds.pixels(width, height);
     let color = shape.color;
     match &shape.kind {
         Kind::Pen(points) => {
@@ -231,19 +253,26 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
                 }
             }
         }
-        Kind::Spotlight(r) => {
-            let (x0, y0, x1, y1) = r.pixels(image.width(), image.height());
-            if r.w > 0. && r.h > 0. {
-                for (x, y, pixel) in image.enumerate_pixels_mut() {
-                    if x < x0 || x >= x1 || y < y0 || y >= y1 {
-                        blend(pixel, [0; 3], SPOTLIGHT_DIM);
+        Kind::Spotlight(_) => {
+            // Walk the gaps between sorted openings, merging overlaps as we go.
+            for y in 0..height {
+                let mut start = 0;
+                let mut dim = |start, end| {
+                    for x in start..end {
+                        blend(image.get_pixel_mut(x, y), [0; 3], SPOTLIGHT_DIM);
+                    }
+                };
+                for &(left, top, right, bottom) in content.openings {
+                    if (top..bottom).contains(&y) {
+                        dim(start, left);
+                        start = start.max(right);
                     }
                 }
+                dim(start, width);
             }
         }
         Kind::Redact(r, style, strength, outside) => {
-            let edge = content.map_or(width.max(height) as f32, |(_, edge)| edge);
-            redact(image, *r, *style, redaction_cell(*strength, edge), *outside);
+            redact(image, *r, *style, redaction_cell(*strength, content.long_edge), *outside);
         }
         Kind::Text(at, text) => {
             let font_size = shape.font_size();
@@ -899,6 +928,12 @@ mod tests {
     use crate::edit::Background;
     use crate::edit::{Editor, Frame};
 
+    fn draw_single(image: &mut RgbaImage, shape: &Shape) {
+        let (w, h) = image.dimensions();
+        let bounds = Rect { x: 0., y: 0., w: w as f32, h: h as f32 };
+        draw(image, shape, 0, false, PaintContext { bounds, long_edge: w.max(h) as f32, openings: &[] });
+    }
+
     fn solid(w: u32, h: u32) -> RgbaImage {
         RgbaImage::from_pixel(w, h, Rgba([200, 200, 200, 255]))
     }
@@ -978,6 +1013,29 @@ mod tests {
             assert_eq!(editor.layout(false).visible, rect);
             assert_preview_and_png(&editor, &layer);
         }
+    }
+
+    #[test]
+    fn spotlights_share_one_dim_layer() {
+        let mut editor = Editor::new(solid(40, 20));
+        let spotlight = |x| Shape {
+            kind: Kind::Spotlight(Rect { x, y: 4., w: 12., h: 10. }),
+            color: [0; 3], size: 1., crop_with_source: false,
+        };
+        editor.edit().shapes.push(spotlight(2.));
+        editor.commit();
+        let single = editor.render(false);
+        editor.edit().shapes.extend([spotlight(26.), spotlight(10.)]);
+        editor.commit();
+        let image = editor.render(false);
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let clear = (4..14).contains(&y) && ((2..22).contains(&x) || (26..38).contains(&x));
+            let expected = if clear { 200 } else { 140 };
+            assert_eq!(pixel.0, [expected, expected, expected, 255], "at {x},{y}");
+        }
+        assert_preview_and_png(&editor, &image);
+        editor.undo();
+        assert_eq!(editor.render(false), single);
     }
 
     #[test]
@@ -1165,14 +1223,11 @@ mod tests {
     fn ink_and_highlight_draw_on_transparency() {
         let mut image = RgbaImage::new(20, 20);
         let color = [230, 40, 20];
-        draw(
+        draw_single(
             &mut image,
             &Shape { crop_with_source: false, kind: Kind::Pen(vec![pt(4.5, 4.5)]), color, size: 4. },
-            0,
-            false,
-            None,
         );
-        draw(
+        draw_single(
             &mut image,
             &Shape {
                 crop_with_source: false,
@@ -1180,9 +1235,6 @@ mod tests {
                 color,
                 size: 4.,
             },
-            0,
-            false,
-            None,
         );
         assert_eq!(*image.get_pixel(4, 4), Rgba([230, 40, 20, 255]));
         assert_eq!(*image.get_pixel(6, 4), Rgba([230, 40, 20, 128]));
@@ -1264,7 +1316,7 @@ mod tests {
     #[test]
     fn black_redaction_covers_its_box_only() {
         let mut image = solid(20, 20);
-        draw(
+        draw_single(
             &mut image,
             &Shape {
                 crop_with_source: false,
@@ -1272,9 +1324,6 @@ mod tests {
                 color: [0; 3],
                 size: 4.,
             },
-            0,
-            false,
-            None,
         );
         assert_eq!(*image.get_pixel(7, 7), Rgba([0, 0, 0, 255]));
         assert_eq!(*image.get_pixel(4, 7), Rgba([200, 200, 200, 255]));
@@ -1285,7 +1334,7 @@ mod tests {
         let (w, h) = text_size("Hi\nthere", 20.);
         assert!(w > 30. && (h - 50.).abs() < 0.01);
         let mut image = solid(120, 80);
-        draw(
+        draw_single(
             &mut image,
             &Shape {
                 crop_with_source: false,
@@ -1293,9 +1342,6 @@ mod tests {
                 color: [255, 0, 0],
                 size: 4.,
             },
-            0,
-            false,
-            None,
         );
         assert!(image.pixels().any(|p| p.0[0] == 255 && p.0[1] < 50));
     }
@@ -1476,7 +1522,7 @@ mod tests {
                 color: [220, 30, 30],
                 size: 8.,
             };
-            draw(&mut image, &shape, 0, false, None);
+            draw_single(&mut image, &shape);
 
             let has_cjk_glyph = fallback_text_system().is_some_and(|(sys, fid)| {
                 let layout = sys.layout_line("日本語", gpui::px(font_size), fid);
