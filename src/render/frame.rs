@@ -3,6 +3,7 @@
 use super::{blend, over, rounded_coverage};
 use crate::edit::{Background, Document, Rect, pt};
 use image::{Rgba, RgbaImage, imageops};
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 /// One mesh blob: center and radii as fractions of the canvas, color, opacity.
@@ -86,7 +87,13 @@ type BackdropKey = (u32, u32, u32, u32, crate::edit::Frame, bool);
 /// A rectangle of output pixels as (x0, y0, x1, y1), end exclusive.
 type Area = (u32, u32, u32, u32);
 
-pub(super) fn frame(image: &RgbaImage, doc: &Document, padding: u32, radius: f32) -> RgbaImage {
+pub(super) fn frame(
+    image: &RgbaImage,
+    doc: &Document,
+    padding: u32,
+    radius: f32,
+    paint: impl FnOnce(&mut RgbaImage, &mut Cow<'_, RgbaImage>),
+) -> RgbaImage {
     let frame = doc.frame;
     let (w, h) = image.dimensions();
     let (out_w, out_h) = (w + 2 * padding, h + 2 * padding);
@@ -101,14 +108,20 @@ pub(super) fn frame(image: &RgbaImage, doc: &Document, padding: u32, radius: f32
             *cache = Some((key, backdrop(out_w, out_h, padding, radius, frame, hidden)));
         }
         let (_, backdrop) = cache.as_ref().expect("backdrop was just built");
-        paste(backdrop, image, padding, radius)
+        paste(backdrop, image, padding, radius, paint)
     })
 }
 
 /// The backdrop with `image` laid over it at `padding`, corners rounded to `radius`. This runs
 /// on every repaint while a frame is on, so it works in whole rows: opaque image rows and the
 /// padding around them are plain copies, and only the corner squares need coverage math.
-pub(super) fn paste(backdrop: &RgbaImage, image: &RgbaImage, padding: u32, radius: f32) -> RgbaImage {
+pub(super) fn paste(
+    backdrop: &RgbaImage,
+    image: &RgbaImage,
+    padding: u32,
+    radius: f32,
+    paint: impl FnOnce(&mut RgbaImage, &mut Cow<'_, RgbaImage>),
+) -> RgbaImage {
     let (w, h) = image.dimensions();
     let mut out = backdrop.clone();
     let (stride, row_len, left) = (out.width() as usize * 4, w as usize * 4, padding as usize * 4);
@@ -127,18 +140,32 @@ pub(super) fn paste(backdrop: &RgbaImage, image: &RgbaImage, padding: u32, radiu
             }
         }
     }
-    // Rounded corners: start from the backdrop again and blend by coverage.
-    let corner = (radius.ceil() as u32 + 1).min(w).min(h);
+    let mut outside = Cow::Borrowed(backdrop);
+    paint(&mut out, &mut outside);
+    // Each edge pixel straddles two scenes. Mix their premultiplied colors exactly once.
+    let corner = radius.ceil() as u32;
+    let edges = |n: u32| (0..corner.min(n / 2)).chain((n - corner).max(n / 2)..n);
     let image_rect = Rect { x: padding as f32, y: padding as f32, w: w as f32, h: h as f32 };
-    for y in (0..corner).chain(h - corner..h) {
-        for x in (0..corner).chain(w - corner..w) {
+    for y in edges(h) {
+        for x in edges(w) {
             let (ox, oy) = (x + padding, y + padding);
-            let mut pixel = *backdrop.get_pixel(ox, oy);
             let coverage = rounded_coverage(image_rect, radius, ox as f32 + 0.5, oy as f32 + 0.5);
-            if coverage > 0. {
-                over(&mut pixel, *image.get_pixel(x, y), coverage);
+            if coverage == 1. {
+                continue;
             }
-            out.put_pixel(ox, oy, pixel);
+            let dst = out.get_pixel_mut(ox, oy);
+            let bg = outside.get_pixel(ox, oy);
+            let a = dst[3] as f32 * coverage;
+            let b = bg[3] as f32 * (1. - coverage);
+            let alpha = a + b;
+            if alpha == 0. {
+                *dst = Rgba([0; 4]);
+                continue;
+            }
+            for i in 0..3 {
+                dst[i] = ((a * dst[i] as f32 + b * bg[i] as f32) / alpha).round() as u8;
+            }
+            dst[3] = alpha.round() as u8;
         }
     }
     out

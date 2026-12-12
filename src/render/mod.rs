@@ -67,6 +67,8 @@ pub fn compose(
     let span = crate::debug::slow_span("render.compose", crate::debug::SLOW_FRAME_US);
     let image = oriented(Cow::Owned(source), doc.turns, doc.flip);
     let r = layout.visible;
+    // Cropping must never make the redaction grid finer. Frame padding is decorative.
+    let long_edge = (image.width().max(image.height()) as f32).max(r.w).max(r.h);
     let mut cropped = if layout.source_clip.is_none() && r.x == 0. && r.y == 0.
         && image.dimensions() == (r.w as u32, r.h as u32)
     {
@@ -82,28 +84,49 @@ pub fn compose(
         canvas
     };
     let radius = if framed { doc.frame.radius.clamp(0., r.w.min(r.h) / 2.) } else { 0. };
-    let paint = |target: &mut RgbaImage, shapes: &[Shape], offset: Pt, radius: f32| {
+    let paint = |target: &mut RgbaImage, shapes: &[Shape], offset: Pt| {
         let canvas = r.offset(offset);
         let source = layout.source_clip.unwrap_or(r).offset(offset);
         for shape in shapes {
             let shape = shape.map(|p| orient.fwd(p) + offset);
             let bounds = if shape.crop_with_source { source } else { canvas };
-            draw(target, &shape, doc.turns, doc.flip, Some(ContentClip { bounds, canvas, radius }));
+            draw(target, &shape, doc.turns, doc.flip, Some((bounds, long_edge)));
         }
     };
-    // Composite the base stack before rounding so antialiased edges get masked just once.
-    // Once a stroke can cross the frame, preserve its order relative to later layers.
+    let offset = layout.to_output(pt(0., 0.));
+    let content = |s: &Shape| matches!(s.kind, Kind::Image(..) | Kind::Text(..));
     let mut shapes = doc.shapes.as_slice();
     let mut out = if framed {
-        let count = shapes.iter().take_while(|s| matches!(s.kind, Kind::Image(..) | Kind::Text(..))).count();
-        let (base, rest) = shapes.split_at(count);
-        paint(&mut cropped, base, pt(-r.x, -r.y), 0.);
-        shapes = rest;
-        frame::frame(&cropped, doc, layout.padding as u32, radius)
+        let (base, rest) = shapes.split_at(shapes.iter().take_while(|s| content(s)).count());
+        paint(&mut cropped, base, pt(-r.x, -r.y));
+        // Only strokes underneath later content need both sides of the rounded edge.
+        let reaches_corner = |shape: &Shape| {
+            if !content(shape) {
+                return false;
+            }
+            let mapped = shape.map(|p| orient.fwd(p));
+            let bounds = mapped.bounds();
+            let margin = radius + if matches!(mapped.kind, Kind::Text(..)) {
+                (mapped.font_size() * 0.25).ceil()
+            } else {
+                1. // Image origins and dimensions round independently.
+            };
+            (bounds.x < r.x + margin || bounds.right() > r.right() - margin)
+                && (bounds.y < r.y + margin || bounds.bottom() > r.bottom() - margin)
+        };
+        let end = if radius > 0. { rest.iter().rposition(reaches_corner).map_or(0, |i| i + 1) } else { 0 };
+        let (mixed, top) = rest.split_at(end);
+        shapes = top;
+        frame::frame(&cropped, doc, layout.padding as u32, radius, |inside, outside| {
+            paint(inside, mixed, offset);
+            for shape in mixed.iter().filter(|s| !content(s)) {
+                paint(outside.to_mut(), std::slice::from_ref(shape), offset);
+            }
+        })
     } else {
         cropped
     };
-    paint(&mut out, shapes, layout.to_output(pt(0., 0.)), radius);
+    paint(&mut out, shapes, offset);
     span.finish_with(|| {
         format!(
             "{}x{} shapes={} framed={framed}",
@@ -142,22 +165,10 @@ pub fn unoriented(image: &RgbaImage, turns: u8, flip: bool) -> RgbaImage {
     if flip { imageops::flip_horizontal(&turned) } else { turned }
 }
 
-struct ContentClip {
-    bounds: Rect,
-    canvas: Rect,
-    radius: f32,
-}
-
-impl ContentClip {
-    fn coverage(&self, x: u32, y: u32) -> f32 {
-        rounded_coverage(self.canvas, self.radius, x as f32 + 0.5, y as f32 + 0.5)
-    }
-}
-
 /// Keep pasted pixels and text inside the crop so adding a frame cannot reveal cropped content.
-fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Option<ContentClip>) {
+fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Option<(Rect, f32)>) {
     let (width, height) = image.dimensions();
-    let clip = content.as_ref().map_or((0, 0, width, height), |c| c.bounds.pixels(width, height));
+    let clip = content.map_or((0, 0, width, height), |(r, _)| r.pixels(width, height));
     let color = shape.color;
     match &shape.kind {
         Kind::Pen(points) => {
@@ -169,12 +180,12 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             for pair in points.windows(2) {
                 mask.capsule(pair[0], pair[1], radius);
             }
-            mask.paint(image, color, None);
+            mask.paint(image, color);
         }
         Kind::Arrow(from, to) => {
             let mut mask = Mask::around(image, shape.bounds());
             arrow(&mut mask, *from, *to, shape.size);
-            mask.paint(image, color, None);
+            mask.paint(image, color);
         }
         Kind::Rectangle(r) => {
             let mut mask = Mask::around(image, shape.bounds());
@@ -195,7 +206,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             mask.fill(outer, hollow.then_some(inner), |p| {
                 outer.contains(p, 0.) && !(hollow && inner.contains(p, 0.))
             });
-            mask.paint(image, color, None);
+            mask.paint(image, color);
         }
         Kind::Highlight(r) => {
             let ink = Rgba([color[0], color[1], color[2], 255]);
@@ -208,7 +219,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
         }
         Kind::Spotlight(r) => {
             let (x0, y0, x1, y1) = r.pixels(image.width(), image.height());
-            if x0 < x1 && y0 < y1 {
+            if r.w > 0. && r.h > 0. {
                 for (x, y, pixel) in image.enumerate_pixels_mut() {
                     if x < x0 || x >= x1 || y < y0 || y >= y1 {
                         blend(pixel, [0; 3], SPOTLIGHT_DIM);
@@ -216,7 +227,10 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
                 }
             }
         }
-        Kind::Redact(r, style, strength, outside) => redact(image, *r, *style, *strength, *outside),
+        Kind::Redact(r, style, strength, outside) => {
+            let edge = content.map_or(width.max(height) as f32, |(_, edge)| edge);
+            redact(image, *r, *style, redaction_cell(*strength, edge), *outside);
+        }
         Kind::Text(at, text) => {
             let font_size = shape.font_size();
             let bounds = shape.bounds();
@@ -230,8 +244,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             };
             let mut mask = Mask::clipped(mask_bounds, clip);
             let color_glyphs = text_mask(&mut mask, *at, text, font_size);
-            let rounded = content.as_ref().filter(|c| c.radius > 0.);
-            mask.paint(image, color, rounded);
+            mask.paint(image, color);
             for (x0, y0, w, h, bgra) in color_glyphs {
                 for gy in 0..h {
                     let py = y0 + gy as i32;
@@ -247,9 +260,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
                         let a = bgra[off + 3];
                         if a > 0 {
                             let src = Rgba([bgra[off + 2], bgra[off + 1], bgra[off], a]);
-                            let (x, y) = (px as u32, py as u32);
-                            let coverage = rounded.map_or(1., |c| c.coverage(x, y));
-                            over(image.get_pixel_mut(x, y), src, coverage);
+                            over(image.get_pixel_mut(px as u32, py as u32), src, 1.);
                         }
                     }
                 }
@@ -259,7 +270,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             let radius = shape.step_radius();
             let mut disc = Mask::around(image, shape.bounds());
             disc.capsule(*at, *at, radius);
-            disc.paint(image, color, None);
+            disc.paint(image, color);
             // The number in white or near-black, whichever reads on the disc.
             let label = number.to_string();
             let font = radius * 1.15;
@@ -267,32 +278,15 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Op
             let mut digits = Mask::around(image, shape.bounds());
             text_mask(&mut digits, pt(at.x - w / 2., at.y - h / 2.), &label, font);
             let ink = if crate::chrome::marker_on(color) == [0, 0, 0] { [28, 28, 30] } else { [255; 3] };
-            digits.paint(image, ink, None);
+            digits.paint(image, ink);
         }
         Kind::Image(r, layer) => {
             let (w, h) = (r.w.round().max(1.) as u32, r.h.round().max(1.) as u32);
             let (x, y) = (r.x.round() as i64, r.y.round() as i64);
             let (left, top, right, bottom) = clip;
+            let mut content = imageops::crop(image, left, top, right - left, bottom - top);
             with_layer(layer, (w, h), turns, flip, |pixels| {
-                let touches_corner = |c: &ContentClip| {
-                    c.radius > 0.
-                        && (r.x < c.canvas.x + c.radius || r.right() > c.canvas.right() - c.radius)
-                        && (r.y < c.canvas.y + c.radius || r.bottom() > c.canvas.bottom() - c.radius)
-                };
-                if let Some(c) = content.filter(touches_corner) {
-                    for oy in y.max(top.into())..(y + i64::from(h)).min(bottom.into()) {
-                        for ox in x.max(left.into())..(x + i64::from(w)).min(right.into()) {
-                            let coverage = c.coverage(ox as u32, oy as u32);
-                            if coverage > 0. {
-                                let src = pixels.get_pixel((ox - x) as u32, (oy - y) as u32);
-                                over(image.get_pixel_mut(ox as u32, oy as u32), *src, coverage);
-                            }
-                        }
-                    }
-                } else {
-                    let mut area = imageops::crop(image, left, top, right - left, bottom - top);
-                    imageops::overlay(&mut *area, pixels, x - i64::from(left), y - i64::from(top));
-                }
+                imageops::overlay(&mut *content, pixels, x - i64::from(left), y - i64::from(top));
             });
         }
     }
@@ -675,7 +669,7 @@ pub fn redaction_cell(strength: f32, long_edge: f32) -> u32 {
         .max(2.) as u32
 }
 
-fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, strength: f32, outside: bool) {
+fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, cell: u32, outside: bool) {
     let (w, h) = image.dimensions();
     let (left, top, right, bottom) = r.pixels(w, h);
     if outside && (left, top, right, bottom) == (0, 0, w, h) {
@@ -688,7 +682,6 @@ fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, strength: f32, out
     if x0 >= x1 || y0 >= y1 {
         return;
     }
-    let cell = redaction_cell(strength, image.width().max(image.height()) as f32);
     match style {
         RedactStyle::Black => {
             for y in y0..y1 {
@@ -872,15 +865,14 @@ impl Mask {
         }
     }
 
-    fn paint(&self, image: &mut RgbaImage, color: [u8; 3], rounded: Option<&ContentClip>) {
+    fn paint(&self, image: &mut RgbaImage, color: [u8; 3]) {
         let ink = Rgba([color[0], color[1], color[2], 255]);
         for ly in 0..self.height {
             for lx in 0..self.width {
                 let coverage = self.data[(ly * self.width + lx) as usize];
                 if coverage > 0. {
-                    let (x, y) = ((self.x0 + lx) as u32, (self.y0 + ly) as u32);
-                    let edge = rounded.map_or(1., |c| c.coverage(x, y));
-                    over(image.get_pixel_mut(x, y), ink, coverage * edge);
+                    let pixel = image.get_pixel_mut((self.x0 + lx) as u32, (self.y0 + ly) as u32);
+                    over(pixel, ink, coverage);
                 }
             }
         }
@@ -975,6 +967,22 @@ mod tests {
     }
 
     #[test]
+    fn crop_keeps_source_redaction_scale_and_spotlight() {
+        let source = RgbaImage::from_fn(4000, 20, |x, _| Rgba([x as u8, 255, 255, 255]));
+        let crop = Rect { x: 100., y: 0., w: 100., h: 20. };
+        let mut editor = Editor::new(source);
+        editor.set_crop(crop);
+        let shape = |kind| Shape { crop_with_source: false, kind, color: [0; 3], size: 4. };
+        for style in [RedactStyle::Pixelate, RedactStyle::Blur] {
+            editor.edit().shapes = vec![shape(Kind::Redact(crop, style, 1., false))];
+            let image = editor.render(false);
+            assert_eq!(image.get_pixel(0, 10), image.get_pixel(99, 10));
+        }
+        editor.edit().shapes = vec![shape(Kind::Spotlight(Rect { x: 0., ..crop }))];
+        assert_eq!(editor.render(false).get_pixel(0, 0)[1], 178);
+    }
+
+    #[test]
     fn pasted_pixels_respect_rounded_frame_corners() {
         let mut editor = Editor::new(solid(40, 40));
         editor.edit().frame = Frame {
@@ -984,7 +992,7 @@ mod tests {
         editor.commit();
         let red = Rgba([255, 0, 0, 255]);
         editor.add_layer(RgbaImage::from_pixel(40, 40, red), pt(20., 20.)).unwrap();
-        let expected = frame::frame(&RgbaImage::from_pixel(40, 40, red), editor.doc(), 5, 12.);
+        let expected = frame::frame(&RgbaImage::from_pixel(40, 40, red), editor.doc(), 5, 12., |_, _| {});
         assert_preview_and_png(&editor, &expected);
 
         let ink = Shape {
@@ -994,11 +1002,14 @@ mod tests {
         editor.edit().shapes.insert(0, ink);
         let image = editor.render(false);
         assert_eq!(image.get_pixel(2, 25).0, [0, 255, 0, 255]);
-        for (x, y) in [(5, 5), (44, 5), (5, 44), (44, 44)] {
-            assert_eq!(image.get_pixel(x, y).0, [0; 4]);
+        for (x, y, pixel) in expected.enumerate_pixels() {
+            if !(22..=28).contains(&y) {
+                assert_eq!(image.get_pixel(x, y), pixel, "layer edge at {x},{y}");
+            }
         }
         assert_eq!(*image.get_pixel(25, 5), red);
         assert_eq!(*image.get_pixel(25, 25), red);
+        assert_preview_and_png(&editor, &image);
     }
 
     #[test]
@@ -1014,7 +1025,7 @@ mod tests {
         });
         let mut plain = Editor::new(solid(80, 80));
         plain.edit().shapes = editor.doc().shapes.clone();
-        let expected = frame::frame(&plain.render(false), editor.doc(), 4, 40.);
+        let expected = frame::frame(&plain.render(false), editor.doc(), 4, 40., |_, _| {});
         assert_preview_and_png(&editor, &expected);
 
         editor.edit().shapes.insert(0, Shape {
@@ -1023,7 +1034,7 @@ mod tests {
         });
         let image = editor.render(false);
         for (x, y, pixel) in expected.enumerate_pixels() {
-            if y < 35 && pixel.0[3] == 0 {
+            if y < 35 {
                 assert_eq!(image.get_pixel(x, y), pixel, "text escaped at {x},{y}");
             }
         }
@@ -1169,7 +1180,7 @@ mod tests {
         let source = RgbaImage::from_fn(20, 20, |x, y| Rgba([((x + y) % 2 * 255) as u8, 24, 42, 255]));
         for style in [RedactStyle::Black, RedactStyle::Pixelate, RedactStyle::Blur] {
             let mut image = source.clone();
-            redact(&mut image, Rect { x: 5., y: 4., w: 7., h: 9. }, style, 0.5, true);
+            redact(&mut image, Rect { x: 5., y: 4., w: 7., h: 9. }, style, redaction_cell(0.5, 20.), true);
             for (x, y, pixel) in source.enumerate_pixels() {
                 assert_eq!(image.get_pixel(x, y) == pixel, (5..12).contains(&x) && (4..13).contains(&y));
             }
@@ -1256,7 +1267,7 @@ mod tests {
         let framed = editor.render(false);
         let doc = editor.doc();
         let full = frame::backdrop(556, 456, 128, 24., doc.frame, None);
-        assert_eq!(framed, frame::paste(&full, &solid(300, 200), 128, 24.));
+        assert_eq!(framed, frame::paste(&full, &solid(300, 200), 128, 24., |_, _| {}));
     }
 
     #[test]
