@@ -14,7 +14,7 @@ use crate::settings;
 pub enum Key {
     Escape,
     Enter,
-    Copy,
+    Action(Action),
     Space,
     Tab,
     Left,
@@ -32,7 +32,7 @@ pub enum Key {
 }
 
 /// Maps an X11/Wayland keysym to a capture-screen `Key`. `ctrl_only` is true when Control is
-/// held without Shift, Alt, or Super (for Ctrl+C copy); `plain` is true when none of Control,
+/// held without Shift, Alt, or Super (for action shortcuts); `plain` is true when none of Control,
 /// Alt, or Super are held (for bare C color pick).
 #[cfg(target_os = "linux")]
 pub fn from_keysym(sym: xkeysym::Keysym, ctrl_only: bool, plain: bool) -> Option<Key> {
@@ -40,7 +40,9 @@ pub fn from_keysym(sym: xkeysym::Keysym, ctrl_only: bool, plain: bool) -> Option
     Some(match sym {
         Keysym::Escape => Key::Escape,
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
-        Keysym::c | Keysym::C if ctrl_only => Key::Copy,
+        Keysym::c | Keysym::C if ctrl_only => Key::Action(Action::Copy),
+        Keysym::s | Keysym::S if ctrl_only => Key::Action(Action::Save),
+        Keysym::e | Keysym::E if ctrl_only => Key::Action(Action::Edit),
         Keysym::c | Keysym::C if plain => Key::PickColor,
         Keysym::space => Key::Space,
         Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
@@ -368,7 +370,7 @@ impl Selector {
                 self.space.get_or_insert(self.cursor);
                 return Response::Ignored;
             }
-            Key::Copy if self.selected => return Response::Done(Action::Copy),
+            Key::Action(action) if self.selected => return Response::Done(action),
             Key::Enter if self.selected => return Response::Done(Action::ALL[self.focus.unwrap_or(0)]),
             Key::Space if self.selected => match self.focus {
                 Some(focus) => return Response::Done(Action::ALL[focus]),
@@ -493,8 +495,17 @@ mod tests {
         s.pointer_down((0, 0), Some(1));
         assert_eq!(s.pointer_up((0, 0), Some(1)), Response::Done(Action::Save));
         assert_eq!(s.key(Key::Enter, Mods::default()), Response::Done(Action::Save));
-        assert_eq!(s.key(Key::Copy, Mods::default()), Response::Done(Action::Copy));
-        assert_eq!(selector().key(Key::Copy, Mods::default()), Response::Ignored);
+    }
+
+    #[test]
+    fn action_shortcuts_require_a_selection_and_ignore_button_focus() {
+        for action in Action::ALL {
+            let mut s = selector();
+            assert_eq!(s.key(Key::Action(action), Mods::default()), Response::Ignored);
+            s.key(Key::Repeat, Mods::default());
+            s.key(Key::Tab, Mods::default());
+            assert_eq!(s.key(Key::Action(action), Mods::default()), Response::Done(action));
+        }
     }
 
     #[test]
@@ -589,7 +600,7 @@ mod tests {
         assert!(s.selected);
         assert_eq!(s.right_down(), Response::Ignored);
         assert_eq!(s.key(Key::Enter, Mods::default()), Response::Ignored);
-        assert_eq!(s.key(Key::Copy, Mods::default()), Response::Ignored);
+        assert_eq!(s.key(Key::Action(Action::Copy), Mods::default()), Response::Ignored);
         assert_eq!(s.right_up(), Response::Cancel);
 
         // Escape still cancels immediately while right button is held.
@@ -666,10 +677,20 @@ mod tests {
         assert_eq!(from_keysym(Keysym::Escape, false, true), Some(Key::Escape));
         assert_eq!(from_keysym(Keysym::KP_Enter, false, true), Some(Key::Enter));
         assert_eq!(from_keysym(Keysym::ISO_Left_Tab, false, true), Some(Key::Tab));
-        assert_eq!(from_keysym(Keysym::c, true, false), Some(Key::Copy));
+        for (lower, upper, action) in [
+            (Keysym::c, Keysym::C, Action::Copy),
+            (Keysym::s, Keysym::S, Action::Save),
+            (Keysym::e, Keysym::E, Action::Edit),
+        ] {
+            for sym in [lower, upper] {
+                assert_eq!(from_keysym(sym, true, false), Some(Key::Action(action)));
+                assert_eq!(from_keysym(sym, false, false), None);
+            }
+        }
+        assert_eq!(from_keysym(Keysym::s, false, true), None);
+        assert_eq!(from_keysym(Keysym::e, false, true), None);
         assert_eq!(from_keysym(Keysym::c, false, true), Some(Key::PickColor));
         assert_eq!(from_keysym(Keysym::C, false, true), Some(Key::PickColor));
-        assert_eq!(from_keysym(Keysym::C, false, false), None);
         assert_eq!(from_keysym(Keysym::W, false, true), Some(Key::Snap));
         assert_eq!(from_keysym(Keysym::m, false, true), Some(Key::Magnifier));
         assert_eq!(from_keysym(Keysym::r, false, true), Some(Key::Repeat));

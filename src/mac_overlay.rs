@@ -201,16 +201,11 @@ define_class!(
 
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
-            use NSEventModifierFlags as Flags;
-            let chord = Flags::Command | Flags::Control | Flags::Option | Flags::Shift;
-            let copy = event.modifierFlags() & chord == Flags::Command
-                && event.charactersIgnoringModifiers().is_some_and(|s| s.to_string().eq_ignore_ascii_case("c"));
-            if copy {
-                if let Some(response) = with_open(|open| open.sel.key(Key::Copy, Mods::default())) {
-                    respond(response);
-                }
+            let Some(key) = action_shortcut(event) else { return false };
+            if let Some(response) = with_open(|open| open.sel.key(key, Mods::default())) {
+                respond(response);
             }
-            copy
+            true
         }
 
         #[unsafe(method(keyDown:))]
@@ -726,15 +721,32 @@ fn pointer(event: &NSEvent, phase: Phase) {
     }
 }
 
+fn command_only(flags: NSEventModifierFlags) -> bool {
+    use NSEventModifierFlags as Flags;
+    flags & (Flags::Command | Flags::Control | Flags::Option | Flags::Shift) == Flags::Command
+}
+
+fn action_shortcut(event: &NSEvent) -> Option<Key> {
+    if !command_only(event.modifierFlags()) {
+        return None;
+    }
+    let chars = event.charactersIgnoringModifiers()?;
+    Some(Key::Action(match chars.to_string().as_str() {
+        "c" | "C" => Action::Copy,
+        "s" | "S" => Action::Save,
+        "e" | "E" => Action::Edit,
+        _ => return None,
+    }))
+}
+
 fn key(event: &NSEvent) {
     let flags = event.modifierFlags();
     let key = match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
-        8 if flags.contains(NSEventModifierFlags::Command)
-            && !flags.contains(NSEventModifierFlags::Shift)
-            && !flags.contains(NSEventModifierFlags::Option)
-            && !flags.contains(NSEventModifierFlags::Control) => Key::Copy,
+        8 if command_only(flags) => Key::Action(Action::Copy),
+        1 if command_only(flags) => Key::Action(Action::Save),
+        14 if command_only(flags) => Key::Action(Action::Edit),
         8 if !flags.contains(NSEventModifierFlags::Command)
             && !flags.contains(NSEventModifierFlags::Option)
             && !flags.contains(NSEventModifierFlags::Control) => Key::PickColor,
