@@ -3,6 +3,76 @@
 use super::*;
 use crate::ui::BURGUNDY;
 
+fn diagonal(corner: usize) -> CursorStyle {
+    if corner == 0 || corner == 2 {
+        CursorStyle::ResizeUpLeftDownRight
+    } else {
+        CursorStyle::ResizeUpRightDownLeft
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum CropEdge {
+    Vertical { fixed: Pt, height: f32, offset: f32 },
+    Horizontal { fixed: Pt, width: f32, offset: f32 },
+}
+
+impl CropEdge {
+    fn resize(self, p: Pt, ratio: Option<f32>) -> Rect {
+        // Anchor the opposite midpoint. A locked aspect grows equally on either side.
+        match self {
+            Self::Vertical { fixed, height, offset } => {
+                let x = p.x - offset;
+                let h = ratio.map_or(height, |r| (x - fixed.x).abs() / r);
+                Rect::spanning(pt(fixed.x, fixed.y - h / 2.), pt(x, fixed.y + h / 2.))
+            }
+            Self::Horizontal { fixed, width, offset } => {
+                let y = p.y - offset;
+                let w = ratio.map_or(width, |r| (y - fixed.y).abs() * r);
+                Rect::spanning(pt(fixed.x - w / 2., fixed.y), pt(fixed.x + w / 2., y))
+            }
+        }
+    }
+}
+
+fn crop_drag(crop: Rect, p: Pt, handle: f32) -> Drag {
+    if !crop.contains(p, handle) {
+        return Drag::CropCorner { fixed: p, offset: Pt::default(), cursor: CursorStyle::Crosshair };
+    }
+    let center = pt(crop.x + crop.w / 2., crop.y + crop.h / 2.);
+    // Keep a move target in the middle even on small crops.
+    let opposite = |v: f32, lo: f32, hi: f32| {
+        let reach = handle.min((hi - lo) / 3.);
+        if v <= lo + reach { Some((hi, v - lo)) } else if v >= hi - reach { Some((lo, v - hi)) } else { None }
+    };
+    match (opposite(p.x, crop.x, crop.right()), opposite(p.y, crop.y, crop.bottom())) {
+        (Some((x, dx)), Some((y, dy))) => {
+            let cursor = if (x == crop.x) == (y == crop.y) {
+                CursorStyle::ResizeUpLeftDownRight
+            } else {
+                CursorStyle::ResizeUpRightDownLeft
+            };
+            Drag::CropCorner { fixed: pt(x, y), offset: pt(dx, dy), cursor }
+        }
+        (Some((x, offset)), None) => Drag::CropEdge(CropEdge::Vertical { fixed: pt(x, center.y), height: crop.h, offset }),
+        (None, Some((y, offset))) => Drag::CropEdge(CropEdge::Horizontal { fixed: pt(center.x, y), width: crop.w, offset }),
+        (None, None) => Drag::CropMove(p - pt(crop.x, crop.y)),
+    }
+}
+
+impl Drag {
+    pub(super) fn cursor(self) -> Option<CursorStyle> {
+        Some(match self {
+            Drag::None | Drag::Sample => return None,
+            Drag::Move(..) | Drag::CropMove(_) => CursorStyle::ClosedHand,
+            Drag::Handle(_, _, _, cursor) | Drag::CropCorner { cursor, .. } => cursor,
+            Drag::Slider(Probe::Shade) | Drag::Create(_) => CursorStyle::Crosshair,
+            Drag::Slider(_) | Drag::CropEdge(CropEdge::Vertical { .. }) => CursorStyle::ResizeLeftRight,
+            Drag::CropEdge(CropEdge::Horizontal { .. }) => CursorStyle::ResizeUpDown,
+        })
+    }
+}
+
 impl EditorView {
     /// Image placement on the stage and the zoom it uses.
     pub(super) fn layout(&self, viewport: gpui::Size<Pixels>, scale: f32) -> (Bounds<Pixels>, f32) {
@@ -53,8 +123,6 @@ impl EditorView {
 
     /// The crop corner `p` constrained by the aspect preset around the fixed corner.
     fn constrain(&self, fixed: Pt, p: Pt) -> Pt {
-        let (w, h) = self.model.orient().size();
-        let p = pt(p.x.clamp(0., w), p.y.clamp(0., h));
         let Some(ratio) = ASPECTS[self.aspect].1 else {
             return p;
         };
@@ -75,12 +143,13 @@ impl EditorView {
         let Some(ratio) = ASPECTS[self.aspect].1 else {
             return;
         };
-        let (w, h) = self.model.orient().size();
+        let area = self.model.layout(true).visible;
+        let (w, h) = (area.w, area.h);
         let (cw, ch) = if w / h > ratio { (h * ratio, h) } else { (w, w / ratio) };
         let current = self.crop_rect();
         let center = pt(current.x + current.w / 2., current.y + current.h / 2.);
-        let x = (center.x - cw / 2.).clamp(0., w - cw);
-        let y = (center.y - ch / 2.).clamp(0., h - ch);
+        let x = (center.x - cw / 2.).clamp(area.x, area.right() - cw);
+        let y = (center.y - ch / 2.).clamp(area.y, area.bottom() - ch);
         self.model.set_crop(Rect { x, y, w: cw, h: ch });
         self.model.commit();
     }
@@ -117,6 +186,48 @@ impl EditorView {
         }
     }
 
+    fn handle_drag(&self, p: Pt, reach: f32) -> Option<Drag> {
+        let index = self.selected?;
+        let shape = self.selected_shape()?;
+        if shape.rect().is_none() && !matches!(shape.kind, Kind::Arrow(..)) {
+            return None;
+        }
+        let handles = self.model.oriented(index).handles();
+        let h = handles.iter().position(|c| (c.x - p.x).abs() <= reach && (c.y - p.y).abs() <= reach)?;
+        let fixed = handles[(h + handles.len() / 2) % handles.len()];
+        let cursor = if handles.len() == 2 { CursorStyle::Crosshair } else { diagonal(h) };
+        Some(Drag::Handle(index, h, fixed, cursor))
+    }
+
+    pub(super) fn stage_cursor(&self, pos: Point<Pixels>, bounds: Bounds<Pixels>) -> CursorStyle {
+        if f32::from(pos.y) <= HEADER || self.tool == Tool::Frame {
+            return CursorStyle::Arrow;
+        }
+        if self.tool == Tool::ColorPicker {
+            return if self.hover_sample.is_some_and(|(at, ..)| at == pos) { CursorStyle::None } else { CursorStyle::Crosshair };
+        }
+        let p = self.to_work(bounds, pos);
+        let scale = self.view_scale(bounds);
+        if self.tool == Tool::Crop {
+            return match crop_drag(self.crop_rect(), p, HANDLE / scale) {
+                Drag::CropMove(_) => CursorStyle::OpenHand,
+                drag => drag.cursor().unwrap_or_default(),
+            };
+        }
+        if let Some(handle) = self.handle_drag(p, HANDLE / scale) {
+            return handle.cursor().unwrap_or_default();
+        }
+        match self.tool {
+            Tool::Select => match self.model.hit(p, GRAB / scale) {
+                Some(i) if self.typing_index() == Some(i) => CursorStyle::IBeam,
+                Some(_) => CursorStyle::OpenHand,
+                None => CursorStyle::Arrow,
+            },
+            Tool::Text => CursorStyle::IBeam,
+            _ => CursorStyle::Crosshair,
+        }
+    }
+
     pub(super) fn press(&mut self, event: &MouseDownEvent, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.input();
         self.focus.focus(window);
@@ -134,19 +245,7 @@ impl EditorView {
         let tolerance = GRAB / self.view_scale(bounds);
         let p = self.to_work(bounds, event.position);
         match self.tool {
-            Tool::Crop => {
-                let crop = self.crop_rect();
-                let handle = HANDLE / self.view_scale(bounds);
-                if let Some(i) = crop.corners().iter().position(|c| {
-                    (c.x - p.x).abs() <= handle && (c.y - p.y).abs() <= handle
-                }) {
-                    self.drag = Drag::CropCorner(crop.corners()[(i + 2) % 4]);
-                } else if crop.contains(p, 0.) {
-                    self.drag = Drag::CropMove(p - pt(crop.x, crop.y));
-                } else {
-                    self.drag = Drag::CropCorner(p);
-                }
-            }
+            Tool::Crop => self.drag = crop_drag(self.crop_rect(), p, HANDLE / self.view_scale(bounds)),
             Tool::Frame => {}
             _ => {
                 let typing = self.typing_index();
@@ -154,17 +253,10 @@ impl EditorView {
                     self.finish_text(window);
                 }
                 // A selected shape's handles win over drawing.
-                if let Some(index) = self.selected {
-                    let handle = HANDLE / self.view_scale(bounds);
-                    let handles = self.model.oriented(index).handles();
-                    if let Some(h) = handles.iter().position(|c| {
-                        (c.x - p.x).abs() <= handle && (c.y - p.y).abs() <= handle
-                    }) {
-                        // Once a box corner crosses the opposite corner, its index changes.
-                        let fixed = handles[(h + handles.len() / 2) % handles.len()];
-                        self.drag = Drag::Handle(index, h, fixed);
-                        return;
-                    }
+                if let Some(drag) = self.handle_drag(p, HANDLE / self.view_scale(bounds)) {
+                    self.drag = drag;
+                    cx.notify();
+                    return;
                 }
                 let hit = self.model.hit(p, tolerance);
                 let is_text = |i: usize| matches!(self.model.doc().shapes[i].kind, Kind::Text(..));
@@ -234,7 +326,7 @@ impl EditorView {
             Drag::None => return,
             Drag::Slider(probe) => {
                 self.slide(probe, position, false);
-                cx.notify();
+                self.changed(window, cx);
                 return;
             }
             Drag::Sample => {
@@ -268,13 +360,14 @@ impl EditorView {
                 self.model.set_oriented(index, &shape);
                 self.drag = Drag::Move(index, p);
             }
-            Drag::Handle(index, handle, fixed) => {
+            Drag::Handle(index, handle, fixed, _) => {
                 let mut shape = self.model.oriented(index);
                 shape.drag_handle(handle, fixed, p, self.model.orient().size());
                 self.model.set_oriented(index, &shape);
             }
-            Drag::CropCorner(fixed) => {
-                let corner = self.constrain(fixed, p);
+            Drag::CropEdge(edge) => self.model.set_crop(edge.resize(p, ASPECTS[self.aspect].1)),
+            Drag::CropCorner { fixed, offset, .. } => {
+                let corner = self.constrain(fixed, p - offset);
                 self.model.set_crop(Rect::spanning(fixed, corner));
             }
             Drag::CropMove(offset) => {
@@ -282,8 +375,8 @@ impl EditorView {
                 let (w, h) = self.model.orient().size();
                 let origin = p - offset;
                 self.model.set_crop(Rect {
-                    x: origin.x.clamp(0., w - crop.w),
-                    y: origin.y.clamp(0., h - crop.h),
+                    x: origin.x.clamp(1. - crop.w, w - 1.),
+                    y: origin.y.clamp(1. - crop.h, h - 1.),
                     ..crop
                 });
             }
@@ -330,6 +423,9 @@ impl EditorView {
                 }
                 return;
             }
+            Drag::Move(index, _) | Drag::Handle(index, ..) => {
+                self.model.commit_placement(index);
+            }
             _ => self.model.commit(),
         }
         self.changed(window, cx);
@@ -356,7 +452,7 @@ impl EditorView {
             ),
             Probe::Strength => {
                 let strength = match self.selected_shape().map(|s| &s.kind) {
-                    Some(Kind::Redact(_, _, strength)) => *strength,
+                    Some(Kind::Redact(_, _, strength, _)) => *strength,
                     _ => self.strength,
                 };
                 (strength, format!("{}%", (strength * 100.).round()))
@@ -386,7 +482,7 @@ impl EditorView {
                 let strength = (t * 20.).round() / 20.;
                 self.strength = strength;
                 if let Some(index) = self.selected
-                    && let Kind::Redact(_, _, s) = &mut self.model.edit().shapes[index].kind
+                    && let Kind::Redact(_, _, s, _) = &mut self.model.edit().shapes[index].kind
                 {
                     *s = strength;
                 }
@@ -423,7 +519,12 @@ impl EditorView {
     /// change live for a picker drag.
     pub(super) fn pick(&mut self, color: u32, commit: bool) {
         if self.tool == Tool::Frame {
-            self.model.edit().frame.background = Background::Solid(render::rgb(color));
+            let frame = &mut self.model.edit().frame;
+            frame.enabled = true;
+            match &mut frame.background {
+                Background::Gradient(colors, _) => colors[self.gradient_stop] = color,
+                _ => frame.background = Background::Solid(render::rgb(color)),
+            }
             if commit {
                 self.model.commit();
             }
@@ -449,7 +550,7 @@ impl EditorView {
     // ---- actions -------------------------------------------------------------------------------
 
     /// Selection outline and handles, crop frame, and the text caret, drawn over the image.
-    pub(super) fn overlays(&self, bounds: Bounds<Pixels>) -> Vec<AnyElement> {
+    pub(super) fn overlays(&self, bounds: Bounds<Pixels>, show_picker: bool) -> Vec<AnyElement> {
         let mut out = Vec::new();
         let k = self.view_scale(bounds);
         let rect_view = |r: Rect| {
@@ -470,12 +571,17 @@ impl EditorView {
                 .into_any_element()
         };
         if self.tool == Tool::ColorPicker {
+            if show_picker && let Some((pos, _, color)) = self.hover_sample {
+                let [r, g, b] = crate::chrome::marker_on(render::rgb(color));
+                out.push(crate::ui::icon_svg("eyedropper.svg", 24., u32::from_be_bytes([0, r, g, b]))
+                    .absolute().left(pos.x - px(3.)).top(pos.y - px(21.)).into_any_element());
+            }
             return out;
         }
         if self.tool == Tool::Crop {
             let crop = rect_view(self.crop_rect());
             let dim = rgba(0x171719b8);
-            let whole = bounds;
+            let whole = bounds.union(&crop);
             // Dim around the crop, then outline it with thirds.
             for b in [
                 Bounds::from_corners(whole.origin, point(whole.right(), crop.top())),
@@ -491,7 +597,12 @@ impl EditorView {
                 out.push(boxed(Bounds::new(point(crop.left() + crop.size.width * f, crop.top()), size(px(1.), crop.size.height))).bg(rgba(0xfafafa40)).into_any_element());
                 out.push(boxed(Bounds::new(point(crop.left(), crop.top() + crop.size.height * f), size(crop.size.width, px(1.)))).bg(rgba(0xfafafa40)).into_any_element());
             }
-            for c in [crop.origin, crop.top_right(), crop.bottom_right(), crop.bottom_left()] {
+            let center = crop.center();
+            for c in [
+                crop.origin, crop.top_right(), crop.bottom_right(), crop.bottom_left(),
+                point(center.x, crop.top()), point(center.x, crop.bottom()),
+                point(crop.left(), center.y), point(crop.right(), center.y),
+            ] {
                 out.push(handle(c));
             }
             return out;
@@ -770,3 +881,42 @@ pub(super) fn rgb_to_hsv(color: u32) -> (f32, f32, f32) {
     (h, if max == 0. { 0. } else { d / max }, max)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crop_targets_match_their_cursors_and_fixed_edges() {
+        let crop = Rect::spanning(pt(10., 20.), pt(110., 80.));
+        for (i, corner) in crop.corners().into_iter().enumerate() {
+            let drag = crop_drag(crop, corner, 9.);
+            assert_eq!(drag.cursor(), Some(diagonal(i)));
+            assert!(matches!(drag, Drag::CropCorner { fixed, .. } if fixed == crop.corners()[(i + 2) % 4]));
+        }
+        for (p, end, expected) in [
+            (pt(10., 50.), pt(-20., 60.), Rect::spanning(pt(-20., 20.), pt(110., 80.))),
+            (pt(110., 50.), pt(140., 70.), Rect::spanning(pt(10., 20.), pt(140., 80.))),
+            (pt(60., 20.), pt(70., 30.), Rect::spanning(pt(10., 30.), pt(110., 80.))),
+            (pt(60., 80.), pt(90., 100.), Rect::spanning(pt(10., 20.), pt(110., 100.))),
+        ] {
+            let drag = crop_drag(crop, p, 9.);
+            let Drag::CropEdge(edge) = drag else { panic!("missed midpoint") };
+            assert_eq!(edge.resize(end, None), expected);
+            let cursor = if p.x == 60. { CursorStyle::ResizeUpDown } else { CursorStyle::ResizeLeftRight };
+            assert_eq!(drag.cursor(), Some(cursor));
+        }
+        assert!(matches!(crop_drag(crop, pt(60., 50.), 9.), Drag::CropMove(_)));
+        assert_eq!(crop_drag(crop, pt(200., 50.), 9.).cursor(), Some(CursorStyle::Crosshair));
+    }
+
+    #[test]
+    fn locked_edges_keep_the_opposite_midpoint_fixed() {
+        let crop = Rect::spanning(pt(0., 0.), pt(100., 100.));
+        let Drag::CropEdge(right) = crop_drag(crop, pt(94., 50.), 9.) else { panic!() };
+        assert_eq!(right.resize(pt(94., 75.), None), crop);
+        assert_eq!(right.resize(pt(154., 34.), Some(2.)), Rect::spanning(pt(0., 10.), pt(160., 90.)));
+        let Drag::CropEdge(top) = crop_drag(crop, pt(50., 0.), 9.) else { panic!() };
+        assert_eq!(top.resize(pt(12., -20.), Some(1.)), Rect::spanning(pt(-10., -20.), pt(110., 100.)));
+    }
+}

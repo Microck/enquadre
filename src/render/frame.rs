@@ -211,6 +211,20 @@ fn backdrop_at(width: u32, height: u32, padding: f32, radius: f32, frame: crate:
                 *pixel = Rgba([color[0], color[1], color[2], 255]);
             }
         }
+        Background::Gradient(colors, angle) => {
+            let [from, to] = colors.map(rgb);
+            let (dx, dy) = (angle as f32).to_radians().sin_cos();
+            let (w, h) = ((width - 1) as f32, (height - 1) as f32);
+            let span = (w * dx.abs() + h * dy.abs()).max(f32::EPSILON);
+            for (x, y, pixel) in out.enumerate_pixels_mut() {
+                if (hx0..hx1).contains(&x) && (hy0..hy1).contains(&y) {
+                    continue;
+                }
+                let t = 0.5 + ((x as f32 - w / 2.) * dx - (y as f32 - h / 2.) * dy) / span;
+                let channel = |i: usize| (from[i] as f32 * (1. - t) + to[i] as f32 * t).round() as u8;
+                *pixel = Rgba([channel(0), channel(1), channel(2), 255]);
+            }
+        }
         Background::Preset(index) => {
             let (_, base, blobs) = PRESETS[index.min(PRESETS.len() - 1)];
             let base = rgb(base);

@@ -102,7 +102,7 @@ impl EditorView {
     }
 
     /// Text button used for segments and tray actions.
-    fn text_button(
+    pub(super) fn text_button(
         &self,
         id: Control,
         action: Action,
@@ -481,7 +481,7 @@ impl EditorView {
             .relative()
             .w(px(width))
             .h(px(28.))
-            .cursor_pointer()
+            .cursor(CursorStyle::ResizeLeftRight)
             .rounded(px(14.))
             .border_1()
             .border_color(gpui::transparent_black())
@@ -489,7 +489,7 @@ impl EditorView {
             .child(
                 canvas(move |bounds, _, _| probes[probe as usize].set(bounds), |_, _, _, _| {})
                     .absolute()
-                    .size_full(),
+                    .left(px(6.)).right(px(6.)).h_full(),
             )
             .child(div().absolute().left(px(6.)).right(px(6.)).top(px(11.)).h(px(4.)).rounded_full().bg(rgb(TRACK)))
             .child(
@@ -590,9 +590,9 @@ impl EditorView {
             None => matches!(self.tool, Tool::Pen | Tool::Arrow | Tool::Rectangle | Tool::Text | Tool::Step),
         };
         let redact = match kind {
-            Some(Kind::Redact(_, style, _)) => Some(*style),
+            Some(Kind::Redact(_, style, _, outside)) => Some((*style, *outside)),
             Some(_) => None,
-            None => (self.tool == Tool::Redact).then_some(self.redact),
+            None => (self.tool == Tool::Redact).then_some((self.redact, self.outside)),
         };
         if colored {
             items.push(quiet("Color").into_any_element());
@@ -604,13 +604,13 @@ impl EditorView {
             }
             items.push(self.slider(0, Probe::Size, "Size", cx).into_any_element());
         }
-        if let Some(style) = redact {
+        if let Some((style, outside)) = redact {
             let mut segments = div().flex().items_center().gap(px(2.));
             for (i, (s, icon, name)) in REDACT_STYLES.into_iter().enumerate() {
                 segments = segments.child(self.text_button(Control::Segment(i), Action::Style(s), name, Some(icon), s == style, cx));
             }
-            items.push(quiet("Style").into_any_element());
             items.push(segments.into_any_element());
+            items.push(self.text_button(Control::Segment(3), Action::Outside(!outside), "Outside", None, outside, cx).into_any_element());
             if style != RedactStyle::Black {
                 items.push(divider().into_any_element());
                 items.push(self.slider(0, Probe::Strength, "Strength", cx).into_any_element());
@@ -684,17 +684,17 @@ impl EditorView {
                                 ),
                         );
                     }
-                    let custom = matches!(frame.background, Background::Solid(_));
+                    let custom = matches!(frame.background, Background::Solid(_) | Background::Gradient(..));
                     row = row.child(
                         self.control(Control::Swatch(1 + PRESETS.len()), Action::Picker, Some(("Custom color".into(), None)), cx)
                             .size(px(24.))
                             .rounded_full()
                             .hover(|s| s.bg(rgba(HOVER)))
                             .when(custom, |s| s.border_color(rgb(TEXT)))
-                            .child(div().size(px(18.)).rounded_full().bg(if custom {
-                                rgb(self.current_color()).into()
-                            } else {
-                                linear_gradient(135., linear_color_stop(rgb(0xff3b30), 0.), linear_color_stop(rgb(0x0a84ff), 1.))
+                            .child(div().size(px(18.)).rounded_full().bg(match frame.background {
+                                Background::Gradient([a, b], angle) => linear_gradient(angle as f32, linear_color_stop(rgb(a), 0.), linear_color_stop(rgb(b), 1.)),
+                                Background::Solid(_) => rgb(self.current_color()).into(),
+                                _ => linear_gradient(135., linear_color_stop(rgb(0xff3b30), 0.), linear_color_stop(rgb(0x0a84ff), 1.)),
                             })),
                     );
                     items.push(row.into_any_element());

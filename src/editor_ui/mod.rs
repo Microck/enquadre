@@ -24,7 +24,7 @@ use canvas::rgb_to_hsv;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, BoxShadow, ElementInputHandler, EntityInputHandler, FocusHandle,
-    FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    CursorStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     RenderImage, ScrollWheelEvent, SharedString, TitlebarOptions, UTF16Selection, Window, WindowBounds,
     WindowControlArea, WindowOptions, canvas, div, fill, linear_color_stop, linear_gradient, point, px, rgb, rgba,
     size,
@@ -562,9 +562,10 @@ enum Drag {
     /// Drawing a new shape (the last one in the document).
     Create(Pt),
     Move(usize, Pt),
-    Handle(usize, usize, Pt),
+    Handle(usize, usize, Pt, CursorStyle),
     /// Crop: the fixed corner while resizing or drawing.
-    CropCorner(Pt),
+    CropCorner { fixed: Pt, offset: Pt, cursor: CursorStyle },
+    CropEdge(canvas::CropEdge),
     /// Crop: moving, with the pointer's offset from the crop origin.
     CropMove(Pt),
     Slider(Probe),
@@ -590,6 +591,8 @@ pub struct EditorView {
     highlight: u32,
     size: f32,
     redact: RedactStyle,
+    outside: bool,
+    gradient_stop: usize,
     strength: f32,
     aspect: usize,
     format: Format,
@@ -670,6 +673,8 @@ impl EditorView {
             // The ShareX profile's 4 px strokes.
             size: 4.,
             redact: RedactStyle::Pixelate,
+            outside: false,
+            gradient_stop: 0,
             strength: 0.5,
             aspect: 0,
             format: Format::Png,
@@ -870,7 +875,7 @@ impl EditorView {
     fn add_layer(&mut self, pixels: RgbaImage, center: Pt, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_text(window);
         self.drag = Drag::None;
-        self.selected = Some(self.model.add_layer(pixels, center));
+        self.selected = self.model.add_layer(pixels, center);
         self.set_tool(Tool::Select, window, cx);
     }
 
@@ -1014,7 +1019,7 @@ impl EditorView {
             Tool::Arrow => (Kind::Arrow(start, start), self.color),
             Tool::Rectangle => (Kind::Rectangle(rect), self.color),
             Tool::Highlight => (Kind::Highlight(rect), self.highlight),
-            Tool::Redact => (Kind::Redact(rect, self.redact, self.strength), 0),
+            Tool::Redact => (Kind::Redact(rect, self.redact, self.strength, self.outside), 0),
             Tool::Text => (Kind::Text(start, String::new()), self.color),
             // Numbers continue from the highest marker, so deleting one never renumbers others.
             Tool::Step => {
@@ -1035,6 +1040,7 @@ impl EditorView {
             _ => (Kind::Spotlight(rect), 0),
         };
         Shape {
+            crop_with_source: false,
             kind,
             color: render::rgb(color),
             size: self.size,
@@ -1048,7 +1054,7 @@ impl EditorView {
             self.model.edit().frame.enabled = true;
             self.model.commit();
         }
-        if matches!(tool, Tool::Crop | Tool::Frame | Tool::ColorPicker) {
+        if tool != self.tool && tool != Tool::Select {
             self.selected = None;
         }
         self.sampling_return = None;
@@ -1116,7 +1122,19 @@ impl Render for EditorView {
             && !self.hex_focus.is_focused(window);
         let focus = self.focus.clone();
         let entity = cx.entity();
-        let cursor_cross = !matches!(self.tool, Tool::Select | Tool::Frame);
+        let drag_cursor = self.drag.cursor();
+        let cursor = drag_cursor.unwrap_or_else(|| self.stage_cursor(window.mouse_position(), bounds));
+        // Panels occlude the stage. Track active drags before hit testing routes moves to them.
+        let track_drag = cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+            if matches!(this.drag, Drag::None) {
+                return;
+            }
+            if event.pressed_button == Some(MouseButton::Left) {
+                this.drag_to(event.position, bounds, window, cx);
+            } else {
+                this.release(window, cx);
+            }
+        });
         let picture = div()
             .absolute()
             .left(bounds.origin.x)
@@ -1132,6 +1150,14 @@ impl Render for EditorView {
                 }])
             })
             .child(canvas(|_, _, _| {}, move |bounds, _, window, cx| {
+                if let Some(cursor) = drag_cursor {
+                    window.set_window_cursor_style(cursor);
+                }
+                window.on_mouse_event(move |event, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        track_drag(event, window, cx);
+                    }
+                });
                 if ime_active {
                     window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
                 }
@@ -1143,8 +1169,8 @@ impl Render for EditorView {
             .child(div().absolute().inset_0().border_1().border_color(rgba(0xffffff1a)));
 
         let centered = |top: f32| div().absolute().top(px(top)).left_0().w_full().flex().justify_center();
-        let overlays = self.overlays(bounds);
-        let loupe = self.loupe_overlay(viewport);
+        let overlays = self.overlays(bounds, cursor == CursorStyle::None);
+        let loupe = if cursor == CursorStyle::None { self.loupe_overlay(viewport) } else { None };
 
         let view = div()
             .id("editor")
@@ -1156,7 +1182,7 @@ impl Render for EditorView {
             .font_family(UI_FONT)
             .text_color(rgb(TEXT))
             .text_size(px(14.))
-            .when(cursor_cross, |s| s.cursor_crosshair())
+            .cursor(cursor)
             .on_key_down(cx.listener(Self::key))
             // Dropping an image file adds it as a layer at the drop point, like Ctrl+V.
             .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
@@ -1174,13 +1200,11 @@ impl Render for EditorView {
                     }
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    this.drag_to(event.position, bounds, window, cx);
-                } else if !matches!(this.drag, Drag::None) {
-                    this.release(window, cx);
-                } else if this.tool == Tool::ColorPicker {
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                if this.tool == Tool::ColorPicker && event.pressed_button.is_none() {
                     this.hover_color(event.position, bounds, cx);
+                } else if event.pressed_button.is_none() && this.stage_cursor(event.position, bounds) != cursor {
+                    cx.notify();
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.release(window, cx)))

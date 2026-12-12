@@ -65,21 +65,32 @@ pub fn compose(
     framed: bool,
 ) -> RgbaImage {
     let span = crate::debug::slow_span("render.compose", crate::debug::SLOW_FRAME_US);
-    let mut image = oriented(Cow::Owned(source), doc.turns, doc.flip);
-    for shape in &doc.shapes {
-        draw(&mut image, &shape.map(|p| orient.fwd(p)), doc.turns, doc.flip);
-    }
-    let (x0, y0, x1, y1) = layout.visible.pixels(image.width(), image.height());
-    let cropped = if (x0, y0, x1, y1) == (0, 0, image.width(), image.height()) {
+    let image = oriented(Cow::Owned(source), doc.turns, doc.flip);
+    let r = layout.visible;
+    let cropped = if layout.source_clip.is_none() && r.x == 0. && r.y == 0.
+        && image.dimensions() == (r.w as u32, r.h as u32)
+    {
         image
     } else {
-        imageops::crop_imm(&image, x0, y0, (x1 - x0).max(1), (y1 - y0).max(1)).to_image()
+        let clip = layout.source_clip.unwrap_or(r);
+        let (x, y, right, bottom) = clip.pixels(image.width(), image.height());
+        let source = imageops::crop_imm(&image, x, y, right - x, bottom - y);
+        let mut canvas = RgbaImage::new(r.w as u32, r.h as u32);
+        imageops::replace(&mut canvas, &*source, x as i64 - r.x as i64, y as i64 - r.y as i64);
+        canvas
     };
-    let out = if framed {
+    let mut out = if framed {
         frame::frame(&cropped, doc, layout.padding as u32)
     } else {
         cropped
     };
+    // Draw in output space so a stroke can cross the image edge onto the frame.
+    for shape in &doc.shapes {
+        let shape = shape.map(|p| layout.to_output(orient.fwd(p)));
+        let mut content = if shape.crop_with_source { layout.source_clip.unwrap_or(r) } else { r };
+        content = content.offset(layout.to_output(pt(0., 0.)));
+        draw(&mut out, &shape, doc.turns, doc.flip, Some(content));
+    }
     span.finish_with(|| {
         format!(
             "{}x{} shapes={} framed={framed}",
@@ -118,9 +129,10 @@ pub fn unoriented(image: &RgbaImage, turns: u8, flip: bool) -> RgbaImage {
     if flip { imageops::flip_horizontal(&turned) } else { turned }
 }
 
-/// Draws one shape given in oriented space. `turns` and `flip` are the document's orientation,
-/// which image layers apply to their pixels.
-pub fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool) {
+/// Keep pasted pixels and text inside the crop so adding a frame cannot reveal cropped content.
+fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Option<Rect>) {
+    let (width, height) = image.dimensions();
+    let clip = content.map_or((0, 0, width, height), |r| r.pixels(width, height));
     let color = shape.color;
     match &shape.kind {
         Kind::Pen(points) => {
@@ -179,7 +191,7 @@ pub fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool) {
                 }
             }
         }
-        Kind::Redact(r, style, strength) => redact(image, *r, *style, *strength),
+        Kind::Redact(r, style, strength, outside) => redact(image, *r, *style, *strength, *outside),
         Kind::Text(at, text) => {
             let font_size = shape.font_size();
             let bounds = shape.bounds();
@@ -191,18 +203,18 @@ pub fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool) {
                 w: bounds.w + 2. * pad,
                 h: bounds.h + 2. * pad,
             };
-            let mut mask = Mask::around(image, mask_bounds);
+            let mut mask = Mask::clipped(mask_bounds, clip);
             let color_glyphs = text_mask(&mut mask, *at, text, font_size);
             mask.paint(image, color, 1.);
             for (x0, y0, w, h, bgra) in color_glyphs {
                 for gy in 0..h {
                     let py = y0 + gy as i32;
-                    if py < 0 || py >= image.height() as i32 {
+                    if !(mask.y0..mask.y0 + mask.height).contains(&py) {
                         continue;
                     }
                     for gx in 0..w {
                         let px = x0 + gx as i32;
-                        if px < 0 || px >= image.width() as i32 {
+                        if !(mask.x0..mask.x0 + mask.width).contains(&px) {
                             continue;
                         }
                         let off = (gy * w + gx) * 4;
@@ -232,7 +244,11 @@ pub fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool) {
         Kind::Image(r, layer) => {
             let (w, h) = (r.w.round().max(1.) as u32, r.h.round().max(1.) as u32);
             let (x, y) = (r.x.round() as i64, r.y.round() as i64);
-            with_layer(layer, (w, h), turns, flip, |pixels| imageops::overlay(image, pixels, x, y));
+            let (left, top, right, bottom) = clip;
+            let mut content = imageops::crop(image, left, top, right - left, bottom - top);
+            with_layer(layer, (w, h), turns, flip, |pixels| {
+                imageops::overlay(&mut *content, pixels, x - i64::from(left), y - i64::from(top));
+            });
         }
     }
 }
@@ -614,8 +630,16 @@ pub fn redaction_cell(strength: f32, long_edge: f32) -> u32 {
         .max(2.) as u32
 }
 
-fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, strength: f32) {
-    let (x0, y0, x1, y1) = r.pixels(image.width(), image.height());
+fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, strength: f32, outside: bool) {
+    let (w, h) = image.dimensions();
+    let (left, top, right, bottom) = r.pixels(w, h);
+    if outside && (left, top, right, bottom) == (0, 0, w, h) {
+        return;
+    }
+    // Filter the full canvas once so cells and blur stay continuous around the clear box.
+    let clear = (outside && left < right && top < bottom)
+        .then(|| imageops::crop_imm(image, left, top, right - left, bottom - top).to_image());
+    let (x0, y0, x1, y1) = if outside { (0, 0, w, h) } else { (left, top, right, bottom) };
     if x0 >= x1 || y0 >= y1 {
         return;
     }
@@ -666,6 +690,9 @@ fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, strength: f32) {
             let soft = imageops::fast_blur(&large, (cell as f32 / 2.).max(1.));
             imageops::replace(image, &soft, x0.into(), y0.into());
         }
+    }
+    if let Some(clear) = clear {
+        imageops::replace(image, &clear, left.into(), top.into());
     }
 }
 
@@ -719,10 +746,14 @@ struct Mask {
 
 impl Mask {
     fn around(image: &RgbaImage, bounds: Rect) -> Mask {
-        let x0 = (bounds.x.floor() as i32 - 2).clamp(0, image.width() as i32);
-        let y0 = (bounds.y.floor() as i32 - 2).clamp(0, image.height() as i32);
-        let x1 = (bounds.right().ceil() as i32 + 2).clamp(0, image.width() as i32);
-        let y1 = (bounds.bottom().ceil() as i32 + 2).clamp(0, image.height() as i32);
+        Self::clipped(bounds, (0, 0, image.width(), image.height()))
+    }
+
+    fn clipped(bounds: Rect, (left, top, right, bottom): (u32, u32, u32, u32)) -> Mask {
+        let x0 = (bounds.x.floor() as i32 - 2).clamp(left as i32, right as i32);
+        let y0 = (bounds.y.floor() as i32 - 2).clamp(top as i32, bottom as i32);
+        let x1 = (bounds.right().ceil() as i32 + 2).clamp(left as i32, right as i32);
+        let y1 = (bounds.bottom().ceil() as i32 + 2).clamp(top as i32, bottom as i32);
         let (width, height) = (x1 - x0, y1 - y0);
         Mask {
             x0,
@@ -835,7 +866,7 @@ mod tests {
                 for width in [1., 4., 11., 30.] {
                     // The head part of `arrow`, against sampling its whole mask.
                     let (_, corners) = arrow_head_corners(from, to, width);
-                    let bounds = Shape { kind: Kind::Arrow(from, to), color: [0; 3], size: width }.bounds();
+                    let bounds = Shape { crop_with_source: false, kind: Kind::Arrow(from, to), color: [0; 3], size: width }.bounds();
                     let mut fast = Mask::around(&image, bounds);
                     let mut slow = Mask::around(&image, bounds);
                     let head_box = Rect::spanning(corners[0], corners[1]).union(Rect::spanning(corners[0], corners[2]));
@@ -923,19 +954,22 @@ mod tests {
         let color = [230, 40, 20];
         draw(
             &mut image,
-            &Shape { kind: Kind::Pen(vec![pt(4.5, 4.5)]), color, size: 4. },
+            &Shape { crop_with_source: false, kind: Kind::Pen(vec![pt(4.5, 4.5)]), color, size: 4. },
             0,
             false,
+            None,
         );
         draw(
             &mut image,
             &Shape {
+                crop_with_source: false,
                 kind: Kind::Highlight(Rect::spanning(pt(10., 10.), pt(15., 15.))),
                 color,
                 size: 4.,
             },
             0,
             false,
+            None,
         );
         assert_eq!(*image.get_pixel(4, 4), Rgba([230, 40, 20, 255]));
         assert_eq!(*image.get_pixel(6, 4), Rgba([230, 40, 20, 128]));
@@ -944,17 +978,90 @@ mod tests {
     }
 
     #[test]
+    fn expanding_crop_keeps_the_source_and_transparent_margins() {
+        let mut editor = Editor::new(solid(4, 3));
+        editor.set_crop(Rect::spanning(pt(-2., -1.), pt(7., 5.)));
+        editor.commit();
+        let image = editor.render(false);
+        assert_eq!(image.dimensions(), (9, 6));
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let inside = (2..6).contains(&x) && (1..4).contains(&y);
+            assert_eq!(pixel.0, if inside { [200, 200, 200, 255] } else { [0; 4] });
+        }
+        editor.edit().rotate((4., 3.));
+        editor.commit();
+        assert_eq!(editor.render(false), imageops::rotate90(&image));
+        editor.undo();
+        editor.undo();
+        assert_eq!(editor.render(false), solid(4, 3));
+    }
+
+    #[test]
+    fn ink_crosses_from_the_frame_to_the_image() {
+        let mut editor = Editor::new(solid(20, 20));
+        editor.edit().frame = Frame {
+            enabled: true, padding: 8., radius: 0., shadow: false,
+            background: Background::Gradient([0xff0000, 0x0000ff], 90),
+        };
+        editor.edit().shapes.push(Shape {
+            crop_with_source: false,
+            kind: Kind::Pen(vec![pt(-6., 10.), pt(8., 10.)]),
+            color: [0, 255, 0], size: 4.,
+        });
+        editor.commit();
+        let image = editor.render(false);
+        assert_eq!(image.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(image.get_pixel(35, 0).0, [0, 0, 255, 255]);
+        for x in 3..15 {
+            assert_eq!(image.get_pixel(x, 18).0, [0, 255, 0, 255]);
+        }
+    }
+
+    #[test]
+    fn adding_a_frame_does_not_restore_cropped_layer_pixels() {
+        let mut editor = Editor::new(solid(80, 40));
+        let layer = RgbaImage::from_pixel(50, 40, Rgba([255, 0, 0, 255]));
+        editor.edit().shapes.push(Shape {
+            crop_with_source: false,
+            kind: Kind::Image(Rect::spanning(pt(10., 0.), pt(60., 40.)), Layer(Arc::new(layer))),
+            color: [0; 3], size: 0.,
+        });
+        editor.set_crop(Rect::spanning(pt(50., 0.), pt(80., 40.)));
+        editor.edit().frame = Frame {
+            enabled: true, padding: 20., radius: 0., shadow: false,
+            background: Background::None,
+        };
+        let image = editor.render(false);
+        assert_eq!(image.get_pixel(19, 30).0, [0; 4]);
+        assert_eq!(image.get_pixel(20, 30).0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn inverse_redaction_preserves_the_selection_exactly() {
+        let source = RgbaImage::from_fn(20, 20, |x, y| Rgba([((x + y) % 2 * 255) as u8, 24, 42, 255]));
+        for style in [RedactStyle::Black, RedactStyle::Pixelate, RedactStyle::Blur] {
+            let mut image = source.clone();
+            redact(&mut image, Rect { x: 5., y: 4., w: 7., h: 9. }, style, 0.5, true);
+            for (x, y, pixel) in source.enumerate_pixels() {
+                assert_eq!(image.get_pixel(x, y) == pixel, (5..12).contains(&x) && (4..13).contains(&y));
+            }
+        }
+    }
+
+    #[test]
     fn black_redaction_covers_its_box_only() {
         let mut image = solid(20, 20);
         draw(
             &mut image,
             &Shape {
-                kind: Kind::Redact(Rect { x: 5., y: 5., w: 5., h: 5. }, RedactStyle::Black, 0.5),
+                crop_with_source: false,
+                kind: Kind::Redact(Rect { x: 5., y: 5., w: 5., h: 5. }, RedactStyle::Black, 0.5, false),
                 color: [0; 3],
                 size: 4.,
             },
             0,
             false,
+            None,
         );
         assert_eq!(*image.get_pixel(7, 7), Rgba([0, 0, 0, 255]));
         assert_eq!(*image.get_pixel(4, 7), Rgba([200, 200, 200, 255]));
@@ -968,12 +1075,14 @@ mod tests {
         draw(
             &mut image,
             &Shape {
+                crop_with_source: false,
                 kind: Kind::Text(pt(4., 4.), "Hi".into()),
                 color: [255, 0, 0],
                 size: 4.,
             },
             0,
             false,
+            None,
         );
         assert!(image.pixels().any(|p| p.0[0] == 255 && p.0[1] < 50));
     }
@@ -1123,11 +1232,12 @@ mod tests {
 
             let mut image = RgbaImage::from_pixel(320, 120, Rgba([255, 255, 255, 255]));
             let shape = Shape {
+                crop_with_source: false,
                 kind: Kind::Text(pt(16., 16.), "日本語テスト".into()),
                 color: [220, 30, 30],
                 size: 8.,
             };
-            draw(&mut image, &shape, 0, false);
+            draw(&mut image, &shape, 0, false, None);
 
             let has_cjk_glyph = fallback_text_system().is_some_and(|(sys, fid)| {
                 let layout = sys.layout_line("日本語", gpui::px(font_size), fid);

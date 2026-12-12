@@ -39,6 +39,8 @@ pub(super) enum Action {
     /// Enters one-shot image sampling from the custom color picker and returns to the active tool.
     SampleColor,
     Style(RedactStyle),
+    Outside(bool),
+    GradientStop(usize),
     Aspect(usize),
     CropDone,
     Background(Background),
@@ -228,6 +230,7 @@ impl EditorView {
                         doc.turns = 0;
                         doc.flip = false;
                         doc.crop = None;
+                        doc.source_clip = None;
                     }
                 }
                 self.model.commit();
@@ -243,10 +246,7 @@ impl EditorView {
                     self.focus.focus(window);
                 } else {
                     self.commit_composition(window);
-                    let color = self.current_color();
-                    self.picker = Some(rgb_to_hsv(color));
-                    self.hex_input = crate::chrome::format_hex(render::rgb(color));
-                    self.hex_select_all = false;
+                    self.sync_picker();
                 }
             }
             Action::CopyColor(color) => {
@@ -265,10 +265,19 @@ impl EditorView {
                 cx.notify();
                 return;
             }
+            Action::GradientStop(stop) => self.gradient_stop = stop,
+            Action::Outside(outside) => {
+                self.outside = outside;
+                self.restyle(|shape| {
+                    if let Kind::Redact(_, _, _, invert) = &mut shape.kind {
+                        *invert = outside;
+                    }
+                });
+            }
             Action::Style(style) => {
                 self.redact = style;
                 self.restyle(|shape| {
-                    if let Kind::Redact(_, s, _) = &mut shape.kind {
+                    if let Kind::Redact(_, s, _, _) = &mut shape.kind {
                         *s = style;
                     }
                 });
@@ -279,7 +288,12 @@ impl EditorView {
             }
             Action::CropDone => return self.set_tool(Tool::Select, window, cx),
             Action::Background(background) => {
-                self.model.edit().frame.background = background;
+                let frame = &mut self.model.edit().frame;
+                if !matches!(frame.background, Background::Gradient(..)) {
+                    self.gradient_stop = 0;
+                }
+                frame.enabled = true;
+                frame.background = background;
                 self.model.commit();
             }
             Action::FrameOn => {
@@ -310,11 +324,12 @@ impl EditorView {
                 self.finish_text(window);
                 if let Some(index) = self.selected {
                     let offset = pt(10., 10.);
-                    let copy = self.model.oriented(index).map(|p| p + offset);
+                    let mut copy = self.model.oriented(index).map(|p| p + offset);
+                    copy.crop_with_source = false;
                     let orient = self.model.orient();
                     self.model.edit().shapes.push(copy.map(|p| orient.inv(p)));
-                    self.model.commit();
-                    self.selected = Some(self.model.doc().shapes.len() - 1);
+                    let index = self.model.doc().shapes.len() - 1;
+                    self.selected = self.model.commit_placement(index);
                 }
             }
             Action::Delete => {
@@ -343,6 +358,11 @@ impl EditorView {
         }
         self.refocus_typing(window);
         self.store_prefs();
+        if self.tool == Tool::Frame && self.picker.is_some()
+            && matches!(action, Action::Undo | Action::Redo | Action::GradientStop(_) | Action::Background(_))
+        {
+            self.sync_picker();
+        }
         self.changed(window, cx);
     }
 
@@ -359,9 +379,17 @@ impl EditorView {
         }
     }
 
+    fn sync_picker(&mut self) {
+        let color = self.current_color();
+        self.picker = Some(rgb_to_hsv(color));
+        self.hex_input = crate::chrome::format_hex(render::rgb(color));
+        self.hex_select_all = false;
+    }
+
     pub(super) fn current_color(&self) -> u32 {
         if self.tool == Tool::Frame {
             return match self.model.doc().frame.background {
+                Background::Gradient(colors, _) => colors[self.gradient_stop],
                 Background::Solid([r, g, b]) => u32::from_be_bytes([0, r, g, b]),
                 _ => 0x6366f1,
             };
@@ -530,7 +558,7 @@ impl EditorView {
         if let (Some(delta), Some(index)) = (delta, self.selected) {
             let shape = self.model.oriented(index).map(|p| p + delta);
             self.model.set_oriented(index, &shape);
-            self.model.commit();
+            self.model.commit_placement(index);
             return self.changed(window, cx);
         }
         let action = if ctrl {
