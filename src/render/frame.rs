@@ -1,7 +1,7 @@
 //! Frame backdrop rendering: mesh gradient presets, drop shadows, and rounded-corner compositing.
 
 use super::{blend, over, rounded_coverage};
-use crate::edit::{Background, Document, Rect, pt};
+use crate::edit::{Background, Document, Kind, Rect, RedactStyle, pt};
 use image::{Rgba, RgbaImage, imageops};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -97,12 +97,14 @@ pub(super) fn frame(
     let frame = doc.frame;
     let (w, h) = image.dimensions();
     let (out_w, out_h) = (w + 2 * padding, h + 2 * padding);
-    // Under an opaque image the backdrop is never seen except at the rounded corners, so it
-    // isn't drawn there. Screenshots are always opaque; edited images may not be.
+    // Blur and pixelation can sample covered pixels when painting the outside of a rounded edge.
+    let samples_backdrop = radius > 0. && doc.shapes.iter().any(|shape| {
+        matches!(shape.kind, Kind::Redact(_, RedactStyle::Blur | RedactStyle::Pixelate, ..))
+    });
     let corner = (radius.ceil() as u32 + 1).min(w / 2).min(h / 2);
-    let opaque = image.pixels().all(|p| p.0[3] == 255);
-    let hidden = opaque.then_some((padding + corner, padding + corner, padding + w - corner, padding + h - corner));
-    let key = (out_w, out_h, w, h, frame, opaque);
+    let skip_center = !samples_backdrop && image.pixels().all(|p| p.0[3] == 255);
+    let hidden = skip_center.then_some((padding + corner, padding + corner, padding + w - corner, padding + h - corner));
+    let key = (out_w, out_h, w, h, frame, skip_center);
     BACKDROP.with_borrow_mut(|cache| {
         if !cache.as_ref().is_some_and(|(cached, _)| *cached == key) {
             *cache = Some((key, backdrop(out_w, out_h, padding, radius, frame, hidden)));

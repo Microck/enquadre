@@ -1254,6 +1254,32 @@ mod tests {
     }
 
     #[test]
+    fn filters_under_a_pasted_layer_sample_the_full_frame() {
+        let mut editor = Editor::new(solid(400, 400));
+        editor.edit().frame = Frame {
+            enabled: true, padding: 4., radius: 3., shadow: false,
+            background: Background::Preset(2),
+        };
+        editor.commit();
+        editor.add_layer(solid(400, 400), pt(200., 200.)).unwrap();
+        let clear = Rect { x: 150., y: 150., w: 100., h: 100. };
+        let full = frame::backdrop(408, 408, 4, 3., editor.doc().frame, None);
+        for style in [RedactStyle::Pixelate, RedactStyle::Blur] {
+            editor.edit().shapes.insert(0, Shape {
+                crop_with_source: false, kind: Kind::Redact(clear, style, 1., true),
+                color: [0; 3], size: 4.,
+            });
+            let expected = frame::paste(&full, &solid(400, 400), 4, 3., |_, outside| {
+                redact(outside.to_mut(), clear.offset(pt(4., 4.)), style, redaction_cell(1., 400.), true);
+            });
+            let image = editor.render(false);
+            assert_eq!(image.get_pixel(4, 4), expected.get_pixel(4, 4), "{style:?}");
+            assert_preview_and_png(&editor, &image);
+            editor.edit().shapes.remove(0);
+        }
+    }
+
+    #[test]
     fn skipping_the_covered_backdrop_changes_nothing() {
         let mut editor = Editor::new(solid(300, 200));
         editor.edit().frame = Frame {
