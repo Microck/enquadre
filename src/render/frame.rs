@@ -1,8 +1,9 @@
 //! Frame backdrop rendering: mesh gradient presets, drop shadows, and rounded-corner compositing.
 
-use super::{blend, over, rounded_coverage};
+use super::{blend, over, rounded_coverage, samples_neighbors};
 use crate::edit::{Background, Document, Rect, pt};
 use image::{Rgba, RgbaImage, imageops};
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 /// One mesh blob: center and radii as fractions of the canvas, color, opacity.
@@ -86,30 +87,41 @@ type BackdropKey = (u32, u32, u32, u32, crate::edit::Frame, bool);
 /// A rectangle of output pixels as (x0, y0, x1, y1), end exclusive.
 type Area = (u32, u32, u32, u32);
 
-pub(super) fn frame(image: &RgbaImage, doc: &Document, padding: u32) -> RgbaImage {
+pub(super) fn frame(
+    image: &RgbaImage,
+    doc: &Document,
+    padding: u32,
+    radius: f32,
+    paint: impl FnOnce(&mut RgbaImage, &mut Cow<'_, RgbaImage>),
+) -> RgbaImage {
     let frame = doc.frame;
     let (w, h) = image.dimensions();
     let (out_w, out_h) = (w + 2 * padding, h + 2 * padding);
-    let radius = frame.radius.min(w.min(h) as f32 / 2.).max(0.);
-    // Under an opaque image the backdrop is never seen except at the rounded corners, so it
-    // isn't drawn there. Screenshots are always opaque; edited images may not be.
+    // Blur and pixelation can sample covered pixels when painting the outside of a rounded edge.
+    let samples_backdrop = radius > 0. && doc.shapes.iter().any(samples_neighbors);
     let corner = (radius.ceil() as u32 + 1).min(w / 2).min(h / 2);
-    let opaque = image.pixels().all(|p| p.0[3] == 255);
-    let hidden = opaque.then_some((padding + corner, padding + corner, padding + w - corner, padding + h - corner));
-    let key = (out_w, out_h, w, h, frame, opaque);
+    let skip_center = !samples_backdrop && image.pixels().all(|p| p.0[3] == 255);
+    let hidden = skip_center.then_some((padding + corner, padding + corner, padding + w - corner, padding + h - corner));
+    let key = (out_w, out_h, w, h, frame, skip_center);
     BACKDROP.with_borrow_mut(|cache| {
         if !cache.as_ref().is_some_and(|(cached, _)| *cached == key) {
             *cache = Some((key, backdrop(out_w, out_h, padding, radius, frame, hidden)));
         }
         let (_, backdrop) = cache.as_ref().expect("backdrop was just built");
-        paste(backdrop, image, padding, radius)
+        paste(backdrop, image, padding, radius, paint)
     })
 }
 
 /// The backdrop with `image` laid over it at `padding`, corners rounded to `radius`. This runs
 /// on every repaint while a frame is on, so it works in whole rows: opaque image rows and the
 /// padding around them are plain copies, and only the corner squares need coverage math.
-pub(super) fn paste(backdrop: &RgbaImage, image: &RgbaImage, padding: u32, radius: f32) -> RgbaImage {
+pub(super) fn paste(
+    backdrop: &RgbaImage,
+    image: &RgbaImage,
+    padding: u32,
+    radius: f32,
+    paint: impl FnOnce(&mut RgbaImage, &mut Cow<'_, RgbaImage>),
+) -> RgbaImage {
     let (w, h) = image.dimensions();
     let mut out = backdrop.clone();
     let (stride, row_len, left) = (out.width() as usize * 4, w as usize * 4, padding as usize * 4);
@@ -128,18 +140,46 @@ pub(super) fn paste(backdrop: &RgbaImage, image: &RgbaImage, padding: u32, radiu
             }
         }
     }
-    // Rounded corners: start from the backdrop again and blend by coverage.
-    let corner = (radius.ceil() as u32 + 1).min(w).min(h);
-    let image_rect = Rect { x: padding as f32, y: padding as f32, w: w as f32, h: h as f32 };
-    for y in (0..corner).chain(h - corner..h) {
-        for x in (0..corner).chain(w - corner..w) {
-            let (ox, oy) = (x + padding, y + padding);
-            let mut pixel = *backdrop.get_pixel(ox, oy);
-            let coverage = rounded_coverage(image_rect, radius, ox as f32 + 0.5, oy as f32 + 0.5);
-            if coverage > 0. {
-                over(&mut pixel, *image.get_pixel(x, y), coverage);
+    let mut outside = Cow::Borrowed(backdrop);
+    paint(&mut out, &mut outside);
+    // Padding has zero image coverage. Use the painted backdrop there too, since
+    // filtering the rectangular image can spread hidden corner colors past its edges.
+    if padding > 0 && matches!(outside, Cow::Owned(_)) {
+        let raw: &mut [u8] = &mut out;
+        let rows = raw.chunks_exact_mut(stride).zip(outside.as_raw().chunks_exact(stride));
+        for (y, (dst, src)) in rows.enumerate() {
+            if (padding..padding + h).contains(&(y as u32)) {
+                dst[..left].copy_from_slice(&src[..left]);
+                dst[left + row_len..].copy_from_slice(&src[left + row_len..]);
+            } else {
+                dst.copy_from_slice(src);
             }
-            out.put_pixel(ox, oy, pixel);
+        }
+    }
+    // Each edge pixel straddles two scenes. Mix their premultiplied colors exactly once.
+    let corner = radius.ceil() as u32;
+    let edges = |n: u32| (0..corner.min(n / 2)).chain((n - corner).max(n / 2)..n);
+    let image_rect = Rect { x: padding as f32, y: padding as f32, w: w as f32, h: h as f32 };
+    for y in edges(h) {
+        for x in edges(w) {
+            let (ox, oy) = (x + padding, y + padding);
+            let coverage = rounded_coverage(image_rect, radius, ox as f32 + 0.5, oy as f32 + 0.5);
+            if coverage == 1. {
+                continue;
+            }
+            let dst = out.get_pixel_mut(ox, oy);
+            let bg = outside.get_pixel(ox, oy);
+            let a = dst[3] as f32 * coverage;
+            let b = bg[3] as f32 * (1. - coverage);
+            let alpha = a + b;
+            if alpha == 0. {
+                *dst = Rgba([0; 4]);
+                continue;
+            }
+            for i in 0..3 {
+                dst[i] = ((a * dst[i] as f32 + b * bg[i] as f32) / alpha).round() as u8;
+            }
+            dst[3] = alpha.round() as u8;
         }
     }
     out
@@ -209,6 +249,20 @@ fn backdrop_at(width: u32, height: u32, padding: f32, radius: f32, frame: crate:
         Background::Solid(color) => {
             for pixel in out.pixels_mut() {
                 *pixel = Rgba([color[0], color[1], color[2], 255]);
+            }
+        }
+        Background::Gradient(colors, angle) => {
+            let [from, to] = colors.map(rgb);
+            let (dx, dy) = (angle as f32).to_radians().sin_cos();
+            let (w, h) = ((width - 1) as f32, (height - 1) as f32);
+            let span = (w * dx.abs() + h * dy.abs()).max(f32::EPSILON);
+            for (x, y, pixel) in out.enumerate_pixels_mut() {
+                if (hx0..hx1).contains(&x) && (hy0..hy1).contains(&y) {
+                    continue;
+                }
+                let t = 0.5 + ((x as f32 - w / 2.) * dx - (y as f32 - h / 2.) * dy) / span;
+                let channel = |i: usize| (from[i] as f32 * (1. - t) + to[i] as f32 * t).round() as u8;
+                *pixel = Rgba([channel(0), channel(1), channel(2), 255]);
             }
         }
         Background::Preset(index) => {

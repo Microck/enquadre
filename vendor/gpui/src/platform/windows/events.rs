@@ -1128,7 +1128,6 @@ impl WindowsWindowInner {
 
     fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
         let mut state = self.state.borrow_mut();
-        let had_cursor = state.current_cursor.is_some();
 
         state.current_cursor = if lparam.0 == 0 {
             None
@@ -1136,9 +1135,9 @@ impl WindowsWindowInner {
             Some(HCURSOR(lparam.0 as _))
         };
 
-        if had_cursor != state.current_cursor.is_some() {
-            unsafe { SetCursor(state.current_cursor) };
-        }
+        // WM_SETCURSOR precedes the mouse move that determined this cursor. Apply it
+        // now, even when both cursors are visible, without waiting for another move.
+        unsafe { SetCursor(state.current_cursor) };
 
         Some(0)
     }

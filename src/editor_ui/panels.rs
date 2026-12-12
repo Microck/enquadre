@@ -25,7 +25,7 @@ impl EditorView {
         let hue_bar = div()
             .id("hue")
             .relative()
-            .cursor_pointer()
+            .cursor(CursorStyle::ResizeLeftRight)
             .child(hue_bar)
             .child(canvas(move |b, _, _| probes[Probe::Hue as usize].set(b), |_, _, _, _| {}).absolute().size_full())
             .child(div().absolute().top(px(-2.)).left(px(200. * h - 4.)).w(px(8.)).h(px(16.)).rounded(px(3.)).border_2().border_color(rgb(TEXT)))
@@ -136,6 +136,44 @@ impl EditorView {
             .gap(px(10.))
             .p(px(10.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(self.tool == Tool::Frame, |panel| {
+                let background = self.model.doc().frame.background;
+                let gradient = match background {
+                    Background::Gradient(..) => background,
+                    Background::Preset(index) => {
+                        let (_, base, blobs) = PRESETS[index];
+                        Background::Gradient([blobs[0].4, blobs.get(1).map_or(base, |b| b.4)], 135)
+                    }
+                    _ => Background::Gradient([color, if color == 0xf472b6 { 0x6366f1 } else { 0xf472b6 }], 135),
+                };
+                let active = matches!(background, Background::Gradient(..));
+                let panel = panel.child(
+                    div().flex().gap(px(4.))
+                        .child(self.text_button(Control::Segment(0), Action::Background(Background::Solid(render::rgb(color))), "Solid", None, !active, cx))
+                        .child(self.text_button(Control::Segment(1), Action::Background(gradient), "Gradient", None, active, cx)),
+                );
+                let Background::Gradient(colors, angle) = background else { return panel };
+                let mut row = div().flex().items_center().gap(px(6.)).w(px(200.));
+                for (i, stop) in colors.into_iter().enumerate() {
+                    row = row.child(
+                        self.control(Control::Segment(2 + i), Action::GradientStop(i), None, cx)
+                            .size(px(26.)).rounded_full()
+                            .when(i == self.gradient_stop, |s| s.border_color(rgb(TEXT)))
+                            .child(div().size(px(20.)).rounded_full().bg(rgb(stop))),
+                    );
+                    if i == 0 {
+                        row = row.child(div().flex_1().h(px(6.)).rounded_full().bg(linear_gradient(
+                            90., linear_color_stop(rgb(colors[0]), 0.), linear_color_stop(rgb(colors[1]), 1.),
+                        )));
+                    }
+                }
+                panel.child(row.child(
+                    self.control(Control::Segment(4), Action::Background(Background::Gradient(colors, (angle + 45) % 360)),
+                        Some(("Rotate gradient".into(), None)), cx)
+                        .h(px(26.)).w(px(60.)).gap(px(4.)).hover(|s| s.bg(rgba(HOVER)))
+                        .child(icon_svg("rotate.svg", 14., SUBTLE)).child(format!("{angle}°")),
+                ))
+            })
             .child(shade)
             .child(hue_bar)
             .child(
