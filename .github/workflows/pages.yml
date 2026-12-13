@@ -35,17 +35,10 @@ jobs:
           cache-dependency-path: website/package-lock.json
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - run: npm ci
-      - name: Load qualified release benchmarks
+      - name: Load release history and qualified benchmarks
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/sync-benchmarks.py
-      - name: Load published release dates
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            | jq 'map(.[] | select(.draft or .prerelease | not) | {key: .tag_name, value: .published_at}) | from_entries' \
-            > lib/site/release-dates.json
       - run: npm run typecheck
       - run: npm run build
       # Release manifest read by the app's update check and in-place updater (src/update/mod.rs,

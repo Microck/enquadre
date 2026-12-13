@@ -62,6 +62,16 @@ def main():
     if latest not in docs[OUT / "changelog/index.html"].anchors:
         raise SystemExit(f"changelog is missing {latest}")
 
+    history = json.loads((SITE / "lib/site/release-history.json").read_text(encoding="utf-8"))
+    changelog = (OUT / "changelog/index.html").read_text(encoding="utf-8")
+    for tag, release in history.items():
+        if not release["timings"]:
+            continue
+        section = changelog.partition(f'id="{tag}"')[2].partition("</section>")[0]
+        for note in release["timings"]:
+            if note not in section:
+                raise SystemExit(f"missing benchmark note for {tag}: {note}")
+
     broken = []
     links = 0
     for path, doc in docs.items():

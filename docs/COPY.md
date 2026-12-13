@@ -2,6 +2,10 @@
 
 Canonical public copy for enquadre, written to [TONE.md](TONE.md). Use this file when reworking the landing page, updating package manifests, or publishing release and launch blurbs. When new benchmark runs are published to `https://enquadre.micr.dev/benchmarks/`, update the numbers here first and sync downstream surfaces.
 
+## Changelog timing comparisons
+
+Compare consecutive stable releases only when both publish qualified benchmark results with the same platform comparison ID. Report a drop of at least 5 ms and 10% in capture or editor time. Include increases that meet both thresholds on the same platform. These are measurements from the release runs, not guarantees. Link both results so readers can check the hardware and test conditions.
+
 ## Verified numbers (published on `/benchmarks/`)
 
 These copy examples describe the qualified 0.1.17 build. The website reads release benchmark data automatically; refresh these static examples before reusing them for a later release. Each table covers one benchmark setup. First press follows three minutes idle. The enquadre rows identify the release containing the measured code. [Qualified 0.1.17 results and environments](https://github.com/Microck/enquadre/releases/download/v0.1.17/benchmark-results.json).

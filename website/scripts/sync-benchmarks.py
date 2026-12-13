@@ -1,40 +1,90 @@
 #!/usr/bin/env python3
-"""Load the latest release's qualified benchmark asset before building the site."""
+"""Build the changelog and current benchmark table from qualified release assets."""
 
 import hashlib
 import json
 import os
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 
+PLATFORMS = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
+TIMINGS = {
+    "first_ms": "the first capture after three minutes of inactivity",
+    "warm_ms": "repeat captures",
+    "first_editor_ms": "the first editor launch",
+    "editor_ms": "repeat editor launches",
+}
 
-def api(path, binary=False):
-    args = ["gh", "api", path]
-    if binary:
-        args += ["-H", "Accept: application/octet-stream"]
-    return subprocess.check_output(args)
+
+def api(path, *args):
+    return subprocess.check_output(["gh", "api", path, *args])
+
+
+def benchmarks(repo, release, latest_id):
+    asset = next((a for a in release["assets"] if a["name"] == "benchmark-results.json"), None)
+    if not asset:
+        return None
+    raw = api(f"repos/{repo}/releases/assets/{asset['id']}", "-H", "Accept: application/octet-stream")
+    tag = release["tag_name"]
+    if f"sha256:{hashlib.sha256(raw).hexdigest()}" != asset["digest"]:
+        raise ValueError(f"{tag}: benchmark asset checksum differs")
+    result = json.loads(raw, parse_float=Decimal)
+    commit = json.loads(api(f"repos/{repo}/commits/{tag}"))
+    if (result["schema"] != 1 or f"v{result['version']}" != tag
+            or result["source_tree"] != commit["commit"]["tree"]["sha"]
+            or set(result["platforms"]) != PLATFORMS.keys()):
+        raise ValueError(f"{tag}: benchmark evidence does not identify this release")
+    if release["id"] == latest_id:
+        Path("lib/site/benchmark-results.json").write_bytes(raw)
+    return result
+
+
+def timing_notes(previous, current):
+    notes = []
+    for key, name in PLATFORMS.items():
+        before, after = previous["platforms"][key], current["platforms"][key]
+        if before["comparison_id"] != after["comparison_id"]:
+            continue
+        changes = []
+        improved = False
+        for metric, label in TIMINGS.items():
+            old, new = before["metrics"].get(metric), after["metrics"].get(metric)
+            if old is None or new is None or abs(old - new) < max(5, old * Decimal("0.1")):
+                continue
+            improved |= new < old
+            direction = "down" if new < old else "up"
+            subject = label.capitalize() if changes else f"In the {name} benchmark, {label}"
+            changes.append(f"{subject} took {float(new):.1f} ms, {direction} from {float(old):.1f} ms.")
+        if improved:
+            notes.append(" ".join(changes))
+    return notes
 
 
 def main():
     repo = os.environ.get("GITHUB_REPOSITORY", "Microck/enquadre")
-    release = json.loads(api(f"repos/{repo}/releases/latest"))
-    assets = {asset["name"]: asset for asset in release["assets"]}
-    def download(name):
-        return api(f"repos/{repo}/releases/assets/{assets[name]['id']}", binary=True)
-    raw = download("benchmark-results.json")
-    if f"sha256:{hashlib.sha256(raw).hexdigest()}" != assets["benchmark-results.json"]["digest"]:
-        raise ValueError("Benchmark asset checksum differs")
-    result = json.loads(raw)
-    commit = json.loads(api(f"repos/{repo}/commits/{release['tag_name']}"))
-    if (result["schema"] != 1 or f"v{result['version']}" != release["tag_name"]
-            or result["source_tree"] != commit["commit"]["tree"]["sha"]
-            or set(result["platforms"]) != {"windows", "macos", "linux"}):
-        raise ValueError("Benchmark evidence does not identify this release")
-    Path("lib/site/benchmark-results.json").write_bytes(raw)
+    latest = json.loads(api(f"repos/{repo}/releases/latest"))
+    pages = json.loads(api(f"repos/{repo}/releases?per_page=100", "--paginate", "--slurp"))
+    releases = [r for page in pages for r in page if not r["draft"] and not r["prerelease"]]
+    history = {}
+    previous = None
+    for release in sorted(releases, key=lambda r: r["published_at"]):
+        tag = release["tag_name"]
+        current = benchmarks(repo, release, latest["id"])
+        notes = timing_notes(previous, current) if previous and current else []
+        history[tag] = {"publishedAt": release["published_at"], "timings": notes}
+        if notes:
+            history[tag]["previous"] = "v" + previous["version"]
+        if release["id"] == latest["id"] and not current:
+            raise ValueError(f"{tag}: missing qualified benchmarks")
+        previous = current
+
+    if latest["tag_name"] not in history:
+        raise ValueError("Latest release missing from published history")
+    Path("lib/site/release-history.json").write_text(json.dumps(history, indent=2) + "\n")
     if os.environ.get("GITHUB_ENV"):
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
-            stream.write(f"BENCHMARK_RELEASE_ID={release['id']}\n")
-    print(f"Loaded qualified benchmarks for {release['tag_name']}")
+            stream.write(f"BENCHMARK_RELEASE_ID={latest['id']}\n")
 
 
 if __name__ == "__main__":

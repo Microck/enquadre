@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import releaseDates from '@/lib/site/release-dates.json';
+import releaseHistory from '@/lib/site/release-history.json';
 import type { Metadata } from 'next';
 import { RelatedLinks } from '@/components/site/SitePrimitives';
 import { RELEASES_URL, REPO_URL } from '@/lib/site/data';
@@ -10,7 +10,8 @@ export const metadata: Metadata = {
     'Release history for enquadre: bug fixes, latency and size reductions, and small quality-of-life improvements.',
 };
 
-const published: Record<string, string> = releaseDates;
+type Release = { publishedAt: string; timings: string[]; previous?: string };
+const published: Record<string, Release> = releaseHistory;
 const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'Europe/Madrid' });
 
 export default function ChangelogPage() {
@@ -18,13 +19,13 @@ export default function ChangelogPage() {
   const releases = markdown.split(/^### /m).slice(1).flatMap((section) => {
     const [heading, ...lines] = section.trim().split(/\r?\n/);
     const version = heading.split(' ')[0];
-    const publishedAt = published[`v${version}`];
-    if (!publishedAt) return [];
+    const release = published[`v${version}`];
+    if (!release) return [];
 
     const changes = lines
       .filter((line) => line.startsWith('- '))
       .map((line) => line.slice(2).replaceAll('`', ''));
-    return [{ version, date: dateFormat.format(new Date(publishedAt)), changes }];
+    return [{ ...release, version, date: dateFormat.format(new Date(release.publishedAt)), changes }];
   });
 
   return (
@@ -60,7 +61,20 @@ export default function ChangelogPage() {
               {release.changes.map((entry, idx) => (
                 <li key={idx}>{entry}</li>
               ))}
+              {release.timings.map((note) => <li key={note}>{note}</li>)}
             </ul>
+            {release.previous && (
+              <p>
+                Benchmark results for{' '}
+                <a href={`${RELEASES_URL}/download/${release.previous}/benchmark-results.json`}>
+                  {release.previous}
+                </a>{' '}
+                and{' '}
+                <a href={`${RELEASES_URL}/download/v${release.version}/benchmark-results.json`}>
+                  v{release.version}
+                </a>
+              </p>
+            )}
           </section>
         ))}
       </div>
