@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import releaseDates from '@/lib/site/release-dates.json';
 import type { Metadata } from 'next';
 import { RelatedLinks } from '@/components/site/SitePrimitives';
-import { CHANGELOG_RELEASES, RELEASES_URL, REPO_URL } from '@/lib/site/data';
+import { RELEASES_URL, REPO_URL } from '@/lib/site/data';
 
 export const metadata: Metadata = {
   title: 'Changelog',
@@ -8,7 +10,23 @@ export const metadata: Metadata = {
     'Release history for enquadre: bug fixes, latency and size reductions, and small quality-of-life improvements.',
 };
 
+const published: Record<string, string> = releaseDates;
+const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'Europe/Madrid' });
+
 export default function ChangelogPage() {
+  const markdown = readFileSync('../CHANGELOG.md', 'utf8');
+  const releases = markdown.split(/^### /m).slice(1).flatMap((section) => {
+    const [heading, ...lines] = section.trim().split(/\r?\n/);
+    const version = heading.split(' ')[0];
+    const publishedAt = published[`v${version}`];
+    if (!publishedAt) return [];
+
+    const changes = lines
+      .filter((line) => line.startsWith('- '))
+      .map((line) => line.slice(2).replaceAll('`', ''));
+    return [{ version, date: dateFormat.format(new Date(publishedAt)), changes }];
+  });
+
   return (
     <article className="article">
       <header className="docs-header">
@@ -20,7 +38,7 @@ export default function ChangelogPage() {
       </header>
 
       <div>
-        {CHANGELOG_RELEASES.map((release) => (
+        {releases.map((release, index) => (
           <section key={release.version} id={`v${release.version}`} className="release-entry">
             <div className="release-heading">
               <h2>
@@ -34,7 +52,8 @@ export default function ChangelogPage() {
               </h2>
               <span className="release-date">
                 {release.date}
-                {release.label ? ` · ${release.label}` : ''}
+                {index === 0 && ' · Latest release'}
+                {release.version === '0.1.0' && ' · First release'}
               </span>
             </div>
             <ul>
