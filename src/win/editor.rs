@@ -276,11 +276,11 @@ fn prepare_editor(cx: &mut gpui::App) -> gpui::Result<gpui::WindowHandle<editor_
         let origin = point(px(info.rcMonitor.left as f32 / scale), px(info.rcMonitor.top as f32 / scale));
         cx.displays().into_iter().find(|display| display.bounds().origin == origin).map(|display| display.id())
     });
-    let prepared = cx.open_window(options, |window, cx| {
+    // prepare_document presents the first real frame before the window is shown.
+    // Presenting the placeholder here would rasterize the entire empty editor.
+    cx.open_window(options, |window, cx| {
         cx.new(|cx| empty_editor(window, cx))
-    })?;
-    prepared.update(cx, |_, window, _| window.present())?;
-    Ok(prepared)
+    })
 }
 
 fn place_editor(native: HWND, bounds: RECT) {
@@ -309,13 +309,15 @@ fn place_editor(native: HWND, bounds: RECT) {
         }
         SetWindowPos(native, null_mut(), target.left, target.top,
             target.right - target.left, target.bottom - target.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        let dark = 1i32;
-        DwmSetWindowAttribute(
-            native,
-            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-            (&dark as *const i32).cast(),
-            size_of_val(&dark) as u32,
-        );
+        let enabled = 1i32;
+        for attribute in [DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_TRANSITIONS_FORCEDISABLED] {
+            DwmSetWindowAttribute(
+                native,
+                attribute as u32,
+                (&enabled as *const i32).cast(),
+                size_of_val(&enabled) as u32,
+            );
+        }
     }
 }
 

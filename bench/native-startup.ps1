@@ -128,7 +128,7 @@ $marker.Show()
 $marker.Refresh()
 $variants=$Names.Split(',')
 for($i=0;$i -lt $Rounds;$i++){
-    foreach($delay in 250){
+    foreach($delay in -1,0,250,(260 + ($i * 7) % 17)){
         for($j=0;$j -lt $variants.Count;$j++){
             [Windows.Forms.Application]::DoEvents()
             $name=$variants[($i+$j)%$variants.Count]
