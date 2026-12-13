@@ -521,6 +521,9 @@ impl EditorView {
 
         if key == "escape" {
             if self.shortcuts || self.picker.is_some() || self.format_menu {
+                if matches!(self.drag, Drag::Slider(Probe::Hue | Probe::Shade)) {
+                    self.release(None, window, cx);
+                }
                 self.shortcuts = false;
                 self.picker = None;
                 self.hex_select_all = false;
