@@ -842,6 +842,21 @@ mod tests {
     }
 
     #[test]
+    fn cropped_preview_refreshes_rounded_corners_at_the_same_output_size() {
+        let mut editor = Editor::new(RgbaImage::from_pixel(3329, 1872, image::Rgba([200, 100, 50, 255])));
+        let frame = &mut editor.edit().frame;
+        frame.enabled = true;
+        frame.padding = 0.;
+        frame.radius = 52.;
+        frame.background = Background::Preset(0);
+        editor.drag_preview()();
+        editor.set_crop(Rect { x: 0., y: 0., w: 896., h: 504. });
+        let preview = editor.drag_preview()();
+        let corner = (15 * 896 + 15) * 4;
+        assert_eq!(preview.as_bytes(0).unwrap()[corner + 3], 255);
+    }
+
+    #[test]
     fn scaled_preview_samples_the_rotated_crop_and_transparent_extension() {
         let mut editor = Editor::new(RgbaImage::from_fn(1792, 8, |x, y| {
             image::Rgba([x as u8, y as u8, 40, 255])
