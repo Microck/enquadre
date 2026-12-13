@@ -5,7 +5,42 @@ on:
 permissions:
   contents: read
 jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Build three release-profile executables
+        run: |
+          New-Item variants -ItemType Directory | Out-Null
+          function Build-Variant($name, [string[]]$flags) {
+            cargo rustc --locked --profile dist-windows --target x86_64-pc-windows-msvc --bin Enquadre -- @flags
+            if ($LASTEXITCODE) { throw "Build failed for $name" }
+            Copy-Item target/x86_64-pc-windows-msvc/dist-windows/Enquadre.exe "variants/$name.exe"
+          }
+          Build-Variant base75
+          Build-Variant dialogs75 @('-Clink-arg=/DELAYLOAD:comdlg32.dll','-Clink-arg=/DELAYLOAD:comctl32.dll')
+          $path = 'src/win/tray.rs'
+          $source = Get-Content $path -Raw
+          $menu = 'pub(super) fn tray_menu(hwnd: HWND) {'
+          $lazy = 'static INIT: std::sync::Once = std::sync::Once::new(); INIT.call_once(dark_menus);'
+          if (!$source.Contains($menu) -or !$source.Contains('        dark_menus();')) { throw 'Unexpected source' }
+          $source.Replace('        dark_menus();','').Replace($menu,"$menu $lazy") | Set-Content $path -NoNewline
+          Build-Variant menus75
+          Get-FileHash variants/*.exe | Format-List
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: variants
+          path: variants/*.exe
+          retention-days: 1
   profile:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ['base75,dialogs75,menus75', 'dialogs75,menus75,base75', 'menus75,base75,dialogs75']
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -35,3 +70,23 @@ jobs:
           $window.Close()
           Write-Host "Compositor $flush, pixel match $match"
           if (!$match -or $flush -ne 0 -or $tray -eq [IntPtr]::Zero) { throw 'Desktop unavailable' }
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: variants
+          path: variants
+      - name: Measure launches
+        env:
+          ORDER: ${{ matrix.order }}
+        run: |
+          Start-Sleep 20
+          powershell.exe -NoProfile -File bench/native-startup.ps1 -Names $env:ORDER -Rounds 13
+          if ($LASTEXITCODE) { throw 'Comparison failed' }
+      - name: Trace baseline
+        run: |
+          powershell.exe -NoProfile -File bench/native-startup.ps1 -Names base75 -Rounds 3 -Captures 5 -Trace
+          if ($LASTEXITCODE) { throw 'Trace failed' }
+          Get-Content variants/timings.jsonl | ConvertFrom-Json | Where-Object kind -eq span | ForEach-Object { "span,$($_.name),$($_.dur_us)" }
+
