@@ -232,7 +232,22 @@ pub fn file() -> PathBuf {
 
 pub fn load() -> Settings {
     let _span = crate::debug::slow_span("settings.load", crate::debug::SLOW_IO_US);
-    parse(&std::fs::read_to_string(file()).unwrap_or_default())
+    load_file(&file()).unwrap_or_default()
+}
+
+fn load_file(path: &std::path::Path) -> std::io::Result<Settings> {
+    // Windows can reject a replacement while another process has the destination open.
+    #[cfg(windows)]
+    let lock = settings_lock(path)?;
+    #[cfg(windows)]
+    lock.lock_shared()?;
+    Ok(parse(&std::fs::read_to_string(path)?))
+}
+
+// Lock a stable sibling because replacing settings.txt changes its file identity.
+fn settings_lock(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(path.with_extension("lock"))
 }
 
 /// Applies `change` to the settings on disk, writes them back and returns what `change`
@@ -241,11 +256,25 @@ pub fn load() -> Settings {
 /// window may have made stale; to refuse, it leaves them as they are.
 pub fn update<T>(change: impl FnOnce(&mut Settings) -> T) -> std::io::Result<T> {
     let _span = crate::debug::slow_span("settings.update", crate::debug::SLOW_IO_US);
-    let mut settings = load();
+    update_file(&file(), change)
+}
+
+fn update_file<T>(path: &std::path::Path, change: impl FnOnce(&mut Settings) -> T) -> std::io::Result<T> {
+    use std::io::Write;
+
+    let dir = path.parent().expect("settings file has a folder");
+    std::fs::create_dir_all(dir)?;
+    let lock = settings_lock(path)?;
+    lock.lock()?;
+    let mut settings = match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+        Err(e) => return Err(e),
+    };
     let answer = change(&mut settings);
-    let path = file();
-    std::fs::create_dir_all(path.parent().expect("settings file has a folder"))?;
-    std::fs::write(path, format(&settings))?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(format(&settings).as_bytes())?;
+    temp.persist(path)?;
     Ok(answer)
 }
 
@@ -388,6 +417,26 @@ fn format(settings: &Settings) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_updates_keep_every_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.txt");
+        update_file(&path, |s| s.onboarded = true).unwrap();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    for _ in 0..10 {
+                        update_file(&path, |s| s.exports += 1).unwrap();
+                        assert!(load_file(&path).unwrap().onboarded);
+                    }
+                });
+            }
+        });
+        assert_eq!(load_file(&path).unwrap().exports, 40);
+    }
 
     #[test]
     fn round_trips_every_field() {

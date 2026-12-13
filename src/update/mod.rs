@@ -74,7 +74,7 @@ impl Version {
         let without_build = without_v.split('+').next()?;
         let (core, prerelease) = match without_build.split_once('-') {
             Some((core, pre)) => {
-                if pre.is_empty() || pre.split('.').any(|part| part.is_empty()) {
+                if pre.split('.').any(|part| part.is_empty() || has_leading_zero(part)) {
                     return None;
                 }
                 (core, Some(pre.to_owned()))
@@ -92,8 +92,12 @@ impl Version {
     }
 }
 
+fn has_leading_zero(part: &str) -> bool {
+    part.len() > 1 && part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn parse_numeric_part(part: &str) -> Option<u64> {
-    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+    if has_leading_zero(part) || !part.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     part.parse().ok()
@@ -969,6 +973,10 @@ mod tests {
         assert!(Version::parse("v0.1.2-").is_none());
         assert!(Version::parse("v0.1.-2").is_none());
         assert!(Version::parse("latest").is_none());
+        for invalid in ["00.1.2", "1.02.3", "1.2.03", "0.0.0-00", "1.2.3-rc.01"] {
+            assert!(Version::parse(invalid).is_none(), "{invalid}");
+        }
+        assert!(Version::parse("0.0.0-0.01beta+007").is_some());
     }
 
     #[test]

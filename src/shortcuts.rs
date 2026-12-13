@@ -138,13 +138,26 @@ pub fn accelerator(event: &gpui::KeyDownEvent) -> Result<String, String> {
     Ok(parts.join("+"))
 }
 
+fn canonical_part(part: &str) -> &str {
+    let part = part.trim();
+    match part.to_ascii_lowercase().as_str() {
+        "control" => "ctrl",
+        "option" => "alt",
+        "cmd" | "command" | "meta" => "super",
+        "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" => {
+            if cfg!(target_os = "macos") { "super" } else { "ctrl" }
+        }
+        _ => part,
+    }
+}
+
 /// A shortcut as shown in menus and the settings window: "Shift+Cmd+1" on macOS,
 /// "Shift+Super+S" on Linux, "Shift+Win+S" on Windows.
 pub fn hotkey_label(accelerator: &str) -> String {
     let parts: Vec<String> = accelerator
         .split('+')
-        .map(|part| match part.to_ascii_lowercase().as_str() {
-            "super" | "cmd" | "command" => if cfg!(target_os = "macos") {
+        .map(|part| match canonical_part(part).to_ascii_lowercase().as_str() {
+            "super" => if cfg!(target_os = "macos") {
                 "Cmd"
             } else if cfg!(windows) {
                 "Win"
@@ -152,8 +165,8 @@ pub fn hotkey_label(accelerator: &str) -> String {
                 "Super"
             }
             .into(),
-            "ctrl" | "control" => "Ctrl".into(),
-            "alt" | "option" => if cfg!(target_os = "macos") { "Option" } else { "Alt" }.into(),
+            "ctrl" => "Ctrl".into(),
+            "alt" => if cfg!(target_os = "macos") { "Option" } else { "Alt" }.into(),
             "shift" => "Shift".into(),
             key => key_label(key),
         })
@@ -353,6 +366,16 @@ fn shifted_digits_record_as_global_shortcuts_across_layouts() {
 
 #[cfg(test)]
 #[test]
+fn quick_shortcuts_respect_modifier_aliases() {
+    assert_eq!(quick_default("Option+KeyS", 1).as_deref(), Some("ctrl+Option+KeyS"));
+    assert_eq!(quick_default("shift+Control+KeyS", 0).as_deref(), Some("alt+shift+Control+KeyS"));
+    assert!(quick_default("shift+option+control+KeyS", 0).is_none());
+    assert_eq!(quick_default("shift+alt+CmdOrCtrl+KeyS", 0).is_some(), cfg!(target_os = "macos"));
+    assert!(same_accelerator("control+option+KeyS", "ctrl+alt+KeyS"));
+}
+
+#[cfg(test)]
+#[test]
 fn quick_save_needs_a_custom_key_when_only_one_default_is_available() {
     let mut saved = Settings {
         shortcut: Some((3, 0x77)),
@@ -376,8 +399,11 @@ pub fn quick_accelerator(saved: &Settings, trigger: Trigger) -> Option<String> {
     if let Some(keys) = own {
         return Some(keys.clone());
     }
-    let main = main_accelerator(saved)?;
-    let uses = |modifier: &str| main.split('+').any(|part| part.eq_ignore_ascii_case(modifier));
+    quick_default(&main_accelerator(saved)?, nth)
+}
+
+fn quick_default(main: &str, nth: usize) -> Option<String> {
+    let uses = |modifier: &str| main.split('+').any(|part| canonical_part(part).eq_ignore_ascii_case(modifier));
     let extra = ["shift", "alt", "ctrl"].into_iter().filter(|m| !uses(m)).nth(nth)?;
     Some(format!("{extra}+{main}"))
 }
@@ -407,7 +433,7 @@ const MODIFIERS: [(&str, u32); 4] = [("ctrl", 0x2), ("alt", 0x1), ("shift", 0x4)
 pub fn to_virtual_key(accelerator: &str) -> Option<(u32, u32)> {
     let mut mods = 0;
     let mut key = None;
-    for part in accelerator.split('+') {
+    for part in accelerator.split('+').map(canonical_part) {
         match MODIFIERS.iter().find(|(name, _)| part.eq_ignore_ascii_case(name)) {
             Some((_, flag)) => mods |= flag,
             None => key = virtual_keys().find(|(name, _)| name.eq_ignore_ascii_case(part)).map(|(_, vk)| vk),

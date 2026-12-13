@@ -102,7 +102,7 @@ pub(super) fn frame(
     let corner = (radius.ceil() as u32 + 1).min(w / 2).min(h / 2);
     let skip_center = !samples_backdrop && image.pixels().all(|p| p.0[3] == 255);
     let hidden = skip_center.then_some((padding + corner, padding + corner, padding + w - corner, padding + h - corner));
-    let key = (out_w, out_h, w, h, frame, skip_center);
+    let key = (out_w, out_h, padding, radius.to_bits(), frame, skip_center);
     BACKDROP.with_borrow_mut(|cache| {
         if !cache.as_ref().is_some_and(|(cached, _)| *cached == key) {
             *cache = Some((key, backdrop(out_w, out_h, padding, radius, frame, hidden)));

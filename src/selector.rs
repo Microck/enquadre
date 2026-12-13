@@ -224,6 +224,7 @@ impl Selector {
         }
         let p = self.clamp(p);
         (self.start, self.end, self.cursor, self.press) = (p, p, p, p);
+        self.pressed = None;
         self.resize_offset = (0, 0);
         self.dragging = true;
         self.focus = None;
@@ -274,6 +275,7 @@ impl Selector {
     /// Left button up at `p`; `button` as for `pointer_down`.
     pub fn pointer_up(&mut self, p: (i32, i32), button: Option<usize>) -> Response {
         if let Some(pressed) = self.pressed.take() {
+            self.hot = button;
             return if button == Some(pressed) { Response::Done(Action::ALL[pressed]) } else { Response::Redraw };
         }
         if !self.dragging {
@@ -492,9 +494,23 @@ mod tests {
         assert_eq!(s.rect(), [1, 2, 3, 4]);
         assert_eq!(s.pointer_down((0, 0), Some(1)), Response::Redraw);
         assert_eq!(s.pointer_up((0, 0), Some(2)), Response::Redraw);
+        assert_eq!(s.hot, Some(2));
+        s.pointer_down((0, 0), Some(2));
+        s.pointer_up((0, 0), None);
+        assert_eq!(s.hot, None);
         s.pointer_down((0, 0), Some(1));
         assert_eq!(s.pointer_up((0, 0), Some(1)), Response::Done(Action::Save));
         assert_eq!(s.key(Key::Enter, Mods::default()), Response::Done(Action::Save));
+    }
+
+    #[test]
+    fn a_new_drag_supersedes_a_missed_button_release() {
+        let mut s = selector();
+        s.key(Key::Repeat, Mods::default());
+        s.pointer_down((0, 0), Some(0));
+        s.pointer_down((10, 10), None);
+        s.pointer_up((50, 50), None);
+        assert!(s.selected && !s.dragging && s.pressed.is_none());
     }
 
     #[test]
