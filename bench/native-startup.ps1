@@ -66,12 +66,13 @@ public static void Test(string exe,int round,int delay){
     timeBeginPeriod(1);
     try{
         CheckFlush();
+        var start=Stopwatch.GetTimestamp();
         var watch=Stopwatch.StartNew();
         using(var p=Process.Start(info)){
             try{
                 if(delay<0){
                     Wait(null,true,p);
-                    Content(watch,label);
+                    Console.WriteLine("start,{0},{1},{2}",label,start,Stopwatch.Frequency); Thread.Sleep(210); Content(watch,label);
                     return;
                 }
                 var tray=Wait("Enquadre",false,p);
@@ -86,7 +87,7 @@ public static void Test(string exe,int round,int delay){
                 for(int i=0;i<3;i++) Deliver(h,256,9,1);
 
                 Thread.Sleep(delay);
-                watch.Restart();
+                watch.Restart(); start=Stopwatch.GetTimestamp();
                 PostMessage(h,256,13,1);
                 IntPtr editor; int pid;
                 do {
@@ -95,7 +96,7 @@ public static void Test(string exe,int round,int delay){
                     Thread.Sleep(1);
                 }while(watch.ElapsedMilliseconds<5000);
                 var visible=Ms(watch);
-                Content(watch,label);
+                Console.WriteLine("start,{0},{1},{2}",label,start,Stopwatch.Frequency); Thread.Sleep(210); Content(watch,label);
                 Console.WriteLine("visible,{0},{1}",label,visible);
                 if(round==0){
                     Thread.Sleep(200);

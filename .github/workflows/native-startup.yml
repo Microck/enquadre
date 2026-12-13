@@ -6,27 +6,11 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - run: |
-          cargo build --locked --profile dist-windows --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE) { throw 'Build failed' }
-          Copy-Item target/x86_64-pc-windows-msvc/dist-windows/Enquadre.exe instant.exe
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: instant
-          path: instant.exe
-          retention-days: 1
   profile:
-    needs: build
     strategy:
       fail-fast: false
       matrix:
-        order: ['baseline,instant', 'instant,baseline']
+        order: ['baseline,direct,instant', 'instant,direct,baseline']
         trial: [1, 2]
     runs-on: windows-2025
     timeout-minutes: 35
@@ -68,6 +52,8 @@ jobs:
           path: variants
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
+          run-id: 49140562103
+          github-token: ${{ github.token }}
           name: instant
           path: variants
       - name: Measure visible content
@@ -75,8 +61,18 @@ jobs:
           ORDER: ${{ matrix.order }}
         shell: powershell
         run: |
-          Start-Sleep 20
-          ./bench/native-startup.ps1 -Names $env:ORDER -Rounds 37
+          cargo build --manifest-path bench/latency/Cargo.toml --locked --release
+          if ($LASTEXITCODE) {throw 'Build failed'}
+          $observer=Start-Process bench/latency/target/release/enquadre-bench-latency.exe -ArgumentList observe -RedirectStandardOutput frames.txt -RedirectStandardError errors.txt -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep 4
+            if ($observer.HasExited) {Get-Content errors.txt; throw 'No observer'}
+            ./bench/native-startup.ps1 -Names $env:ORDER -Rounds 22
+          } finally {
+            if (!$observer.HasExited) {$observer.Kill(); $observer.WaitForExit()}
+            Get-Content errors.txt
+            Get-Content frames.txt
+          }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: editor-${{ strategy.job-index }}

@@ -707,7 +707,7 @@ fn fill(hwnd: HWND, rect: &RECT, level: u32) {
 fn read_probes(frames: std::sync::Arc<std::sync::Mutex<Vec<Probe>>>, size: std::sync::mpsc::Sender<(u32, u32)>) -> windows::core::Result<()> {
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
     let (dup, device, context, width, height) = duplicate_primary()?;
-    let (still, moving) = probe_rects(width, height);
+    let (still, moving) = (RECT { left: 500, top: 370, right: 508, bottom: 378 }, RECT { left: 520, top: 380, right: 528, bottom: 388 });
     let staging = |r: &RECT| -> windows::core::Result<ID3D11Texture2D> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: (r.right - r.left) as u32, Height: (r.bottom - r.top) as u32, MipLevels: 1, ArraySize: 1,
@@ -753,7 +753,7 @@ fn read_probes(frames: std::sync::Arc<std::sync::Mutex<Vec<Probe>>>, size: std::
                     means[i] = sum as f64 / n as f64;
                 }
             }
-            frames.lock().unwrap().push(Probe { time: info.LastPresentTime, still: means[0], moving: means[1] });
+            if means == [158.0,158.0] { println!("frame,{}", info.LastPresentTime); }
         }
         let _ = unsafe { dup.ReleaseFrame() };
     }
@@ -1145,6 +1145,10 @@ fn close_capture(before: &[isize], width: u32, height: u32) -> &'static str {
 
 fn main() -> windows::core::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args[1] == "observe" {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        return read_probes(Default::default(), tx);
+    }
     match args[1].as_str() {
         "editor" => return editor(&args),
         "pattern" => return pattern(&args),
