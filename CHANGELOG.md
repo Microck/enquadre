@@ -33,6 +33,7 @@
 
 ### 0.1.16
 
+- During capture, the magnifier shows the hex color of the pixel under the pointer. Press `C` to copy the hex code and close the capture overlay.
 - On Windows, the editor prepares the selected image before you click Edit, so the screenshot appears sooner.
 - On Windows Arm64, the editor uses less memory while open and frees the screenshot when you close it.
 
