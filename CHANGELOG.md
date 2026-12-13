@@ -1,5 +1,9 @@
 # Changelog
 
+### 0.1.20
+
+- On Windows, the editor opens faster when you open an image file or choose Edit right after a capture.
+
 ### 0.1.19
 
 - Drag editor sliders and the color picker more smoothly. The preview returns to full resolution when you release the mouse.
