@@ -497,7 +497,7 @@ fn swap_red_blue(pixels: &mut [u8]) {
     }
 }
 
-fn display_frame(mut image: RgbaImage) -> Arc<gpui::RenderImage> {
+pub(crate) fn display_frame(mut image: RgbaImage) -> Arc<gpui::RenderImage> {
     swap_red_blue(image.as_mut());
     Arc::new(gpui::RenderImage::new([image::Frame::new(image)]))
 }
@@ -719,10 +719,17 @@ impl Editor {
     /// Sample only the visible source during a drag. Keep all edits and output coordinates
     /// in document pixels so the preview never changes hit testing, Copy or Save.
     pub fn drag_preview(&self) -> impl FnOnce() -> Arc<gpui::RenderImage> + Send + 'static {
+        self.preview(self.doc().frame.enabled)
+    }
+
+    fn preview(&self, framed: bool) -> impl FnOnce() -> Arc<gpui::RenderImage> + Send + 'static {
         let source = self.source.clone();
         let doc = self.doc().clone();
         let orient = self.orient();
         let mut layout = self.layout(false);
+        if !framed {
+            layout.padding = 0.;
+        }
         move || {
             let r = layout.visible;
             let scale = (896. / (r.w.max(r.h) + 2. * layout.padding)).min(1.0);
@@ -749,7 +756,7 @@ impl Editor {
             layout.source_clip = layout.source_clip.map(|c| Rect {
                 x: c.x * scale, y: c.y * scale, w: c.w * scale, h: c.h * scale,
             });
-            display_frame(render::compose_canvas(canvas, &doc, orient, layout, doc.frame.enabled, scale))
+            display_frame(render::compose_canvas(canvas, &doc, orient, layout, framed, scale))
         }
     }
 
@@ -765,16 +772,25 @@ impl Editor {
     }
 
     pub fn display(&self, uncropped: bool) -> Arc<gpui::RenderImage> {
-        let doc = self.doc();
-        let layout = self.layout(uncropped);
-        let (w, h) = self.orient().size();
-        if doc.shapes.is_empty() && doc.turns == 0 && !doc.flip
-            && layout.source_clip.is_none() && (uncropped || !doc.frame.enabled)
-            && layout.visible == (Rect { x: 0., y: 0., w, h })
-        {
+        if (uncropped || !self.doc().frame.enabled) && self.shows_source(self.layout(uncropped)) {
             return self.source.clone();
         }
         display_frame(self.render(uncropped))
+    }
+
+    pub fn frame_content(&self) -> Arc<gpui::RenderImage> {
+        if self.shows_source(self.layout(false)) {
+            return self.source.clone();
+        }
+        self.preview(false)()
+    }
+
+    fn shows_source(&self, layout: Layout) -> bool {
+        let doc = self.doc();
+        let (w, h) = self.orient().size();
+        doc.shapes.is_empty() && doc.turns == 0 && !doc.flip
+            && layout.source_clip.is_none()
+            && layout.visible == (Rect { x: 0., y: 0., w, h })
     }
 }
 
@@ -796,6 +812,20 @@ mod tests {
         editor.commit();
         editor.undo();
         assert_eq!(editor.render(false).dimensions(), (100, 60));
+    }
+
+    #[test]
+    fn frame_drag_reuses_pixels_and_preserves_crop_without_baking_in_padding() {
+        let mut editor = Editor::new(RgbaImage::from_fn(100, 60, |x, y| image::Rgba([x as u8, y as u8, 0, 255])));
+        let source = editor.display(false);
+        editor.edit().frame.enabled = true;
+        editor.edit().frame.padding = 20.;
+        assert!(Arc::ptr_eq(&source, &editor.frame_content()));
+        editor.set_crop(Rect { x: 10., y: 5., w: 40., h: 30. });
+        let content = editor.frame_content();
+        assert_eq!(content.as_bytes(0).unwrap().len(), 40 * 30 * 4);
+        assert_eq!(&content.as_bytes(0).unwrap()[..4], &[0, 5, 10, 255]);
+        assert_eq!(editor.render(false).dimensions(), (80, 70));
     }
 
     #[test]

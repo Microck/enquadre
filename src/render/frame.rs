@@ -241,6 +241,17 @@ fn upscale(low: &RgbaImage, width: u32, height: u32, k: f32, hidden: Option<Area
     out
 }
 
+/// A separate texture for frame drags. Only the soft backdrop needs resampling.
+pub(crate) fn preview_backdrop(w: u32, h: u32, frame: crate::edit::Frame) -> RgbaImage {
+    let scale = (160. / w.max(h) as f32).min(1.);
+    let padding = frame.padding.round();
+    let radius = frame.radius.min(w.min(h) as f32 * 0.5 - padding);
+    backdrop_at(
+        (w as f32 * scale).ceil() as u32, (h as f32 * scale).ceil() as u32,
+        padding * scale, radius * scale, frame, None,
+    )
+}
+
 fn backdrop_at(width: u32, height: u32, padding: f32, radius: f32, frame: crate::edit::Frame, hidden: Option<Area>) -> RgbaImage {
     let (hx0, hy0, hx1, hy1) = hidden.unwrap_or_default();
     let mut out = RgbaImage::new(width, height);
