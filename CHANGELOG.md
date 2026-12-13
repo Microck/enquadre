@@ -1,5 +1,15 @@
 # Changelog
 
+### 0.1.19
+
+- Drag editor sliders and the color picker more smoothly. The preview returns to full resolution when you release the mouse.
+- Keep every spotlight bright, even when spotlights overlap. The background dims only once.
+- Keep settings changes when the tray and editor save at the same time.
+- Start a new selection even if the capture bar missed the previous mouse release. Buttons also stop highlighting when you release the mouse elsewhere.
+- Keep Quick Copy and Quick Save shortcuts distinct from the main shortcut when using modifier names like Option and Control.
+- Show the correct rounded corners after cropping a framed image.
+- Ignore invalid update versions with leading zeros in numeric version or prerelease identifiers.
+
 ### 0.1.18
 
 - After selecting a capture, press Ctrl+S to save or Ctrl+E to edit. On macOS, use Command+S or Command+E.
