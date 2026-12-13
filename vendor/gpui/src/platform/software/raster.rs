@@ -8,6 +8,12 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 type Color = [f32; 4];
 type Rect = [f32; 4];
 
+// Nonnegative channels can round by adding half. Widen first to avoid
+// rounding twice just below a half-byte boundary.
+fn round_byte(v: f32) -> u32 {
+    (f64::from(v) + 0.5) as u32
+}
+
 pub(super) fn mix(a: Color, b: Color, t: f32) -> Color {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
@@ -232,11 +238,10 @@ impl Frame<'_> {
                 let index = (y - self.top) * self.width + x;
                 let old = self.pixels[index];
                 let channel = |i: usize, shift: u32| {
-                    ((c[i].clamp(0.0, 1.0) * a * 255.0 + ((old >> shift) & 255) as f32 * (1.0 - a))
-                        .round() as u32)
+                    round_byte(c[i].clamp(0.0, 1.0) * a * 255.0 + ((old >> shift) & 255) as f32 * (1.0 - a))
                         .min(255)
                 };
-                let alpha = (a * 255.0 + (old >> 24) as f32 * (1.0 - a)).round() as u32;
+                let alpha = round_byte(a * 255.0 + (old >> 24) as f32 * (1.0 - a));
                 self.pixels[index] =
                     alpha << 24 | channel(0, 16) << 16 | channel(1, 8) << 8 | channel(2, 0);
             }
@@ -286,7 +291,7 @@ impl Frame<'_> {
             }
         }
         let paint = Paint::new(q.background, b);
-        self.shade(b, mask, |x, y| {
+        let sample = |x: f32, y: f32| {
             let background = paint.color(x, y);
             let cx = x - b[0] - b[2] * 0.5;
             let cy = y - b[1] - b[3] * 0.5;
@@ -330,7 +335,25 @@ impl Frame<'_> {
             }
             color[3] *= (0.5 - outer).clamp(0.0, 1.0);
             color
-        });
+        };
+        // A border around the canvas can enclose millions of transparent pixels.
+        // Keep a pixel of antialiasing and shade only the four disjoint edges.
+        if matches!(q.background.tag, BackgroundTag::Solid) && paint.solid[3] == 0. {
+            let edge = widths.into_iter().chain(corners).fold(0., f32::max).ceil() + 1.;
+            // Split on pixel boundaries so fractional origins never double-paint a seam.
+            let x = (b[0] - 0.5).ceil();
+            let y = (b[1] - 0.5).ceil();
+            let w = (b[0] + b[2] - 0.5).ceil() - x;
+            let h = (b[1] + b[3] - 0.5).ceil() - y;
+            if w > 2. * edge && h > 2. * edge {
+                self.shade([x, y, w, edge], mask, sample);
+                self.shade([x, y + h - edge, w, edge], mask, sample);
+                self.shade([x, y + edge, edge, h - 2. * edge], mask, sample);
+                self.shade([x + w - edge, y + edge, edge, h - 2. * edge], mask, sample);
+                return;
+            }
+        }
+        self.shade(b, mask, sample);
     }
 
     pub fn shadow(&mut self, shadow: &Shadow) {
@@ -480,7 +503,7 @@ impl Frame<'_> {
             }
             return;
         }
-        self.shade(b, mask, |x, y| {
+        let sample = |x: f32, y: f32| {
             let mut color = texture.sample(
                 (x - b[0]) / b[2] * texture.width as f32,
                 (y - b[1]) / b[3] * texture.height as f32,
@@ -491,7 +514,59 @@ impl Frame<'_> {
             }
             color[3] *= sprite.opacity * (0.5 - round_distance(x, y, b, corners)).clamp(0.0, 1.0);
             color
-        });
+        };
+        if !texture.opaque || sprite.opacity != 1.0 || sprite.grayscale || b[2] < 32. {
+            self.shade(b, mask, sample);
+            return;
+        }
+
+        // Only the perimeter needs coverage and blending. Reuse horizontal
+        // bilinear coordinates across all interior rows of this band.
+        let (columns, rows) = self.covered_pixels(b, mask);
+        if columns.is_empty() || rows.is_empty() {
+            return;
+        }
+        let axis = |i: usize, origin: f32, extent: f32, len: usize| {
+            let v = ((i as f32 + 0.5 - origin) / extent * len as f32 - 0.5)
+                .clamp(0., (len - 1) as f32);
+            (v as usize, (v as usize + 1).min(len - 1), v.fract())
+        };
+        let taps: Vec<_> = columns.clone().map(|x| axis(x, b[0], b[2], texture.width)).collect();
+        let radius = corners.into_iter().fold(0., f32::max);
+        for y in rows {
+            let dy = (y as f32 - b[1]).min(b[1] + b[3] - y as f32 - 1.);
+            let inset = if dy < 0. { b[2] } else if dy < radius { radius } else { 0. };
+            let left = columns.start.max((b[0] + inset).ceil() as usize);
+            let right = columns.end.min((b[0] + b[2] - inset).floor() as usize);
+            let row = |start: usize, end: usize| [start as f32, y as f32, (end - start) as f32, 1.];
+            if left >= right {
+                self.shade(b, row(columns.start, columns.end), sample);
+                continue;
+            }
+            if left > columns.start {
+                self.shade(b, row(columns.start, left), sample);
+            }
+            if right < columns.end {
+                self.shade(b, row(right, columns.end), sample);
+            }
+            let (y0, y1, ty) = axis(y, b[1], b[3], texture.height);
+            let read = |x: usize, y: usize| {
+                let i = (y * texture.width + x) * 4;
+                let p = &texture.bytes[i..i + 4];
+                [p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255., 1.]
+            };
+            let offset = (y - self.top) * self.width;
+            let pixels = &mut self.pixels[offset + left..offset + right];
+            for (out, &(x0, x1, tx)) in pixels.iter_mut().zip(&taps[left - columns.start..]) {
+                let color = mix(
+                    mix(read(x0, y0), read(x1, y0), tx),
+                    mix(read(x0, y1), read(x1, y1), tx),
+                    ty,
+                );
+                let byte = |v: f32| round_byte(v * 255.);
+                *out = 0xff000000 | byte(color[2]) << 16 | byte(color[1]) << 8 | byte(color[0]);
+            }
+        }
     }
 
     pub fn mono_sprite(
@@ -955,6 +1030,21 @@ mod tests {
         };
         frame.poly_sprite(&sprite, &texture);
         assert_eq!(pixels, vec![0xff5082b4, 0xffff0000, 0xff00ff00, 0xff0000ff]);
+
+        let mut sprite = sprite;
+        sprite.bounds = bounds(-3.25, 0.25, 41.5, 23.75);
+        sprite.content_mask.bounds = bounds(2., 1., 36., 24.);
+        sprite.corner_radii = sprite.corner_radii.map(|_| ScaledPixels(4.));
+        let mut texture = texture;
+        let paint = |texture: &Texture| {
+            let mut pixels = vec![0xff604020; 40 * 25];
+            Frame { pixels: &mut pixels, width: 40, top: 0, bottom: 25 }
+                .poly_sprite(&sprite, texture);
+            pixels
+        };
+        let scaled = paint(&texture);
+        texture.opaque = false;
+        assert_eq!(scaled, paint(&texture));
     }
 
     #[test]

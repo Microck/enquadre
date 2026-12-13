@@ -575,9 +575,9 @@ enum Drag {
 
 type PreviewJob = Box<dyn FnOnce() -> Arc<RenderImage> + Send>;
 
-struct SliderPreview {
-    jobs: async_channel::Sender<PreviewJob>,
-    _updates: gpui::Task<()>,
+enum SliderPreview {
+    Frame { content: Arc<RenderImage>, opaque: bool },
+    Composite { jobs: async_channel::Sender<PreviewJob>, _updates: gpui::Task<()> },
 }
 
 pub struct EditorView {
@@ -904,6 +904,22 @@ impl EditorView {
         if self.selected.is_none() && self.tool != Tool::Frame {
             return;
         }
+        let layout = self.model.layout(false);
+        let padding = 2 * layout.padding as u32;
+        self.frame_size = (layout.visible.w as u32 + padding, layout.visible.h as u32 + padding);
+        // Content below the frame mask never changes during a frame gesture. Keep it
+        // uploaded and apply padding, corners and shadows in the same paint as the thumb.
+        if self.preview.is_none() && self.tool == Tool::Frame && self.model.doc().frame.enabled
+            && self.model.doc().shapes.iter().all(render::frame_content)
+        {
+            let content = self.model.frame_content();
+            let opaque = content.as_bytes(0).is_some_and(|bytes| bytes.iter().skip(3).step_by(4).all(|&a| a == 255));
+            self.preview = Some(SliderPreview::Frame { content, opaque });
+        }
+        if matches!(self.preview, Some(SliderPreview::Frame { .. })) {
+            self.drop_texture(window);
+            return;
+        }
         let preview = self.preview.get_or_insert_with(|| {
             // Keep the renderer's thread-local layer and backdrop caches on one worker
             // for the gesture. Replace pending work instead of queueing pointer moves.
@@ -927,12 +943,11 @@ impl EditorView {
                     }
                 }
             });
-            SliderPreview { jobs, _updates: updates }
+            SliderPreview::Composite { jobs, _updates: updates }
         });
-        let layout = self.model.layout(false);
-        let padding = 2 * layout.padding as u32;
-        self.frame_size = (layout.visible.w as u32 + padding, layout.visible.h as u32 + padding);
-        let _ = preview.jobs.force_send(Box::new(self.model.drag_preview()));
+        if let SliderPreview::Composite { jobs, .. } = preview {
+            let _ = jobs.force_send(Box::new(self.model.drag_preview()));
+        }
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -941,7 +956,9 @@ impl EditorView {
     }
 
     pub(crate) fn discard_frame(&mut self, window: &mut Window) {
-        self.preview = None;
+        if let Some(SliderPreview::Frame { content, .. }) = self.preview.take() {
+            let _ = window.drop_image(content);
+        }
         self.drop_texture(window);
     }
 
@@ -952,6 +969,12 @@ impl EditorView {
     }
 
     fn image_frame(&mut self) -> Arc<RenderImage> {
+        // Several pointer moves can arrive before a single paint.
+        if self.frame.is_none() && matches!(self.preview, Some(SliderPreview::Frame { .. })) {
+            let (w, h) = self.frame_size;
+            let backdrop = render::preview_backdrop(w, h, self.model.doc().frame);
+            self.frame = Some(crate::edit::display_frame(backdrop));
+        }
         if self.frame.is_none() {
             let timer = crate::debug::start_frame();
             let crop = self.tool == Tool::Crop;
@@ -1131,6 +1154,10 @@ impl Render for EditorView {
         let viewport = window.viewport_size();
         let scale = window.scale_factor();
         let (bounds, zoom) = self.layout(viewport, scale);
+        let live_frame = match &self.preview {
+            Some(SliderPreview::Frame { content, opaque }) => Some((self.model.doc().frame, content.clone(), *opaque)),
+            _ => None,
+        };
 
         // 24px dot grid centered on the stage, like edit.here's radial-gradient background.
         // The dots never overlap. One layer gives the whole grid one draw-order entry.
@@ -1211,8 +1238,38 @@ impl Render for EditorView {
                 if ime_active {
                     window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
                 }
-                if let Err(error) = window.paint_image(bounds, Default::default(), frame, 0, false) {
-                    eprintln!("Could not paint the editor image: {error}");
+                let paint = |window: &mut Window| {
+                    if let Err(error) = window.paint_image(bounds, Default::default(), frame.clone(), 0, false) {
+                        eprintln!("Could not paint the editor image: {error}");
+                    }
+                };
+                if let Some((settings, content, opaque)) = live_frame {
+                    let half = bounds.size.width.min(bounds.size.height) * 0.5;
+                    let inner = bounds.inset(px(settings.padding.round() * zoom).min(half));
+                    let radius = px(settings.radius * zoom).min(inner.size.width.min(inner.size.height) * 0.5);
+                    // Skip backdrop pixels fully covered by the screenshot. Leave
+                    // rounded corners and a device pixel of antialiasing visible.
+                    let center = inner.inset(radius + px(1. / scale));
+                    if opaque && center.size.width > px(0.) && center.size.height > px(0.) {
+                        let a = center.origin;
+                        let b = center.bottom_right();
+                        let end = bounds.bottom_right();
+                        for clip in [
+                            Bounds::from_corners(bounds.origin, point(end.x, a.y)),
+                            Bounds::from_corners(point(bounds.origin.x, b.y), end),
+                            Bounds::from_corners(point(bounds.origin.x, a.y), point(a.x, b.y)),
+                            Bounds::from_corners(point(b.x, a.y), point(end.x, b.y)),
+                        ] {
+                            window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), paint);
+                        }
+                    } else {
+                        paint(window);
+                    }
+                    if let Err(error) = window.paint_image(inner, radius.into(), content, 0, false) {
+                        eprintln!("Could not paint the frame content: {error}");
+                    }
+                } else {
+                    paint(window);
                 }
             }).size_full())
             // A faint edge keeps dark screenshots from melting into the dark stage.

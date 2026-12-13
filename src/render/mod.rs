@@ -9,6 +9,7 @@ mod frame;
 
 pub use export::{Format, save, save_new, save_png, write_png};
 pub use frame::{PRESETS, rgb};
+pub(crate) use frame::preview_backdrop;
 
 use crate::edit::{Document, Kind, Layer, Layout, Orient, Pt, Rect, RedactStyle, Shape, pt};
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
@@ -97,6 +98,10 @@ pub fn compose(
     out
 }
 
+pub(crate) fn frame_content(shape: &Shape) -> bool {
+    matches!(shape.kind, Kind::Image(..) | Kind::Text(..))
+}
+
 pub(crate) fn compose_canvas(
     mut cropped: RgbaImage, doc: &Document, orient: Orient, layout: Layout, framed: bool, scale: f32,
 ) -> RgbaImage {
@@ -137,16 +142,15 @@ pub(crate) fn compose_canvas(
             draw(target, &shape, doc.turns, doc.flip, PaintContext { scale, bounds, long_edge, openings: &openings });
         }
     };
-    let content = |s: &Shape| matches!(s.kind, Kind::Image(..) | Kind::Text(..));
     let mut shapes = doc.shapes.as_slice();
     let mut out = if framed {
-        let (base, rest) = shapes.split_at(shapes.iter().take_while(|s| content(s)).count());
+        let (base, rest) = shapes.split_at(shapes.iter().take_while(|s| frame_content(s)).count());
         paint(&mut cropped, base, pt(-r.x, -r.y));
         // Filters crossing into padding or sampling a corner need both scenes,
         // even when there is no later layer.
         let before_rounding = |shape: &Shape| {
             let filter = samples_neighbors(shape);
-            if !content(shape) && !filter {
+            if !frame_content(shape) && !filter {
                 return false;
             }
             if matches!(shape.kind, Kind::Redact(_, _, _, true)) {
@@ -172,7 +176,7 @@ pub(crate) fn compose_canvas(
         shapes = top;
         frame::frame(&cropped, doc, layout.padding as u32, radius, |inside, outside| {
             paint(inside, mixed, offset);
-            for shape in mixed.iter().filter(|s| !content(s)) {
+            for shape in mixed.iter().filter(|s| !frame_content(s)) {
                 paint(outside.to_mut(), std::slice::from_ref(shape), offset);
             }
         })

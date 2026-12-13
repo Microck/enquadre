@@ -185,21 +185,46 @@ pub(super) fn paste(
     out
 }
 
+#[test]
+fn drag_shadow_uses_the_same_output_geometry_as_the_finished_frame() {
+    let scale = 160. / 2560.;
+    assert_eq!(shadow_layers(32, scale), [(19. * scale, 6. * scale, 0.3), (3. * scale, scale, 0.2)]);
+    for padding in [1, 32, 63, 64, 96, 154, 400] {
+        let step = backdrop_step(padding) as f32;
+        let full = shadow_layers(padding, 1. / step);
+        assert_eq!(shadow_layers(padding, scale), full.map(|(blur, y, a)| (blur * step * scale, y * step * scale, a)));
+    }
+}
+
+fn backdrop_step(padding: u32) -> u32 {
+    // Sample the contact shadow at about one pixel per 32 pixels of padding.
+    (padding / 32).clamp(1, 4)
+}
+
+// Round on the finished backdrop's grid before converting to texture pixels.
+fn shadow_layers(padding: u32, scale: f32) -> [(f32, f32, f32); 2] {
+    let step = backdrop_step(padding) as f32;
+    let p = padding as f32 / step;
+    let unit = step * scale;
+    [
+        ((p * 0.6).round().max(1.) * unit, (p * 0.2).round() * unit, 0.3),
+        ((p * 0.08).round().max(1.) * unit, (p * 0.03).round().max(1.) * unit, 0.2),
+    ]
+}
+
 /// The backdrop is smooth (soft gradients and blurred shadows), so it is drawn at up to a
 /// quarter of the output size and scaled up. Every padding, radius or background change in
 /// the frame tray rebuilds it, so full size would take most of a second on a large capture.
 /// `hidden` is left blank: the image covers it.
 pub(super) fn backdrop(width: u32, height: u32, padding: u32, radius: f32, frame: crate::edit::Frame, hidden: Option<Area>) -> RgbaImage {
-    // The contact shadow is the sharpest part: its blur is about 0.04 * padding standard
-    // deviations, so one low-resolution pixel per padding / 32 keeps it well sampled.
-    let scale = (padding / 32).clamp(1, 4);
+    let scale = backdrop_step(padding);
     if scale == 1 {
-        return backdrop_at(width, height, padding as f32, radius, frame, hidden);
+        return backdrop_at(width, height, padding, radius, 1., frame, hidden);
     }
     let k = scale as f32;
     // One low-resolution pixel of margin, since bilinear samples reach one pixel inward.
     let low_hidden = hidden.map(|(x0, y0, x1, y1)| (x0 / scale + 1, y0 / scale + 1, (x1 / scale).saturating_sub(1), (y1 / scale).saturating_sub(1)));
-    let low = backdrop_at(width.div_ceil(scale), height.div_ceil(scale), padding as f32 / k, radius / k, frame, low_hidden);
+    let low = backdrop_at(width.div_ceil(scale), height.div_ceil(scale), padding, radius, 1. / k, frame, low_hidden);
     upscale(&low, width, height, k, hidden)
 }
 
@@ -241,7 +266,18 @@ fn upscale(low: &RgbaImage, width: u32, height: u32, k: f32, hidden: Option<Area
     out
 }
 
-fn backdrop_at(width: u32, height: u32, padding: f32, radius: f32, frame: crate::edit::Frame, hidden: Option<Area>) -> RgbaImage {
+/// A separate texture for frame drags. Only the soft backdrop needs resampling.
+pub(crate) fn preview_backdrop(w: u32, h: u32, frame: crate::edit::Frame) -> RgbaImage {
+    let scale = (160. / w.max(h) as f32).min(1.);
+    let padding = frame.padding.round();
+    let radius = frame.radius.min(w.min(h) as f32 * 0.5 - padding);
+    backdrop_at(
+        (w as f32 * scale).ceil() as u32, (h as f32 * scale).ceil() as u32,
+        padding as u32, radius, scale, frame, None,
+    )
+}
+
+fn backdrop_at(width: u32, height: u32, padding: u32, radius: f32, scale: f32, frame: crate::edit::Frame, hidden: Option<Area>) -> RgbaImage {
     let (hx0, hy0, hx1, hy1) = hidden.unwrap_or_default();
     let mut out = RgbaImage::new(width, height);
     match frame.background {
@@ -288,8 +324,9 @@ fn backdrop_at(width: u32, height: u32, padding: f32, radius: f32, frame: crate:
             }
         }
     }
-    if frame.shadow && padding > 0. {
-        let p = padding;
+    if frame.shadow && padding > 0 {
+        let p = padding as f32 * scale;
+        let radius = radius * scale;
         let rect = Rect {
             x: p,
             y: p,
@@ -297,10 +334,7 @@ fn backdrop_at(width: u32, height: u32, padding: f32, radius: f32, frame: crate:
             h: height as f32 - 2. * p,
         };
         // Ambient lift, then a tight contact shadow (edit.here's two layers).
-        for (blur, offset, opacity) in [
-            ((p * 0.6).round().max(1.), (p * 0.2).round(), 0.3),
-            ((p * 0.08).round().max(1.), (p * 0.03).round().max(1.), 0.2),
-        ] {
+        for (blur, offset, opacity) in shadow_layers(padding, scale) {
             let mut mask = image::GrayImage::new(width, height);
             let shifted = rect.offset(pt(0., offset));
             for (x, y, value) in mask.enumerate_pixels_mut() {
