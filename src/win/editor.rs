@@ -276,11 +276,11 @@ fn prepare_editor(cx: &mut gpui::App) -> gpui::Result<gpui::WindowHandle<editor_
         let origin = point(px(info.rcMonitor.left as f32 / scale), px(info.rcMonitor.top as f32 / scale));
         cx.displays().into_iter().find(|display| display.bounds().origin == origin).map(|display| display.id())
     });
-    let prepared = cx.open_window(options, |window, cx| {
+    // prepare_document presents the first real frame before the window is shown.
+    // Presenting the placeholder here would rasterize the entire empty editor.
+    cx.open_window(options, |window, cx| {
         cx.new(|cx| empty_editor(window, cx))
-    })?;
-    prepared.update(cx, |_, window, _| window.present())?;
-    Ok(prepared)
+    })
 }
 
 fn place_editor(native: HWND, bounds: RECT) {
