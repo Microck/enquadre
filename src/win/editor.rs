@@ -309,26 +309,35 @@ fn place_editor(native: HWND, bounds: RECT) {
         }
         SetWindowPos(native, null_mut(), target.left, target.top,
             target.right - target.left, target.bottom - target.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        let enabled = 1i32;
-        for attribute in [DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_TRANSITIONS_FORCEDISABLED] {
-            DwmSetWindowAttribute(
-                native,
-                attribute as u32,
-                (&enabled as *const i32).cast(),
-                size_of_val(&enabled) as u32,
-            );
-        }
+        let dark = 1i32;
+        DwmSetWindowAttribute(
+            native,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&dark as *const i32).cast(),
+            size_of_val(&dark) as u32,
+        );
     }
 }
 
 fn reveal_editor(native: HWND, cx: &mut gpui::AsyncApp) -> gpui::Task<bool> {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
     {
         let visible = crate::debug::span("win.editor_visibility");
         unsafe {
-            // Paint the prepared software frame before the foreground handoff.
+            // Show the prepared frame immediately, then restore normal minimize/restore transitions.
+            let disable_transitions = |disabled: i32| {
+                DwmSetWindowAttribute(
+                    native,
+                    DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                    (&disabled as *const i32).cast(),
+                    size_of_val(&disabled) as u32,
+                )
+            };
+            disable_transitions(1);
             ShowWindow(native, SW_SHOWNOACTIVATE);
             InvalidateRect(native, null(), 0);
             UpdateWindow(native);
+            disable_transitions(0);
         }
         visible.finish_with(|| format!("hwnd={}", native as usize));
     }
