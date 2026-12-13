@@ -205,8 +205,8 @@ impl Shape {
     }
 
     /// A step marker's radius: it grows with the stroke size so markers match the arrows.
-    pub fn step_radius(&self) -> f32 {
-        7. + self.size * 2.
+    pub fn step_radius(&self, scale: f32) -> f32 {
+        7. * scale + self.size * 2.
     }
 
     /// The box this shape resizes by: rect shapes and image layers. Arrows resize by their ends.
@@ -239,7 +239,7 @@ impl Shape {
                     }),
             ),
             Kind::Arrow(a, b) => {
-                let head = render::arrow_head(self.size).1;
+                let head = render::arrow_head(self.size, 1.).1;
                 let r = Rect::spanning(*a, *b);
                 Rect {
                     x: r.x - head,
@@ -260,7 +260,7 @@ impl Shape {
             Kind::Rectangle(r) => grow(*r),
             Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) | Kind::Image(r, _) => *r,
             Kind::Step(at, _) => {
-                let r = self.step_radius();
+                let r = self.step_radius(1.);
                 Rect { x: at.x - r, y: at.y - r, w: 2. * r, h: 2. * r }
             }
         }
@@ -277,7 +277,7 @@ impl Shape {
             Kind::Arrow(a, b) => distance(p, *a, *b) <= reach,
             Kind::Rectangle(r) => r.contains(p, reach) && !inset(*r, reach).contains(p, 0.),
             Kind::Text(..) => self.bounds().contains(p, tolerance),
-            Kind::Step(at, _) => distance(p, *at, *at) <= self.step_radius() + tolerance,
+            Kind::Step(at, _) => distance(p, *at, *at) <= self.step_radius(1.) + tolerance,
             Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) | Kind::Image(r, _) => {
                 r.contains(p, tolerance)
             }
@@ -716,6 +716,43 @@ impl Editor {
         self.commit_placement(index)
     }
 
+    /// Sample only the visible source during a drag. Keep all edits and output coordinates
+    /// in document pixels so the preview never changes hit testing, Copy or Save.
+    pub fn drag_preview(&self) -> impl FnOnce() -> Arc<gpui::RenderImage> + Send + 'static {
+        let source = self.source.clone();
+        let doc = self.doc().clone();
+        let orient = self.orient();
+        let mut layout = self.layout(false);
+        move || {
+            let r = layout.visible;
+            let scale = (896. / (r.w.max(r.h) + 2. * layout.padding)).min(1.0);
+            let width = (r.w * scale).round().max(1.) as u32;
+            let height = (r.h * scale).round().max(1.) as u32;
+            let bytes = source.as_bytes(0).expect("screenshot frame");
+            let (w, h) = orient.size();
+            let (left, top, right, bottom) = layout.source_clip.unwrap_or(r).pixels(w as u32, h as u32);
+            let canvas = RgbaImage::from_fn(width, height, |x, y| {
+                let x = r.x + ((x as f32 + 0.5) * r.w / width as f32).floor();
+                let y = r.y + ((y as f32 + 0.5) * r.h / height as f32).floor();
+                if x < left as f32 || y < top as f32 || x >= right as f32 || y >= bottom as f32 {
+                    return image::Rgba([0; 4]);
+                }
+                let p = orient.inv(pt(x + 0.5, y + 0.5));
+                let i = (p.y as usize * orient.width as usize + p.x as usize) * 4;
+                image::Rgba([bytes[i + 2], bytes[i + 1], bytes[i], bytes[i + 3]])
+            });
+            layout.visible = Rect {
+                x: r.x * scale, y: r.y * scale, w: width as f32, h: height as f32,
+            };
+            // Padding counts twice, so rounding it up can exceed the preview limit.
+            layout.padding = (layout.padding * scale).floor();
+            layout.source_clip = layout.source_clip.map(|c| Rect {
+                x: c.x * scale, y: c.y * scale, w: c.w * scale, h: c.h * scale,
+            });
+            display_frame(render::compose_canvas(canvas, &doc, orient, layout, doc.frame.enabled, scale))
+        }
+    }
+
     /// Composes the document into the output image used by the preview, Copy and Save.
     pub fn render(&self, uncropped: bool) -> RgbaImage {
         let framed = !uncropped && self.doc().frame.enabled;
@@ -744,6 +781,51 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drag_preview_captures_one_revision_without_cloning_history() {
+        let mut editor = Editor::new(RgbaImage::from_pixel(100, 60, image::Rgba([90, 60, 30, 255])));
+        editor.edit().frame.enabled = true;
+        editor.edit().frame.padding = 8.;
+        let expected = editor.display(false);
+        let preview = editor.drag_preview();
+        editor.edit().frame.padding = 20.;
+        let rendered = preview();
+        assert_eq!(rendered.as_bytes(0), expected.as_bytes(0));
+        assert_eq!(editor.render(false).dimensions(), (140, 100));
+        editor.commit();
+        editor.undo();
+        assert_eq!(editor.render(false).dimensions(), (100, 60));
+    }
+
+    #[test]
+    fn drag_preview_bounds_the_entire_padded_crop() {
+        let mut editor = Editor::new(RgbaImage::new(2560, 1440));
+        editor.edit().frame.enabled = true;
+        editor.edit().frame.padding = 400.;
+        for width in [800., 802.] {
+            editor.set_crop(Rect { x: 0., y: 0., w: width, h: 600. });
+            let size = editor.drag_preview()().size(0);
+            assert!(size.width.0 <= 896 && size.height.0 <= 896, "{size:?}");
+            assert_eq!(editor.render(false).dimensions(), (width as u32 + 800, 1400));
+        }
+    }
+
+    #[test]
+    fn scaled_preview_samples_the_rotated_crop_and_transparent_extension() {
+        let mut editor = Editor::new(RgbaImage::from_fn(1792, 8, |x, y| {
+            image::Rgba([x as u8, y as u8, 40, 255])
+        }));
+        editor.edit().rotate((1792., 8.));
+        editor.set_crop(Rect { x: -4., y: 0., w: 10., h: 1792. });
+        let full = editor.display(false);
+        let preview = editor.drag_preview()();
+        let pixels = full.as_bytes(0).unwrap();
+        let sampled: Vec<_> = pixels.chunks_exact(40).skip(1).step_by(2)
+            .flat_map(|row| row.chunks_exact(4).skip(1).step_by(2).flatten().copied())
+            .collect();
+        assert_eq!(preview.as_bytes(0).unwrap(), sampled.as_slice());
+    }
 
     #[test]
     fn original_pixels_back_the_display_frame_and_export_in_rgba() {

@@ -33,7 +33,7 @@ impl EditorView {
                 this.focus.focus(window);
                 this.slide(Probe::Hue, e.position, true);
                 cx.stop_propagation();
-                this.changed(window, cx);
+                this.preview_slider(window, cx);
             }));
         let shade = div()
             .id("shade")
@@ -66,7 +66,7 @@ impl EditorView {
                 this.focus.focus(window);
                 this.slide(Probe::Shade, e.position, true);
                 cx.stop_propagation();
-                this.changed(window, cx);
+                this.preview_slider(window, cx);
             }));
         let focused = self.hex_focus.is_focused(window);
         let hex_text = if focused {

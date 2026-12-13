@@ -519,7 +519,7 @@ impl EditorView {
                     this.controls[Control::Slider(slot).index()].focus(window);
                     this.slide(probe, event.position, true);
                     cx.stop_propagation();
-                    this.changed(window, cx);
+                    this.preview_slider(window, cx);
                 }),
             )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {

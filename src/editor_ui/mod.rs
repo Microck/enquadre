@@ -573,6 +573,13 @@ enum Drag {
     Sample,
 }
 
+type PreviewJob = Box<dyn FnOnce() -> Arc<RenderImage> + Send>;
+
+struct SliderPreview {
+    jobs: async_channel::Sender<PreviewJob>,
+    _updates: gpui::Task<()>,
+}
+
 pub struct EditorView {
     model: Editor,
     /// What the header calls the image: "Capture", "Clipboard image" or a file name.
@@ -581,6 +588,7 @@ pub struct EditorView {
     /// The last preferences line handed to `store_prefs`, to skip unchanged writes.
     stored_prefs: String,
     frame: Option<Arc<RenderImage>>,
+    preview: Option<SliderPreview>,
     /// Output size of `frame`, which differs from the source after crops, turns and frames.
     frame_size: (u32, u32),
     focus: FocusHandle,
@@ -664,6 +672,7 @@ impl EditorView {
             hooks,
             stored_prefs: prefs.clone(),
             frame: None,
+            preview: None,
             frame_size: (1, 1),
             focus,
             controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -890,12 +899,53 @@ impl EditorView {
 
     // ---- document helpers ------------------------------------------------------------------
 
+    fn preview_slider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.selected.is_none() && self.tool != Tool::Frame {
+            return;
+        }
+        let preview = self.preview.get_or_insert_with(|| {
+            // Keep the renderer's thread-local layer and backdrop caches on one worker
+            // for the gesture. Replace pending work instead of queueing pointer moves.
+            let (jobs, pending) = async_channel::bounded::<PreviewJob>(1);
+            let (frames, ready) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                while let Ok(render) = pending.recv_blocking() {
+                    if frames.is_closed() || frames.force_send(render()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let updates = cx.spawn_in(window, async move |this, cx| {
+                while let Ok(frame) = ready.recv().await {
+                    if this.update_in(cx, |this, window, cx| {
+                        this.drop_texture(window);
+                        this.frame = Some(frame);
+                        cx.notify();
+                    }).is_err() {
+                        break;
+                    }
+                }
+            });
+            SliderPreview { jobs, _updates: updates }
+        });
+        let layout = self.model.layout(false);
+        let padding = 2 * layout.padding as u32;
+        self.frame_size = (layout.visible.w as u32 + padding, layout.visible.h as u32 + padding);
+        let _ = preview.jobs.force_send(Box::new(self.model.drag_preview()));
+    }
+
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard_frame(window);
         cx.notify();
     }
 
     pub(crate) fn discard_frame(&mut self, window: &mut Window) {
+        self.preview = None;
+        self.drop_texture(window);
+    }
+
+    fn drop_texture(&mut self, window: &mut Window) {
         if let Some(frame) = self.frame.take() {
             let _ = window.drop_image(frame);
         }
@@ -1132,7 +1182,7 @@ impl Render for EditorView {
             if event.pressed_button == Some(MouseButton::Left) {
                 this.drag_to(event.position, bounds, window, cx);
             } else {
-                this.release(window, cx);
+                this.release(None, window, cx);
             }
         });
         let picture = div()
@@ -1207,8 +1257,8 @@ impl Render for EditorView {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.release(window, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.release(window, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &MouseUpEvent, window, cx| this.release(Some(event.position), window, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, event: &MouseUpEvent, window, cx| this.release(Some(event.position), window, cx)))
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                 let delta = event.delta.pixel_delta(px(20.));
                 if event.modifiers.control {
