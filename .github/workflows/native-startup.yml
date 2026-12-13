@@ -4,60 +4,14 @@ on:
     branches: [bench/native-startup-019]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    runs-on: windows-2025
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Build controlled release-profile variants
-        shell: python
-        run: |
-          import subprocess
-          from pathlib import Path
-          out = Path('variants')
-          out.mkdir()
-          editor = Path('src/win/editor.rs')
-          raster = Path('vendor/gpui/src/platform/software/raster.rs')
-          base = {p:p.read_text(encoding='utf8') for p in (editor,raster)}
-          def build(name, changes):
-              for path, text in base.items():
-                  source = changes.get(path,text)
-                  if path.read_text(encoding='utf8') != source:
-                      path.write_text(source, encoding='utf8')
-              subprocess.run(['cargo','build','--locked','--profile','dist-windows','--target','x86_64-pc-windows-msvc','--bin','Enquadre'],check=True)
-              binary = Path('target/x86_64-pc-windows-msvc/dist-windows/Enquadre.exe').read_bytes()
-              print('binary',name,len(binary),flush=True)
-              (out / (name+'.exe')).write_bytes(binary)
-          direct = base[editor].replace('    prepared.update(cx, |_, window, _| window.present())?;', '')
-          inline = base[raster]
-          for name in ['fn round_byte(', 'pub(super) fn mix(', 'fn over(', 'fn round_distance(']:
-              assert inline.count(name)==1
-              inline = inline.replace(name,'#[inline(always)]\n'+name)
-          unrolled = inline.replace('std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)', '''[
-                  a[0] + (b[0] - a[0]) * t,
-                  a[1] + (b[1] - a[1]) * t,
-                  a[2] + (b[2] - a[2]) * t,
-                  a[3] + (b[3] - a[3]) * t,
-              ]''')
-          assert unrolled!=inline
-          build('baseline',{})
-          build('direct',{editor:direct})
-          build('inline',{editor:direct,raster:inline})
-          build('unrolled',{editor:direct,raster:unrolled})
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: variants
-          path: variants/*.exe
-          retention-days: 1
   profile:
-    needs: build
     strategy:
       fail-fast: false
       matrix:
-        order: ['baseline,direct,inline,unrolled', 'inline,unrolled,baseline,direct', 'direct,baseline,unrolled,inline']
+        order: ['baseline,direct', 'direct,baseline']
+        trial: [1, 2]
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -92,26 +46,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
+          run-id: 49134528467
+          github-token: ${{ github.token }}
           name: variants
           path: variants
-      - name: Measure launches
-        env:
-          ORDER: ${{ matrix.order }}
-        run: |
-          Start-Sleep 20
-          powershell.exe -NoProfile -File bench/profile-phases.ps1 -Names $env:ORDER -Rounds 9
-          if ($LASTEXITCODE) { throw 'Comparison failed' }
-      - name: Compare pixels and trace phases
-        env:
-          ORDER: ${{ matrix.order }}
-        run: |
-          foreach ($variant in $env:ORDER.Split(',')) {
-            powershell.exe -NoProfile -File bench/profile-phases.ps1 -Names $variant -Rounds 3 -Captures 3 -Trace
-            if ($LASTEXITCODE) { throw "Trace failed for $variant" }
-            Get-Content "variants/$variant.jsonl" | ConvertFrom-Json | Where-Object kind -eq span | ForEach-Object { "span,$variant,$($_.name),$($_.dur_us)" }
-          }
-      - name: Time displayed content
+      - name: Measure visible content
         env:
           ORDER: ${{ matrix.order }}
         shell: powershell
-        run: ./bench/native-startup.ps1 -Names $env:ORDER -Rounds 10
+        run: |
+          Start-Sleep 20
+          ./bench/native-startup.ps1 -Names $env:ORDER -Rounds 22
+
+

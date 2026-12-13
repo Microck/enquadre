@@ -39,6 +39,10 @@ static double Ms(Stopwatch w){return Math.Round(w.Elapsed.TotalMilliseconds,2);}
 [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
 [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
 [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc,int x,int y);
+static void Deliver(IntPtr h,int message,int key,int position){
+    IntPtr result;
+    if(SendMessageTimeout(h,message,key,position,2,3000,out result)==IntPtr.Zero) throw new Exception("overlay timeout");
+}
 static void Content(Stopwatch w,string label){
     var dc=GetDC(IntPtr.Zero);
     try {
@@ -76,12 +80,11 @@ public static void Test(string exe,int round,int delay){
                 PostMessage(tray,0x312,1,0);
                 var h=Wait("Enquadre selection",true,p);
                 Thread.Sleep(100);
-                PostMessage(h,0x201,1,80|(100<<16));
-                PostMessage(h,0x200,1,420|(580<<16));
-                PostMessage(h,0x202,0,420|(580<<16));
-                for(int i=0;i<3;i++) PostMessage(h,256,9,1);
-                IntPtr ignored;
-                if(SendMessageTimeout(h,0,0,0,2,3000,out ignored)==IntPtr.Zero) throw new Exception("overlay timeout");
+                Deliver(h,0x201,1,80|(100<<16));
+                Deliver(h,0x200,1,420|(580<<16));
+                Deliver(h,0x202,0,420|(580<<16));
+                for(int i=0;i<3;i++) Deliver(h,256,9,1);
+
                 Thread.Sleep(delay);
                 watch.Restart();
                 PostMessage(h,256,13,1);
@@ -91,11 +94,14 @@ public static void Test(string exe,int round,int delay){
                     if(editor!=IntPtr.Zero && IsWindowVisible(editor)) break;
                     Thread.Sleep(1);
                 }while(watch.ElapsedMilliseconds<5000);
+                var visible=Ms(watch);
+                Content(watch,label);
+                Console.WriteLine("visible,{0},{1}",label,visible);
                 if(GetWindowThreadProcessId(editor,out pid)==0)throw new Exception("No editor "+label);
                 using(var child=Process.GetProcessById(pid)){
                     if(child.MainModule.FileName!=exe)throw new Exception("Unexpected editor");
-                    try{Content(watch,label);}
-                    finally{if(!child.HasExited)child.Kill();child.WaitForExit();}
+
+                    if(!child.HasExited)child.Kill();child.WaitForExit();
                 }
                 Thread.Sleep(100);
             }finally{if(!p.HasExited)p.Kill();p.WaitForExit();}
@@ -114,7 +120,7 @@ $marker.Show()
 $marker.Refresh()
 $variants=$Names.Split(',')
 for($i=0;$i -lt $Rounds;$i++){
-    foreach($delay in -1,0,250){
+    foreach($delay in -1,0,250,(260 + ($i * 7) % 17)){
         for($j=0;$j -lt $variants.Count;$j++){
             [Windows.Forms.Application]::DoEvents()
             $name=$variants[($i+$j)%$variants.Count]
@@ -124,3 +130,4 @@ for($i=0;$i -lt $Rounds;$i++){
     }
 }
 $marker.Close()
+
