@@ -1,0 +1,37 @@
+name: Native x64 startup diagnostic
+on:
+  push:
+    branches: [bench/native-startup-019]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - name: Verify native desktop
+        shell: powershell
+        run: |
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          Write-Host $cpu.Name $env:PROCESSOR_ARCHITECTURE
+          if ($cpu.Architecture -ne 9 -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Expected native AMD64' }
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type 'using System; using System.Runtime.InteropServices; public class Desktop { [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls,string title); [DllImport("dwmapi.dll")] public static extern int DwmFlush(); }'
+          $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $tray = [Desktop]::FindWindow('Shell_TrayWnd',$null)
+          Write-Host "Display $bounds, tray $tray, interactive $([Environment]::UserInteractive)"
+          $window = New-Object Windows.Forms.Form
+          $window.StartPosition = 'CenterScreen'
+          $window.BackColor = [Drawing.Color]::CadetBlue
+          $window.TopMost = $true
+          $window.Show()
+          $window.Refresh()
+          Start-Sleep -Milliseconds 500
+          $flush = [Desktop]::DwmFlush()
+          $pixel = New-Object Drawing.Bitmap 1,1
+          $graphics = [Drawing.Graphics]::FromImage($pixel)
+          $graphics.CopyFromScreen($window.Left+80,$window.Top+80,0,0,$pixel.Size)
+          $match = $pixel.GetPixel(0,0).ToArgb() -eq $window.BackColor.ToArgb()
+          $window.Close()
+          Write-Host "Compositor $flush, pixel match $match"
+          if (!$match -or $flush -ne 0 -or $tray -eq [IntPtr]::Zero) { throw 'Desktop unavailable' }
