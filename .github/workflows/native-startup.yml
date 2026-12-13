@@ -56,6 +56,11 @@ jobs:
         shell: powershell
         run: |
           Start-Sleep 20
-          ./bench/native-startup.ps1 -Names $env:ORDER -Rounds 22
+          ./bench/native-startup.ps1 -Names $env:ORDER -Rounds 52
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: editor-${{ strategy.job-index }}
+          path: variants/*.exe.png
+          retention-days: 1
 
 

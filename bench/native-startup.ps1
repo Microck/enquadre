@@ -79,7 +79,7 @@ public static void Test(string exe,int round,int delay){
                 Thread.Sleep(150);
                 PostMessage(tray,0x312,1,0);
                 var h=Wait("Enquadre selection",true,p);
-                Thread.Sleep(100);
+                Thread.Sleep(100 + (round * 7) % 17);
                 Deliver(h,0x201,1,80|(100<<16));
                 Deliver(h,0x200,1,420|(580<<16));
                 Deliver(h,0x202,0,420|(580<<16));
@@ -97,6 +97,14 @@ public static void Test(string exe,int round,int delay){
                 var visible=Ms(watch);
                 Content(watch,label);
                 Console.WriteLine("visible,{0},{1}",label,visible);
+                if(round==0){
+                    Thread.Sleep(200);
+                    using(var sample=new System.Drawing.Bitmap(800,560))
+                    using(var graphics=System.Drawing.Graphics.FromImage(sample)){
+                        graphics.CopyFromScreen(112,90,0,0,sample.Size);
+                        sample.Save(exe+".png",System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
                 if(GetWindowThreadProcessId(editor,out pid)==0)throw new Exception("No editor "+label);
                 using(var child=Process.GetProcessById(pid)){
                     if(child.MainModule.FileName!=exe)throw new Exception("Unexpected editor");
@@ -120,7 +128,7 @@ $marker.Show()
 $marker.Refresh()
 $variants=$Names.Split(',')
 for($i=0;$i -lt $Rounds;$i++){
-    foreach($delay in -1,0,250,(260 + ($i * 7) % 17)){
+    foreach($delay in 250){
         for($j=0;$j -lt $variants.Count;$j++){
             [Windows.Forms.Application]::DoEvents()
             $name=$variants[($i+$j)%$variants.Count]
