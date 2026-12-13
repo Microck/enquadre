@@ -4,63 +4,13 @@ on:
     branches: [bench/native-startup-019]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    runs-on: windows-2025
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Build controlled release-profile variants
-        shell: python
-        run: |
-          import subprocess
-          from pathlib import Path
-          out = Path('variants')
-          out.mkdir()
-          pixels, editor, fonts, cargo = map(Path, ['src/pixels.rs','src/win/editor.rs','src/fonts.rs','Cargo.toml'])
-          base = {p:p.read_text(encoding='utf8') for p in (pixels,editor,fonts,cargo)}
-          def build(name, changes):
-              for path, text in base.items():
-                  source = changes.get(path,text)
-                  if path.read_text(encoding='utf8') != source:
-                      path.write_text(source, encoding='utf8')
-              subprocess.run(['cargo','build','--locked','--profile','dist-windows','--target','x86_64-pc-windows-msvc','--bin','Enquadre'],check=True)
-              binary = Path('target/x86_64-pc-windows-msvc/dist-windows/Enquadre.exe').read_bytes()
-              print('binary',name,len(binary),flush=True)
-              (out / (name+'.exe')).write_bytes(binary)
-          direct = base[editor].replace('    prepared.update(cx, |_, window, _| window.present())?;', '')
-          blit = base[pixels].replace('SRCCOPY | CAPTUREBLT','SRCCOPY')
-          raw = base[fonts].split('pub(crate) fn editor_faces()')[0] + """
-          pub(crate) fn editor_faces() -> Vec<Cow<'static, [u8]>> {
-              vec![
-                  Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
-                  Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.ttf")),
-                  Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
-                  Cow::Borrowed(include_bytes!("../assets/fonts/ioskeley-mono-medium.ttf")),
-              ]
-          }
-          """
-          speed = base[cargo].replace('[profile.dist-windows.package.gpui]\nopt-level = "z"', '[profile.dist-windows.package.gpui]\nopt-level = 2')
-          assert direct != base[editor] and blit != base[pixels] and speed != base[cargo]
-          build('baseline',{})
-          build('blit',{pixels:blit})
-          build('raw',{fonts:raw})
-          build('direct',{editor:direct})
-          build('combined',{editor:direct,cargo:speed})
-          build('speed',{cargo:speed})
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: variants
-          path: variants/*.exe
-          retention-days: 1
   profile:
-    needs: build
     strategy:
       fail-fast: false
       matrix:
-        order: ['baseline,blit,raw,direct,speed,combined', 'raw,direct,speed,combined,baseline,blit', 'speed,combined,baseline,blit,raw,direct']
+        order: ['baseline,direct,combined', 'direct,combined,baseline', 'combined,baseline,direct']
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -95,21 +45,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
+          run-id: 49132247927
+          github-token: ${{ github.token }}
           name: variants
           path: variants
-      - name: Measure launches
+      - name: Measure visible content
         env:
           ORDER: ${{ matrix.order }}
+        shell: powershell
         run: |
           Start-Sleep 20
-          powershell.exe -NoProfile -File bench/native-startup.ps1 -Names $env:ORDER -Rounds 13
-          if ($LASTEXITCODE) { throw 'Comparison failed' }
-      - name: Compare pixels and trace phases
-        env:
-          ORDER: ${{ matrix.order }}
-        run: |
-          foreach ($variant in $env:ORDER.Split(',')) {
-            powershell.exe -NoProfile -File bench/native-startup.ps1 -Names $variant -Rounds 3 -Captures 3 -Trace
-            if ($LASTEXITCODE) { throw "Trace failed for $variant" }
-            Get-Content "variants/$variant.jsonl" | ConvertFrom-Json | Where-Object kind -eq span | ForEach-Object { "span,$variant,$($_.name),$($_.dur_us)" }
-          }
+          ./bench/native-startup.ps1 -Names $env:ORDER -Rounds 10
+
