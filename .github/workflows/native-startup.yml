@@ -12,24 +12,44 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Build three release-profile executables
+      - name: Build controlled release-profile variants
+        shell: python
         run: |
-          New-Item variants -ItemType Directory | Out-Null
-          function Build-Variant($name, [string[]]$flags) {
-            cargo rustc --locked --profile dist-windows --target x86_64-pc-windows-msvc --bin Enquadre -- @flags
-            if ($LASTEXITCODE) { throw "Build failed for $name" }
-            Copy-Item target/x86_64-pc-windows-msvc/dist-windows/Enquadre.exe "variants/$name.exe"
+          import subprocess
+          from pathlib import Path
+          out = Path('variants')
+          out.mkdir()
+          pixels, editor, fonts, cargo = map(Path, ['src/pixels.rs','src/win/editor.rs','src/fonts.rs','Cargo.toml'])
+          base = {p:p.read_text(encoding='utf8') for p in (pixels,editor,fonts,cargo)}
+          def build(name, changes):
+              for path, text in base.items():
+                  source = changes.get(path,text)
+                  if path.read_text(encoding='utf8') != source:
+                      path.write_text(source, encoding='utf8')
+              subprocess.run(['cargo','build','--locked','--profile','dist-windows','--target','x86_64-pc-windows-msvc','--bin','Enquadre'],check=True)
+              binary = Path('target/x86_64-pc-windows-msvc/dist-windows/Enquadre.exe').read_bytes()
+              print('binary',name,len(binary),flush=True)
+              (out / (name+'.exe')).write_bytes(binary)
+          direct = base[editor].replace('    prepared.update(cx, |_, window, _| window.present())?;', '')
+          blit = base[pixels].replace('SRCCOPY | CAPTUREBLT','SRCCOPY')
+          raw = base[fonts].split('pub(crate) fn editor_faces()')[0] + """
+          pub(crate) fn editor_faces() -> Vec<Cow<'static, [u8]>> {
+              vec![
+                  Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+                  Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.ttf")),
+                  Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
+                  Cow::Borrowed(include_bytes!("../assets/fonts/ioskeley-mono-medium.ttf")),
+              ]
           }
-          Build-Variant base75
-          Build-Variant dialogs75 @('-Clink-arg=/DELAYLOAD:comdlg32.dll','-Clink-arg=/DELAYLOAD:comctl32.dll')
-          $path = 'src/win/tray.rs'
-          $source = Get-Content $path -Raw
-          $menu = 'pub(super) fn tray_menu(hwnd: HWND) {'
-          $lazy = 'static INIT: std::sync::Once = std::sync::Once::new(); INIT.call_once(dark_menus);'
-          if (!$source.Contains($menu) -or !$source.Contains('        dark_menus();')) { throw 'Unexpected source' }
-          $source.Replace('        dark_menus();','').Replace($menu,"$menu $lazy") | Set-Content $path -NoNewline
-          Build-Variant menus75
-          Get-FileHash variants/*.exe | Format-List
+          """
+          speed = base[cargo].replace('[profile.dist-windows.package.gpui]\nopt-level = "z"', '[profile.dist-windows.package.gpui]\nopt-level = 2')
+          assert direct != base[editor] and blit != base[pixels] and speed != base[cargo]
+          build('baseline',{})
+          build('blit',{pixels:blit})
+          build('raw',{fonts:raw})
+          build('direct',{editor:direct})
+          build('combined',{editor:direct,cargo:speed})
+          build('speed',{cargo:speed})
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: variants
@@ -40,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        order: ['base75,dialogs75,menus75', 'dialogs75,menus75,base75', 'menus75,base75,dialogs75']
+        order: ['baseline,blit,raw,direct,speed,combined', 'raw,direct,speed,combined,baseline,blit', 'speed,combined,baseline,blit,raw,direct']
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -84,9 +104,12 @@ jobs:
           Start-Sleep 20
           powershell.exe -NoProfile -File bench/native-startup.ps1 -Names $env:ORDER -Rounds 13
           if ($LASTEXITCODE) { throw 'Comparison failed' }
-      - name: Trace baseline
+      - name: Compare pixels and trace phases
+        env:
+          ORDER: ${{ matrix.order }}
         run: |
-          powershell.exe -NoProfile -File bench/native-startup.ps1 -Names base75 -Rounds 3 -Captures 5 -Trace
-          if ($LASTEXITCODE) { throw 'Trace failed' }
-          Get-Content variants/timings.jsonl | ConvertFrom-Json | Where-Object kind -eq span | ForEach-Object { "span,$($_.name),$($_.dur_us)" }
-
+          foreach ($variant in $env:ORDER.Split(',')) {
+            powershell.exe -NoProfile -File bench/native-startup.ps1 -Names $variant -Rounds 3 -Captures 3 -Trace
+            if ($LASTEXITCODE) { throw "Trace failed for $variant" }
+            Get-Content "variants/$variant.jsonl" | ConvertFrom-Json | Where-Object kind -eq span | ForEach-Object { "span,$variant,$($_.name),$($_.dur_us)" }
+          }
