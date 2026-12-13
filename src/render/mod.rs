@@ -71,9 +71,7 @@ pub fn compose(
     let span = crate::debug::slow_span("render.compose", crate::debug::SLOW_FRAME_US);
     let image = oriented(Cow::Owned(source), doc.turns, doc.flip);
     let r = layout.visible;
-    // Cropping must never make the redaction grid finer. Frame padding is decorative.
-    let long_edge = (image.width().max(image.height()) as f32).max(r.w).max(r.h);
-    let mut cropped = if layout.source_clip.is_none() && r.x == 0. && r.y == 0.
+    let cropped = if layout.source_clip.is_none() && r.x == 0. && r.y == 0.
         && image.dimensions() == (r.w as u32, r.h as u32)
     {
         image
@@ -87,7 +85,33 @@ pub fn compose(
         }
         canvas
     };
-    let radius = if framed { doc.frame.radius.clamp(0., r.w.min(r.h) / 2.) } else { 0. };
+    let out = compose_canvas(cropped, doc, orient, layout, framed, 1.);
+    span.finish_with(|| {
+        format!(
+            "{}x{} shapes={} framed={framed}",
+            out.width(),
+            out.height(),
+            doc.shapes.len()
+        )
+    });
+    out
+}
+
+pub(crate) fn compose_canvas(
+    mut cropped: RgbaImage, doc: &Document, orient: Orient, layout: Layout, framed: bool, scale: f32,
+) -> RgbaImage {
+    let r = layout.visible;
+    // Cropping must never make the redaction grid finer. Frame padding is decorative.
+    let long_edge = (orient.width.max(orient.height) * scale).max(r.w).max(r.h);
+    let project = |shape: &Shape, offset: Pt| {
+        let mut mapped = shape.map(|p| {
+            let p = orient.fwd(p);
+            pt(p.x * scale, p.y * scale) + offset
+        });
+        mapped.size *= scale;
+        mapped
+    };
+    let radius = if framed { (doc.frame.radius * scale).clamp(0., r.w.min(r.h) / 2.) } else { 0. };
     let offset = layout.to_output(pt(0., 0.));
     // Keep the dim layer at the first spotlight, even when a frame splits the paint passes.
     let mut first_spot = None;
@@ -96,7 +120,7 @@ pub fn compose(
     for shape in &doc.shapes {
         if matches!(shape.kind, Kind::Spotlight(r) if r.w > 0. && r.h > 0.) {
             first_spot.get_or_insert(shape);
-            let area = shape.map(|p| orient.fwd(p) + offset).bounds();
+            let area = project(shape, offset).bounds();
             openings.push(area.pixels(r.w as u32 + padding, r.h as u32 + padding));
         }
     }
@@ -108,9 +132,9 @@ pub fn compose(
             if matches!(shape.kind, Kind::Spotlight(_)) && !first_spot.is_some_and(|s| std::ptr::eq(shape, s)) {
                 continue;
             }
-            let shape = shape.map(|p| orient.fwd(p) + offset);
+            let shape = project(shape, offset);
             let bounds = if shape.crop_with_source { source } else { canvas };
-            draw(target, &shape, doc.turns, doc.flip, PaintContext { bounds, long_edge, openings: &openings });
+            draw(target, &shape, doc.turns, doc.flip, PaintContext { scale, bounds, long_edge, openings: &openings });
         }
     };
     let content = |s: &Shape| matches!(s.kind, Kind::Image(..) | Kind::Text(..));
@@ -128,7 +152,7 @@ pub fn compose(
             if matches!(shape.kind, Kind::Redact(_, _, _, true)) {
                 return true;
             }
-            let mapped = shape.map(|p| orient.fwd(p));
+            let mapped = project(shape, pt(0., 0.));
             let bounds = mapped.bounds();
             let crosses_edge = bounds.x < r.x || bounds.y < r.y
                 || bounds.right() > r.right() || bounds.bottom() > r.bottom();
@@ -156,14 +180,6 @@ pub fn compose(
         cropped
     };
     paint(&mut out, shapes, offset);
-    span.finish_with(|| {
-        format!(
-            "{}x{} shapes={} framed={framed}",
-            out.width(),
-            out.height(),
-            doc.shapes.len()
-        )
-    });
     out
 }
 
@@ -196,6 +212,7 @@ pub fn unoriented(image: &RgbaImage, turns: u8, flip: bool) -> RgbaImage {
 
 #[derive(Clone, Copy)]
 struct PaintContext<'a> {
+    scale: f32,
     bounds: Rect,
     long_edge: f32,
     openings: &'a [(u32, u32, u32, u32)],
@@ -220,7 +237,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Pa
         }
         Kind::Arrow(from, to) => {
             let mut mask = Mask::around(image, shape.bounds());
-            arrow(&mut mask, *from, *to, shape.size);
+            arrow(&mut mask, *from, *to, shape.size, content.scale);
             mask.paint(image, color);
         }
         Kind::Rectangle(r) => {
@@ -310,7 +327,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Pa
             }
         }
         Kind::Step(at, number) => {
-            let radius = shape.step_radius();
+            let radius = shape.step_radius(content.scale);
             let mut disc = Mask::around(image, shape.bounds());
             disc.capsule(*at, *at, radius);
             disc.paint(image, color);
@@ -395,18 +412,18 @@ fn resize_layer(source: &RgbaImage, w: u32, h: u32) -> RgbaImage {
 }
 
 /// Arrow head (length, half width) for a stroke width, as in edit.here.
-pub fn arrow_head(width: f32) -> (f32, f32) {
-    let length = (width * 4.).max(10.);
+pub fn arrow_head(width: f32, scale: f32) -> (f32, f32) {
+    let length = (width * 4.).max(10. * scale);
     (length, length * 0.6)
 }
 
-fn arrow(mask: &mut Mask, from: Pt, to: Pt, width: f32) {
+fn arrow(mask: &mut Mask, from: Pt, to: Pt, width: f32, scale: f32) {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
     let length = dx.hypot(dy);
     if length == 0. {
         return;
     }
-    let (head_length, corners) = arrow_head_corners(from, to, width);
+    let (head_length, corners) = arrow_head_corners(from, to, width, scale);
     let (cos, sin) = (dx / length, dy / length);
     // The shaft stops inside the head so its round cap doesn't poke through the tip.
     let shaft_end = pt(to.x - cos * head_length * 0.8, to.y - sin * head_length * 0.8);
@@ -414,7 +431,7 @@ fn arrow(mask: &mut Mask, from: Pt, to: Pt, width: f32) {
     let head_box = Rect::spanning(corners[0], corners[1]).union(Rect::spanning(corners[0], corners[2]));
     mask.fill(head_box, None, |p| in_triangle(p, corners));
     // Rounded tips: edit.here strokes the head at a third of the width.
-    let edge = (width / 6.).max(0.5);
+    let edge = (width / 6.).max(0.5 * scale);
     for i in 0..3 {
         mask.capsule(corners[i], corners[(i + 1) % 3], edge);
     }
@@ -422,10 +439,10 @@ fn arrow(mask: &mut Mask, from: Pt, to: Pt, width: f32) {
 
 /// The head's length along the arrow and its corners (tip first) for an arrow of
 /// non-zero length.
-fn arrow_head_corners(from: Pt, to: Pt, width: f32) -> (f32, [Pt; 3]) {
+fn arrow_head_corners(from: Pt, to: Pt, width: f32, scale: f32) -> (f32, [Pt; 3]) {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
     let length = dx.hypot(dy);
-    let (head, half) = arrow_head(width);
+    let (head, half) = arrow_head(width, scale);
     let head_length = head.min(length * 0.6);
     let half = half * head_length / head;
     let (cos, sin) = (dx / length, dy / length);
@@ -931,7 +948,7 @@ mod tests {
     fn draw_single(image: &mut RgbaImage, shape: &Shape) {
         let (w, h) = image.dimensions();
         let bounds = Rect { x: 0., y: 0., w: w as f32, h: h as f32 };
-        draw(image, shape, 0, false, PaintContext { bounds, long_edge: w.max(h) as f32, openings: &[] });
+        draw(image, shape, 0, false, PaintContext { scale: 1., bounds, long_edge: w.max(h) as f32, openings: &[] });
     }
 
     fn solid(w: u32, h: u32) -> RgbaImage {
@@ -952,7 +969,7 @@ mod tests {
             for to in [pt(280.6, 30.1), pt(20.2, 190.9), pt(151.5, 11.), pt(160., 160.)] {
                 for width in [1., 4., 11., 30.] {
                     // The head part of `arrow`, against sampling its whole mask.
-                    let (_, corners) = arrow_head_corners(from, to, width);
+                    let (_, corners) = arrow_head_corners(from, to, width, 1.);
                     let bounds = Shape { crop_with_source: false, kind: Kind::Arrow(from, to), color: [0; 3], size: width }.bounds();
                     let mut fast = Mask::around(&image, bounds);
                     let mut slow = Mask::around(&image, bounds);

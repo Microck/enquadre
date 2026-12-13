@@ -325,8 +325,14 @@ impl EditorView {
         match self.drag {
             Drag::None => return,
             Drag::Slider(probe) => {
+                let values = |view: &Self| (view.model.doc().frame, view.size, view.strength, view.color, view.highlight);
+                let before = values(self);
                 self.slide(probe, position, false);
-                self.changed(window, cx);
+                if values(self) != before {
+                    self.preview_slider(window, cx);
+                } else {
+                    cx.notify();
+                }
                 return;
             }
             Drag::Sample => {
@@ -381,12 +387,17 @@ impl EditorView {
                 });
             }
         }
-        self.changed(window, cx);
+        if matches!(self.drag, Drag::CropEdge(_) | Drag::CropCorner { .. } | Drag::CropMove(_)) {
+            // Only the overlay changes until the crop is committed.
+            cx.notify();
+        } else {
+            self.changed(window, cx);
+        }
     }
 
-    pub(super) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn release(&mut self, position: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
         match std::mem::replace(&mut self.drag, Drag::None) {
-            Drag::None => {}
+            Drag::None => return,
             Drag::Create(_) => {
                 let index = self.model.doc().shapes.len() - 1;
                 if self.model.doc().shapes[index].is_visible() {
@@ -396,7 +407,10 @@ impl EditorView {
                 }
                 self.model.commit();
             }
-            Drag::Slider(_) => {
+            Drag::Slider(probe) => {
+                if let Some(position) = position {
+                    self.slide(probe, position, false);
+                }
                 if self.typing.is_none() {
                     self.model.commit();
                 } else {
@@ -404,6 +418,10 @@ impl EditorView {
                     window.invalidate_character_coordinates();
                 }
                 self.store_prefs();
+                if self.selected.is_none() && self.tool != Tool::Frame {
+                    cx.notify();
+                    return;
+                }
             }
             Drag::Sample => {
                 if let Some((_, _, color)) = self.hover_sample {
