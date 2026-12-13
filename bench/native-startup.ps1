@@ -78,6 +78,10 @@ public static void Test(string exe,int round,int delay){
                 var tray=Wait("Enquadre",false,p);
                 Wait("Enquadre selection",false,p);
                 Thread.Sleep(150);
+                var screen=GetDC(IntPtr.Zero);
+                try {
+                    if(GetPixel(screen,250,340)!=0xa09e5f)throw new Exception("Test window obscured");
+                }finally{ReleaseDC(IntPtr.Zero,screen);}
                 PostMessage(tray,0x312,1,0);
                 var h=Wait("Enquadre selection",true,p);
                 Thread.Sleep(100 + (round * 7) % 17);
@@ -125,6 +129,7 @@ $marker.FormBorderStyle='None'
 $marker.Location=New-Object Drawing.Point 40,40
 $marker.Size=New-Object Drawing.Size 420,600
 $marker.BackColor=[Drawing.Color]::CadetBlue
+$marker.TopMost=$true
 $marker.Show()
 $marker.Refresh()
 $variants=$Names.Split(',')
