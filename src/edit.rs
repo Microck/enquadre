@@ -725,7 +725,7 @@ impl Editor {
         let mut layout = self.layout(false);
         move || {
             let r = layout.visible;
-            let scale = (896. / r.w.max(r.h)).min(1.0);
+            let scale = (896. / (r.w.max(r.h) + 2. * layout.padding)).min(1.0);
             let width = (r.w * scale).round().max(1.) as u32;
             let height = (r.h * scale).round().max(1.) as u32;
             let bytes = source.as_bytes(0).expect("screenshot frame");
@@ -744,7 +744,8 @@ impl Editor {
             layout.visible = Rect {
                 x: r.x * scale, y: r.y * scale, w: width as f32, h: height as f32,
             };
-            layout.padding = (layout.padding * scale).round();
+            // Padding counts twice, so rounding it up can exceed the preview limit.
+            layout.padding = (layout.padding * scale).floor();
             layout.source_clip = layout.source_clip.map(|c| Rect {
                 x: c.x * scale, y: c.y * scale, w: c.w * scale, h: c.h * scale,
             });
@@ -795,6 +796,19 @@ mod tests {
         editor.commit();
         editor.undo();
         assert_eq!(editor.render(false).dimensions(), (100, 60));
+    }
+
+    #[test]
+    fn drag_preview_bounds_the_entire_padded_crop() {
+        let mut editor = Editor::new(RgbaImage::new(2560, 1440));
+        editor.edit().frame.enabled = true;
+        editor.edit().frame.padding = 400.;
+        for width in [800., 802.] {
+            editor.set_crop(Rect { x: 0., y: 0., w: width, h: 600. });
+            let size = editor.drag_preview()().size(0);
+            assert!(size.width.0 <= 896 && size.height.0 <= 896, "{size:?}");
+            assert_eq!(editor.render(false).dimensions(), (width as u32 + 800, 1400));
+        }
     }
 
     #[test]
