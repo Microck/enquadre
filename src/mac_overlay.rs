@@ -24,7 +24,7 @@ use objc2_app_kit::{
     NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSPanel, NSResponder, NSScreen, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_core_foundation::{CFData, CFRetained, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFBoolean, CFData, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColor, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider,
     CGDirectDisplayID, CGImage, CGImageAlphaInfo,
@@ -124,6 +124,74 @@ fn read_rgba(image: &CGImage, r: Rect, pointer: Option<&Pointer>) -> Option<Rgba
     RgbaImage::from_raw(w as u32, h as u32, rgba)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OverlayCursor {
+    Crosshair,
+    Arrow,
+}
+
+impl OverlayCursor {
+    fn apply(self) {
+        match self {
+            Self::Crosshair => NSCursor::crosshairCursor().set(),
+            Self::Arrow => NSCursor::arrowCursor().set(),
+        }
+    }
+}
+
+type MainConnectionId = unsafe extern "C" fn() -> std::ffi::c_int;
+type SetConnectionProperty =
+    unsafe extern "C" fn(std::ffi::c_int, std::ffi::c_int, &CFString, &CFBoolean) -> i32;
+
+/// Resolves WindowServer's private connection-property symbols at runtime so a future macOS
+/// release removing them degrades gracefully instead of failing at launch.
+fn background_cursor_api() -> Option<(MainConnectionId, SetConnectionProperty)> {
+    use std::ffi::{c_char, c_void};
+    use std::sync::OnceLock;
+
+    static API: OnceLock<Option<(MainConnectionId, SetConnectionProperty)>> = OnceLock::new();
+    *API.get_or_init(|| {
+        unsafe extern "C" {
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        }
+        // RTLD_DEFAULT on macOS (<dlfcn.h>).
+        const RTLD_DEFAULT: *mut c_void = std::ptr::without_provenance_mut(-2isize as usize);
+        unsafe {
+            let conn = dlsym(RTLD_DEFAULT, c"CGSMainConnectionID".as_ptr());
+            let conn = if conn.is_null() {
+                dlsym(RTLD_DEFAULT, c"_CGSDefaultConnection".as_ptr())
+            } else {
+                conn
+            };
+            let set = dlsym(RTLD_DEFAULT, c"CGSSetConnectionProperty".as_ptr());
+            if conn.is_null() || set.is_null() {
+                return None;
+            }
+            Some((
+                std::mem::transmute::<*mut c_void, MainConnectionId>(conn),
+                std::mem::transmute::<*mut c_void, SetConnectionProperty>(set),
+            ))
+        }
+    })
+}
+
+/// WindowServer ignores `NSCursor::set()` from inactive apps, and the capture screen is a
+/// non-activating panel owned by the inactive tray process. Granting `SetsCursorInBackground`
+/// while the overlay is open lets the crosshair take effect without activating the app.
+fn set_background_cursor(allow: bool) {
+    let Some((main_connection, set_property)) = background_cursor_api() else {
+        return;
+    };
+    let key = CFString::from_static_str("SetsCursorInBackground");
+    let value = CFBoolean::new(allow);
+    unsafe {
+        let cid = main_connection();
+        if cid != 0 {
+            let _ = set_property(cid, cid, &key, value);
+        }
+    }
+}
+
 /// What the capture screen hands back when it closes, with the screen point (top-left origin,
 /// points) the editor or save dialog should open near.
 pub type DoneHandler = Box<dyn FnOnce(Outcome, (i32, i32))>;
@@ -160,6 +228,31 @@ define_class!(
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             true
+        }
+
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            self.addCursorRect_cursor(self.bounds(), &NSCursor::crosshairCursor());
+        }
+
+        #[unsafe(method(cursorUpdate:))]
+        fn cursor_update(&self, event: &NSEvent) {
+            let p = event.locationInWindow();
+            with_open(|open| open.apply_cursor_at(p));
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            let p = event.locationInWindow();
+            with_open(|open| open.apply_cursor_at(p));
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            with_open(|open| {
+                open.cursor = OverlayCursor::Arrow;
+                open.cursor.apply();
+            });
         }
 
         #[unsafe(method(mouseDown:))]
@@ -239,6 +332,7 @@ struct Open {
     buttons: Buttons,
     quick: QuickActions,
     pointer: Option<Pointer>,
+    cursor: OverlayCursor,
     on_done: Option<DoneHandler>,
     render_stats: RefCell<crate::debug::FrameStats>,
 }
@@ -336,11 +430,13 @@ pub fn open(shot: Shot, on_ready: impl FnOnce(), on_done: DoneHandler) {
         buttons: Buttons::saved(),
         quick: shot.quick,
         pointer: None,
+        cursor: OverlayCursor::Crosshair,
         on_done: Some(on_done),
         render_stats: RefCell::new(crate::debug::FrameStats::new("mac.render")),
     };
     let mouse = NSEvent::mouseLocation();
-    let at = open.to_image(CGPoint::new(mouse.x - frame.origin.x, mouse.y - frame.origin.y));
+    let local_mouse = CGPoint::new(mouse.x - frame.origin.x, mouse.y - frame.origin.y);
+    let at = open.to_image(local_mouse);
     // Read before the crosshair replaces it.
     if shot.cursor {
         open.pointer = system_pointer(at, scale);
@@ -364,11 +460,12 @@ pub fn open(shot: Shot, on_ready: impl FnOnce(), on_done: DoneHandler) {
     panel.setAlphaValue(1.);
     // Flush the frozen image and panel reveal before drawing the selection chrome.
     CATransaction::flush();
+    set_background_cursor(true);
     panel.setIgnoresMouseEvents(false);
     panel.makeKeyWindow();
     crate::trace("panel-revealed");
     panel.makeFirstResponder(Some(&view));
-    NSCursor::crosshairCursor().set();
+    with_open(|open| open.apply_cursor_at(local_mouse));
     crate::trace("window-shown");
     OPEN.with_borrow(|open| open.as_ref().unwrap().render());
     on_ready();
@@ -433,9 +530,11 @@ impl Surface {
         for layer in layers.chrome() {
             root.addSublayer(layer);
         }
-        // Pointer moves arrive while the app is inactive only through a tracking area.
-        let options =
-            NSTrackingAreaOptions::MouseMoved | NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::InVisibleRect;
+        // Pointer moves and enter/exit arrive while the app is inactive only through a tracking area.
+        let options = NSTrackingAreaOptions::MouseMoved
+            | NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::ActiveAlways
+            | NSTrackingAreaOptions::InVisibleRect;
         let tracking = unsafe {
             NSTrackingArea::initWithRect_options_owner_userInfo(NSTrackingArea::alloc(), CGRect::ZERO, options, Some(&view), None)
         };
@@ -599,6 +698,36 @@ impl Open {
         self.bar().button_at((x, y))
     }
 
+    fn on_bar(&self, p: CGPoint) -> bool {
+        if !self.sel.selected {
+            return false;
+        }
+        let bar = self.bar();
+        let (x, y) = (p.x.floor() as i32, (self.size.1 - p.y).floor() as i32);
+        bar_contains(bar.origin, bar.size, (x, y))
+    }
+
+    fn cursor_at(&self, p: CGPoint) -> OverlayCursor {
+        if !panel_contains(self.size, p) || self.on_bar(p) {
+            OverlayCursor::Arrow
+        } else {
+            OverlayCursor::Crosshair
+        }
+    }
+
+    fn apply_cursor_at(&mut self, p: CGPoint) {
+        self.cursor = self.cursor_at(p);
+        self.cursor.apply();
+    }
+
+    fn sync_cursor(&mut self, p: CGPoint) {
+        let next = self.cursor_at(p);
+        if next != self.cursor {
+            self.cursor = next;
+            next.apply();
+        }
+    }
+
     /// Puts a sprite's content top-left at (x, y) points; its shadow margin spills around it.
     fn place_sprite(&self, layer: &CALayer, sprite: &Sprite, x: f64, y: f64) {
         let s = self.scale;
@@ -707,6 +836,19 @@ impl Open {
     }
 }
 
+/// Whether a view-local AppKit point (bottom-left origin) lies on the capture panel.
+/// AppKit maps the top edge of a display (CoreGraphics y = 0) to y = size.1, so y == size.1 is inside.
+fn panel_contains(size: (f64, f64), point: CGPoint) -> bool {
+    point.x >= 0. && point.x < size.0 && point.y >= 0. && point.y <= size.1
+}
+
+fn bar_contains(origin: (i32, i32), size: (i32, i32), point: (i32, i32)) -> bool {
+    point.0 >= origin.0
+        && point.0 < origin.0 + size.0
+        && point.1 >= origin.1
+        && point.1 < origin.1 + size.1
+}
+
 fn pointer(event: &NSEvent, phase: Phase) {
     let p = event.locationInWindow();
     let response = with_open(|open| {
@@ -721,6 +863,7 @@ fn pointer(event: &NSEvent, phase: Phase) {
     if let Some(response) = response {
         respond(response);
     }
+    with_open(|open| open.sync_cursor(p));
 }
 
 fn action_shortcut(event: &NSEvent) -> Option<Key> {
@@ -782,6 +925,31 @@ fn command_shortcuts_follow_the_keyboard_layout() {
     assert_eq!(command(2, "e"), Some(Key::Action(Action::Edit)));
 }
 
+#[test]
+fn background_cursor_symbols_resolve() {
+    assert!(background_cursor_api().is_some());
+}
+
+#[test]
+fn panel_contains_excludes_off_panel_points() {
+    let size = (1440., 900.);
+    assert!(panel_contains(size, CGPoint::new(0., 0.)));
+    assert!(panel_contains(size, CGPoint::new(1439.5, 900.)));
+    assert!(!panel_contains(size, CGPoint::new(-1., 400.)));
+    assert!(!panel_contains(size, CGPoint::new(1440., 400.)));
+    assert!(!panel_contains(size, CGPoint::new(400., -1.)));
+    assert!(!panel_contains(size, CGPoint::new(400., 901.)));
+}
+
+#[test]
+fn bar_contains_tracks_action_bar_bounds() {
+    assert!(bar_contains((100, 200), (160, 36), (100, 200)));
+    assert!(bar_contains((100, 200), (160, 36), (259, 235)));
+    assert!(!bar_contains((100, 200), (160, 36), (99, 200)));
+    assert!(!bar_contains((100, 200), (160, 36), (260, 200)));
+    assert!(!bar_contains((100, 200), (160, 36), (150, 236)));
+}
+
 fn key(event: &NSEvent) {
     let Some(key) = capture_key(event) else { return };
     let flags = event.modifierFlags();
@@ -795,7 +963,12 @@ fn respond(response: Response) {
     match response {
         Response::Ignored => {}
         Response::Cursor | Response::Redraw => {
-            with_open(|open| open.render());
+            with_open(|open| {
+                open.render();
+                let frame = open.surface.panel.frame();
+                let mouse = NSEvent::mouseLocation();
+                open.sync_cursor(CGPoint::new(mouse.x - frame.origin.x, mouse.y - frame.origin.y));
+            });
         }
         Response::Done(action) => close(|open| {
             let (image, rect) = (open.crop(), open.sel.rect());
@@ -823,7 +996,10 @@ fn close(outcome: impl FnOnce(&Open) -> Outcome) {
     crate::trace("selection-finished");
     let outcome = outcome(&open);
     crate::trace("crop-finished");
+    // Restore arrow while background cursor control is still granted, then revoke it so the
+    // inactive tray cannot affect another app's cursor after the capture closes.
     NSCursor::arrowCursor().set();
+    set_background_cursor(false);
     let r = open.sel.rect();
     // Where the editor or save dialog opens: the selection's bottom-right corner.
     let anchor = (
