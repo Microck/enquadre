@@ -305,10 +305,10 @@ impl Shape {
         }
     }
 
-    /// Moves handle `index` (from [`Shape::handles`]) to `p`, keeping a box's opposite corner fixed.
-    /// Image layers keep their aspect ratio, so a picture never stretches, and stay within
-    /// [`LAYER_MAX`] times `orient.size()` (the oriented image's width and height).
-    pub fn drag_handle(&mut self, index: usize, fixed: Pt, p: Pt, orient: Orient) {
+    /// Moves handle `index` (from [`Shape::handles`]) from its drag-start corner `from` to `p`,
+    /// keeping a box's opposite corner `fixed`. Image layers keep their bitmap aspect ratio, so a
+    /// picture never stretches, and stay within [`LAYER_MAX`] times `orient.size()`.
+    pub fn drag_handle(&mut self, index: usize, fixed: Pt, from: Pt, p: Pt, orient: Orient) {
         match &mut self.kind {
             Kind::Arrow(a, b) => *(if index == 0 { a } else { b }) = p,
             Kind::Rectangle(r) | Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) => {
@@ -317,16 +317,24 @@ impl Shape {
             Kind::Image(r, layer) => {
                 // Derive the ratio from the source bitmap (swapped on odd quarter turns) so
                 // whole-pixel snapping on commit cannot drift the aspect ratio across resizes.
-                // The corner follows whichever axis the pointer pulls further; the 4 px floor
-                // keeps the ratio from collapsing at zero size, and the cap comes last so neither
-                // side can pass LAYER_MAX times the image.
+                // Scale relative to the grabbed corner's starting box so a dimension clamped to
+                // 1 px on commit cannot cause a jump on the next drag; the 4 px floor keeps the
+                // ratio from collapsing at zero size, and the cap comes last so neither side can
+                // pass LAYER_MAX times the image.
                 let (lw, lh) = layer.0.dimensions();
                 let (lw, lh) = if orient.turns % 2 == 1 { (lh, lw) } else { (lw, lh) };
                 let aspect = lw.max(1) as f32 / lh.max(1) as f32;
                 let image = orient.size();
                 let (dx, dy) = (p.x - fixed.x, p.y - fixed.y);
+                let (start_w, start_h) = ((from.x - fixed.x).abs(), (from.y - fixed.y).abs());
+                let raw_w = if start_w > 0. && start_h > 0. {
+                    let base_w = start_w.min(start_h * aspect);
+                    base_w * (dx.abs() / start_w).max(dy.abs() / start_h)
+                } else {
+                    dx.abs().max(dy.abs() * aspect)
+                };
                 let widest = (LAYER_MAX * image.0).min(LAYER_MAX * image.1 * aspect);
-                let w = dx.abs().max(dy.abs() * aspect).max(4.).min(widest);
+                let w = raw_w.max(4.).min(widest);
                 let h = w / aspect;
                 *r = Rect::spanning(fixed, pt(fixed.x + w.copysign(dx), fixed.y + h.copysign(dy)));
             }
@@ -984,7 +992,7 @@ mod tests {
         let red = image::Rgba([255, 0, 0, 255]);
         let index = editor.add_layer(RgbaImage::from_pixel(6, 6, red), pt(30., 20.)).unwrap();
         let mut shape = editor.oriented(index);
-        shape.drag_handle(2, pt(27., 17.), pt(39., 29.), editor.orient());
+        shape.drag_handle(2, pt(27., 17.), pt(33., 23.), pt(39., 29.), editor.orient());
         editor.set_oriented(index, &shape);
         editor.commit_placement(index).unwrap();
         let expanded = editor.render(false);
@@ -1025,11 +1033,12 @@ mod tests {
             size: 0.,
         };
         let orient = Orient { turns: 0, flip: false, width: 1000., height: 1000. };
-        let fixed = shape.handles()[0];
-        shape.drag_handle(2, fixed, pt(100., 30.), orient);
+        let handles = shape.handles();
+        let (fixed, from) = (handles[0], handles[2]);
+        shape.drag_handle(2, fixed, from, pt(100., 30.), orient);
         assert_eq!(shape.rect(), Some(Rect { x: 0., y: 0., w: 100., h: 50. }));
         // Pulled up and left past the anchor, the box flips over it at the same ratio.
-        shape.drag_handle(2, fixed, pt(-10., -60.), orient);
+        shape.drag_handle(2, fixed, from, pt(-10., -60.), orient);
         assert_eq!(shape.rect(), Some(Rect { x: -120., y: -60., w: 120., h: 60. }));
     }
 
@@ -1043,15 +1052,15 @@ mod tests {
         let r = shape.rect().unwrap();
         assert!(r.w <= 1000. && r.h <= 1000., "a new layer fits the image: {r:?}");
         let aspect = r.w / r.h;
-        let fixed = shape.handles()[0];
-        shape.drag_handle(2, fixed, pt(fixed.x + 1000., fixed.y + 10.), orient);
+        let handles = shape.handles();
+        shape.drag_handle(2, handles[0], handles[2], pt(handles[0].x + 1000., handles[0].y + 10.), orient);
         let r = shape.rect().unwrap();
         assert!((r.h - LAYER_MAX * 1000.).abs() < 0.01, "held at twice the image: {r:?}");
         assert!((r.w / r.h - aspect).abs() < 1e-6, "the ratio holds: {r:?}");
         // A wide picture is held by the width the same way.
         let pixels = Layer(Arc::new(RgbaImage::new(40, 20)));
         let mut shape = Shape { crop_with_source: false, kind: Kind::Image(Rect { x: 0., y: 0., w: 40., h: 20. }, pixels), color: [0; 3], size: 0. };
-        shape.drag_handle(2, pt(0., 0.), pt(1e6, 1e6), orient);
+        shape.drag_handle(2, pt(0., 0.), pt(40., 20.), pt(1e6, 1e6), orient);
         assert_eq!(shape.rect(), Some(Rect { x: 0., y: 0., w: 2000., h: 1000. }));
     }
 
@@ -1092,9 +1101,10 @@ mod tests {
             size: 4.,
         };
         let orient = Orient { turns: 0, flip: false, width: 1000., height: 1000. };
-        let fixed = shape.handles()[2];
-        shape.drag_handle(0, fixed, pt(110., 110.), orient);
-        shape.drag_handle(0, fixed, pt(140., 140.), orient);
+        let handles = shape.handles();
+        let (from, fixed) = (handles[0], handles[2]);
+        shape.drag_handle(0, fixed, from, pt(110., 110.), orient);
+        shape.drag_handle(0, fixed, from, pt(140., 140.), orient);
         assert_eq!(shape.rect(), Some(Rect::spanning(fixed, pt(140., 140.))));
     }
 
@@ -1150,15 +1160,21 @@ mod tests {
         };
         assert!(!arrow.hit(pt(130., 10.), 6.));
         assert!(!arrow.hit(pt(195., 60.), 6.));
-        // Zero-length arrows remain finite and hit only within the endpoint reach.
-        let degenerate = Shape {
-            crop_with_source: false,
-            kind: Kind::Arrow(pt(50., 50.), pt(50., 50.)),
-            color: [255, 0, 255],
-            size: 4.,
-        };
-        assert!(degenerate.hit(pt(50., 50.), 0.));
-        assert!(!degenerate.hit(pt(70., 50.), 0.));
+        // Zero-length and f32-collapsed arrows hit only near their endpoints, never distant collinear points.
+        for (a, b) in [
+            (pt(50., 50.), pt(50., 50.)),
+            (pt(999.99994, 999.99994), pt(1000., 1000.)),
+        ] {
+            let degenerate = Shape {
+                crop_with_source: false,
+                kind: Kind::Arrow(a, b),
+                color: [255, 0, 255],
+                size: 4.,
+            };
+            assert!(degenerate.hit(b, 0.));
+            assert!(!degenerate.hit(pt(b.x + 100., b.y + 100.), 6.));
+            assert!(!degenerate.hit(pt(b.x - 100., b.y - 100.), 6.));
+        }
     }
 
     #[test]
@@ -1186,9 +1202,10 @@ mod tests {
 
         // Fractional resize commits to whole pixels without drifting aspect ratio on later resizes.
         let mut shape = editor.oriented(index);
-        let fixed = shape.handles()[0];
+        let handles = shape.handles();
+        let (fixed, from) = (handles[0], handles[2]);
         let orient = editor.orient();
-        shape.drag_handle(2, fixed, pt(fixed.x + 5., fixed.y + 6.5), orient);
+        shape.drag_handle(2, fixed, from, pt(fixed.x + 5., fixed.y + 6.5), orient);
         editor.set_oriented(index, &shape);
         editor.commit_placement(index).unwrap();
         let before_second_flip = editor.render(false);
@@ -1199,10 +1216,32 @@ mod tests {
 
         // Rotating 90° swapped the 24x20 layer to 20x24; resizing back up restores 20:24 exactly.
         let mut shape = editor.oriented(index);
-        let fixed = shape.handles()[0];
+        let handles = shape.handles();
+        let (fixed, from) = (handles[0], handles[2]);
         let orient = editor.orient();
-        shape.drag_handle(2, fixed, pt(fixed.x + 40., fixed.y + 10.), orient);
+        shape.drag_handle(2, fixed, from, pt(fixed.x + 40., fixed.y + 10.), orient);
         let r = shape.rect().unwrap();
         assert!((r.w - 40.).abs() < 1e-4 && (r.h - 48.).abs() < 1e-4, "{r:?}");
+
+        // A 1000x1 strip resized to 100x0.1 commits as 100x1; a 1 px drag must not jump to 1000.
+        let mut wide = Editor::new(RgbaImage::new(1000, 1000));
+        let strip = wide.add_layer(RgbaImage::new(1000, 1), pt(500., 500.)).unwrap();
+        let mut shape = wide.oriented(strip);
+        let handles = shape.handles();
+        shape.drag_handle(2, handles[0], handles[2], pt(handles[0].x + 100., handles[0].y), wide.orient());
+        wide.set_oriented(strip, &shape);
+        wide.commit_placement(strip).unwrap();
+        let committed = wide.oriented(strip).rect().unwrap();
+        assert_eq!((committed.w, committed.h), (100., 1.));
+
+        let mut shape = wide.oriented(strip);
+        let handles = shape.handles();
+        let (fixed, from) = (handles[0], handles[2]);
+        shape.drag_handle(2, fixed, from, pt(from.x + 1., from.y), wide.orient());
+        let first = shape.rect().unwrap();
+        shape.drag_handle(2, fixed, from, pt(from.x + 2., from.y), wide.orient());
+        let second = shape.rect().unwrap();
+        assert!((first.w - 101.).abs() < 1e-3 && (first.h - 0.101).abs() < 1e-4, "{first:?}");
+        assert!((second.w - 102.).abs() < 1e-3 && (second.h - 0.102).abs() < 1e-4, "{second:?}");
     }
 }

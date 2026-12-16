@@ -451,7 +451,11 @@ pub(crate) fn hit_arrow_head(p: Pt, from: Pt, to: Pt, width: f32, tolerance: f32
         return false;
     }
     let (_, corners) = arrow_head_corners(from, to, width, 1.);
-    if in_triangle(p, corners) {
+    let [a, b, c] = corners;
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let head_box = Rect::spanning(a, b).union(Rect::spanning(a, c));
+    // Degenerate f32 triangles have zero signed area, where in_triangle accepts the whole line.
+    if area != 0. && head_box.contains(p, 0.) && in_triangle(p, corners) {
         return true;
     }
     let reach = arrow_head_edge(width, 1.) + tolerance;

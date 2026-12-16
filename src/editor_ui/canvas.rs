@@ -65,7 +65,7 @@ impl Drag {
         Some(match self {
             Drag::None | Drag::Sample => return None,
             Drag::Move(..) | Drag::CropMove(_) => CursorStyle::ClosedHand,
-            Drag::Handle(_, _, _, cursor) | Drag::CropCorner { cursor, .. } => cursor,
+            Drag::Handle(_, _, _, _, cursor) | Drag::CropCorner { cursor, .. } => cursor,
             Drag::Slider(Probe::Shade) | Drag::Create(_) => CursorStyle::Crosshair,
             Drag::Slider(_) | Drag::CropEdge(CropEdge::Vertical { .. }) => CursorStyle::ResizeLeftRight,
             Drag::CropEdge(CropEdge::Horizontal { .. }) => CursorStyle::ResizeUpDown,
@@ -196,7 +196,7 @@ impl EditorView {
         let h = handles.iter().position(|c| (c.x - p.x).abs() <= reach && (c.y - p.y).abs() <= reach)?;
         let fixed = handles[(h + handles.len() / 2) % handles.len()];
         let cursor = if handles.len() == 2 { CursorStyle::Crosshair } else { diagonal(h) };
-        Some(Drag::Handle(index, h, fixed, cursor))
+        Some(Drag::Handle(index, h, fixed, handles[h], cursor))
     }
 
     pub(super) fn stage_cursor(&self, pos: Point<Pixels>, bounds: Bounds<Pixels>) -> CursorStyle {
@@ -366,9 +366,9 @@ impl EditorView {
                 self.model.set_oriented(index, &shape);
                 self.drag = Drag::Move(index, p);
             }
-            Drag::Handle(index, handle, fixed, _) => {
+            Drag::Handle(index, handle, fixed, from, _) => {
                 let mut shape = self.model.oriented(index);
-                shape.drag_handle(handle, fixed, p, self.model.orient());
+                shape.drag_handle(handle, fixed, from, p, self.model.orient());
                 self.model.set_oriented(index, &shape);
             }
             Drag::CropEdge(edge) => self.model.set_crop(edge.resize(p, ASPECTS[self.aspect].1)),
