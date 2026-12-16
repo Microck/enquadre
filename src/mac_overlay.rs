@@ -708,7 +708,11 @@ impl Open {
     }
 
     fn cursor_at(&self, p: CGPoint) -> OverlayCursor {
-        if self.on_bar(p) { OverlayCursor::Arrow } else { OverlayCursor::Crosshair }
+        if !panel_contains(self.size, p) || self.on_bar(p) {
+            OverlayCursor::Arrow
+        } else {
+            OverlayCursor::Crosshair
+        }
     }
 
     fn apply_cursor_at(&mut self, p: CGPoint) {
@@ -832,6 +836,12 @@ impl Open {
     }
 }
 
+/// Whether a view-local AppKit point (bottom-left origin) lies on the capture panel.
+/// AppKit maps the top edge of a display (CoreGraphics y = 0) to y = size.1, so y == size.1 is inside.
+fn panel_contains(size: (f64, f64), point: CGPoint) -> bool {
+    point.x >= 0. && point.x < size.0 && point.y >= 0. && point.y <= size.1
+}
+
 fn bar_contains(origin: (i32, i32), size: (i32, i32), point: (i32, i32)) -> bool {
     point.0 >= origin.0
         && point.0 < origin.0 + size.0
@@ -918,6 +928,17 @@ fn command_shortcuts_follow_the_keyboard_layout() {
 #[test]
 fn background_cursor_symbols_resolve() {
     assert!(background_cursor_api().is_some());
+}
+
+#[test]
+fn panel_contains_excludes_off_panel_points() {
+    let size = (1440., 900.);
+    assert!(panel_contains(size, CGPoint::new(0., 0.)));
+    assert!(panel_contains(size, CGPoint::new(1439.5, 900.)));
+    assert!(!panel_contains(size, CGPoint::new(-1., 400.)));
+    assert!(!panel_contains(size, CGPoint::new(1440., 400.)));
+    assert!(!panel_contains(size, CGPoint::new(400., -1.)));
+    assert!(!panel_contains(size, CGPoint::new(400., 901.)));
 }
 
 #[test]
