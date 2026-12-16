@@ -368,16 +368,52 @@ jobs:
             echo "BLACKSMITH_DISPATCH_TOKEN is not configured; skipping org Blacksmith x64 dispatch."
             exit 0
           fi
-          run_id=$(gh api "repos/$RUNNER_REPO/actions/workflows/qualify-ci.yml/dispatches" \
-            -f ref=main -F return_run_details=true \
-            -f "inputs[source_repo]=$SOURCE_REPO" \
-            -f "inputs[source_run_id]=$SOURCE_RUN_ID" \
-            -f "inputs[commit]=$COMMIT_SHA" \
-            -f "inputs[version]=$VERSION" \
-            --jq '.workflow_run_id')
-          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::Missing Blacksmith run ID"; exit 1; }
-          echo "Watching Blacksmith Enquadre-only run: https://github.com/$RUNNER_REPO/actions/runs/$run_id"
-          gh run watch "$run_id" -R "$RUNNER_REPO" --exit-status
+          max_attempts=3
+          succeeded=0
+          for attempt in $(seq 1 "$max_attempts"); do
+            run_id=$(gh api "repos/$RUNNER_REPO/actions/workflows/qualify-ci.yml/dispatches" \
+              -f ref=main -F return_run_details=true \
+              -f "inputs[source_repo]=$SOURCE_REPO" \
+              -f "inputs[source_run_id]=$SOURCE_RUN_ID" \
+              -f "inputs[commit]=$COMMIT_SHA" \
+              -f "inputs[version]=$VERSION" \
+              --jq '.workflow_run_id')
+            [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::Missing Blacksmith run ID"; exit 1; }
+            echo "Watching Blacksmith Enquadre-only run (attempt $attempt/$max_attempts): https://github.com/$RUNNER_REPO/actions/runs/$run_id"
+            # return_run_details=true can return the run ID ~0.5s before GET /actions/runs/$run_id
+            # stops returning 404 on GitHub's read replicas.
+            for _ in $(seq 1 10); do
+              if gh api "repos/$RUNNER_REPO/actions/runs/$run_id" >/dev/null 2>&1; then
+                break
+              fi
+              sleep 2
+            done
+            if gh run watch "$run_id" -R "$RUNNER_REPO" --exit-status; then
+              succeeded=1
+              break
+            fi
+            # Only retry when the run completed with conclusion "failure" solely because
+            # Blacksmith landed on a non-baseline host CPU in the fast preflight step.
+            run_failed=$(gh api "repos/$RUNNER_REPO/actions/runs/$run_id" \
+              --jq '.status == "completed" and .conclusion == "failure"' \
+              2>/dev/null || echo false)
+            is_cpu_mismatch=false
+            if [[ "$run_failed" == "true" ]]; then
+              is_cpu_mismatch=$(gh api "repos/$RUNNER_REPO/actions/runs/$run_id/jobs" \
+                --jq '(.jobs | length > 0 and all(.status == "completed" and (.conclusion == "failure" or .conclusion == "success")) and any(.conclusion == "failure")) and ([.jobs[] | select(.conclusion == "failure") | [.steps[]? | select(.conclusion == "failure") | .name] | length > 0 and all(. == "Require baseline CPU before qualification")] | all)' \
+                2>/dev/null || echo false)
+            fi
+            if [[ "$is_cpu_mismatch" == "true" ]]; then
+              if (( attempt < max_attempts )); then
+                echo "::warning::Blacksmith run $run_id failed baseline CPU preflight (attempt $attempt/$max_attempts); retrying in 10s."
+                sleep 10
+                continue
+              fi
+              echo "::error::Blacksmith run $run_id failed baseline CPU preflight after $max_attempts attempts."
+            fi
+            exit 1
+          done
+          [[ "$succeeded" -eq 1 ]] || exit 1
           mkdir -p receipts-x64
           gh run download "$run_id" -R "$RUNNER_REPO" -n bench-receipt-windows-x64 -D receipts-x64
           python3 bench/vm-ci/summarize.py \
