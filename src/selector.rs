@@ -208,6 +208,15 @@ impl Selector {
         self.end = self.clamp((p.0 + self.resize_offset.0, p.1 + self.resize_offset.1));
     }
 
+    /// Moves the active selection by the delta from `anchor` to `p`, keeping it on screen.
+    fn shift_from(&mut self, anchor: (i32, i32), p: (i32, i32)) {
+        let r = self.rect();
+        let dx = (p.0 - anchor.0).clamp(-r[0], self.size.0 - r[2]);
+        let dy = (p.1 - anchor.1).clamp(-r[1], self.size.1 - r[3]);
+        self.start = (self.start.0 + dx, self.start.1 + dy);
+        self.end = (self.end.0 + dx, self.end.1 + dy);
+    }
+
     /// Left button down at `p`; `button` is the action button under it, if the bar shows.
     pub fn pointer_down(&mut self, p: (i32, i32), button: Option<usize>) -> Response {
         if self.right_pressed {
@@ -225,6 +234,7 @@ impl Selector {
         let p = self.clamp(p);
         (self.start, self.end, self.cursor, self.press) = (p, p, p, p);
         self.pressed = None;
+        self.space = None;
         self.resize_offset = (0, 0);
         self.dragging = true;
         self.focus = None;
@@ -249,12 +259,7 @@ impl Selector {
         if self.dragging {
             match self.space {
                 Some(anchor) => {
-                    // Move the whole selection, but keep it on the screen.
-                    let r = self.rect();
-                    let dx = (p.0 - anchor.0).clamp(-r[0], self.size.0 - r[2]);
-                    let dy = (p.1 - anchor.1).clamp(-r[1], self.size.1 - r[3]);
-                    self.start = (self.start.0 + dx, self.start.1 + dy);
-                    self.end = (self.end.0 + dx, self.end.1 + dy);
+                    self.shift_from(anchor, p);
                     self.space = Some(p);
                 }
                 None => self.resize_to(p),
@@ -282,8 +287,10 @@ impl Selector {
             return Response::Ignored;
         }
         let p = self.clamp(p);
-        if self.space.take().is_none() {
-            self.resize_to(p);
+        self.cursor = p;
+        match self.space.take() {
+            Some(anchor) => self.shift_from(anchor, p),
+            None => self.resize_to(p),
         }
         let moved = (self.press.0 - p.0).abs().max((self.press.1 - p.1).abs());
         let region = self.rect();
@@ -564,6 +571,31 @@ mod tests {
         s.space_up();
         s.pointer_up((90, 35), None);
         assert_eq!(s.rect(), [80, 10, 90, 35]);
+    }
+
+    #[test]
+    fn space_drag_applies_final_pointer_position_on_release() {
+        for (release, expected) in [
+            ((80, 90), [30, 40, 80, 90]),
+            ((400, 10), [270, 0, 320, 50]),
+        ] {
+            let mut direct = Selector::with((320, 200), Vec::new(), None, 3, false, false);
+            direct.instant = true;
+            direct.pointer_down((50, 50), None);
+            direct.pointer_move((100, 100), None);
+            direct.key(Key::Space, Mods::default());
+            assert_eq!(direct.pointer_up(release, None), Response::Quick);
+            assert_eq!(direct.rect(), expected);
+
+            let mut with_motion = Selector::with((320, 200), Vec::new(), None, 3, false, false);
+            with_motion.instant = true;
+            with_motion.pointer_down((50, 50), None);
+            with_motion.pointer_move((100, 100), None);
+            with_motion.key(Key::Space, Mods::default());
+            with_motion.pointer_move(release, None);
+            assert_eq!(with_motion.pointer_up(release, None), Response::Quick);
+            assert_eq!(direct.rect(), with_motion.rect());
+        }
     }
 
     #[test]

@@ -368,7 +368,7 @@ impl EditorView {
             }
             Drag::Handle(index, handle, fixed, _) => {
                 let mut shape = self.model.oriented(index);
-                shape.drag_handle(handle, fixed, p, self.model.orient().size());
+                shape.drag_handle(handle, fixed, p, self.model.orient());
                 self.model.set_oriented(index, &shape);
             }
             Drag::CropEdge(edge) => self.model.set_crop(edge.resize(p, ASPECTS[self.aspect].1)),
