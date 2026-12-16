@@ -400,7 +400,7 @@ jobs:
             is_cpu_mismatch=false
             if [[ "$run_failed" == "true" ]]; then
               is_cpu_mismatch=$(gh api "repos/$RUNNER_REPO/actions/runs/$run_id/jobs" \
-                --jq '(.jobs | length > 0 and all(.status == "completed" and (.conclusion == "failure" or .conclusion == "success")) and any(.conclusion == "failure")) and ([.jobs[].steps[]? | select(.conclusion == "failure") | .name] | length > 0 and all(. == "Require baseline CPU before qualification"))' \
+                --jq '(.jobs | length > 0 and all(.status == "completed" and (.conclusion == "failure" or .conclusion == "success")) and any(.conclusion == "failure")) and ([.jobs[] | select(.conclusion == "failure") | [.steps[]? | select(.conclusion == "failure") | .name] | length > 0 and all(. == "Require baseline CPU before qualification")] | all)' \
                 2>/dev/null || echo false)
             fi
             if [[ "$is_cpu_mismatch" == "true" ]]; then
