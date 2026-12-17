@@ -1,5 +1,12 @@
 # Changelog
 
+### 0.1.21
+
+- On macOS, the capture overlay keeps the crosshair cursor when started from a background shortcut and restores the normal pointer outside the capture panel.
+- Clicking the painted wing of an arrow in the editor now selects it, not just the shaft.
+- Pasted image layers stay aligned when you flip or rotate the canvas after dragging or resizing them at high zoom.
+- Repositioning a capture selection with Space now applies the final pointer position on mouse release, even without an extra move event.
+
 ### 0.1.20
 
 - On Windows, the editor opens faster when you open an image file or choose Edit right after a capture.
