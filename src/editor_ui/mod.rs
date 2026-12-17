@@ -562,7 +562,7 @@ enum Drag {
     /// Drawing a new shape (the last one in the document).
     Create(Pt),
     Move(usize, Pt),
-    Handle(usize, usize, Pt, CursorStyle),
+    Handle(usize, usize, Pt, Pt, CursorStyle),
     /// Crop: the fixed corner while resizing or drawing.
     CropCorner { fixed: Pt, offset: Pt, cursor: CursorStyle },
     CropEdge(canvas::CropEdge),

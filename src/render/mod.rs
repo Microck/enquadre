@@ -435,10 +435,31 @@ fn arrow(mask: &mut Mask, from: Pt, to: Pt, width: f32, scale: f32) {
     let head_box = Rect::spanning(corners[0], corners[1]).union(Rect::spanning(corners[0], corners[2]));
     mask.fill(head_box, None, |p| in_triangle(p, corners));
     // Rounded tips: edit.here strokes the head at a third of the width.
-    let edge = (width / 6.).max(0.5 * scale);
+    let edge = arrow_head_edge(width, scale);
     for i in 0..3 {
         mask.capsule(corners[i], corners[(i + 1) % 3], edge);
     }
+}
+
+fn arrow_head_edge(width: f32, scale: f32) -> f32 {
+    (width / 6.).max(0.5 * scale)
+}
+
+/// Whether `p` touches the painted arrowhead triangle or its rounded border, within `tolerance`.
+pub(crate) fn hit_arrow_head(p: Pt, from: Pt, to: Pt, width: f32, tolerance: f32) -> bool {
+    if (to.x - from.x).hypot(to.y - from.y) == 0. {
+        return false;
+    }
+    let (_, corners) = arrow_head_corners(from, to, width, 1.);
+    let [a, b, c] = corners;
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let head_box = Rect::spanning(a, b).union(Rect::spanning(a, c));
+    // Degenerate f32 triangles have zero signed area, where in_triangle accepts the whole line.
+    if area != 0. && head_box.contains(p, 0.) && in_triangle(p, corners) {
+        return true;
+    }
+    let reach = arrow_head_edge(width, 1.) + tolerance;
+    (0..3).any(|i| crate::edit::distance(p, corners[i], corners[(i + 1) % 3]) <= reach)
 }
 
 /// The head's length along the arrow and its corners (tip first) for an arrow of
