@@ -262,6 +262,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
           <span className="footer-links">
             <Link href="/colophon/">Colophon</Link>
             <a href="/docs/">Documentation</a>
+            <a href="/docs/code-signing/">Code signing policy</a>
             <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
               GitHub
             </a>
