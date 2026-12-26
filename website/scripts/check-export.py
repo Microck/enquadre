@@ -57,8 +57,8 @@ def main():
         raise SystemExit("empty search index")
 
     docs = {path: Document(path) for path in OUT.rglob("*.html")}
-    benchmarks = SITE / "lib/site/benchmark-results.json"
-    latest = "v" + json.loads(benchmarks.read_text(encoding="utf-8"))["version"]
+    release_file = SITE / "lib/site/latest-release.json"
+    latest = "v" + json.loads(release_file.read_text(encoding="utf-8"))["version"]
     if latest not in docs[OUT / "changelog/index.html"].anchors:
         raise SystemExit(f"changelog is missing {latest}")
 

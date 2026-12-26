@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": "0.1.17",
-  "release_commit": "a9cd8efde91e29cc62bea6909f4c3a5bdc893c89",
-  "source_tree": "998a22126570759b518c6188b9fd8d0e568718c0",
+  "version": "0.1.21",
+  "release_commit": "80570383b413cb2aa64279fd89231e3395d7ae7c",
+  "source_tree": "f12a7defc9cb1258a4dc2aba4d302c22edbbb06a",
   "platforms": {
     "macos": {
-      "source_commit": "2372e7a7b1ead61cb0e19d4ebf0ffa369b418371",
+      "source_commit": "80570383b413cb2aa64279fd89231e3395d7ae7c",
       "environment": {
         "os": [
           "Darwin",
@@ -20,21 +20,21 @@
         ]
       },
       "metrics": {
-        "first_ms": 57.4,
-        "warm_ms": 40.75,
-        "idle_mib": 15.9,
-        "editor_ms": 56.2,
-        "editing_mib": 56.4,
-        "after_close_mib": 16.9,
-        "download_bytes": 2157381,
-        "installed_bytes": 4262719,
-        "first_editor_ms": 59.6
+        "first_ms": 51.8,
+        "warm_ms": 41.15,
+        "idle_mib": 14.9,
+        "editor_ms": 69.85,
+        "editing_mib": 56.7,
+        "after_close_mib": 17.0,
+        "download_bytes": 2176597,
+        "installed_bytes": 4296143,
+        "first_editor_ms": 73.9
       },
       "competitor_versions": {
         "Shottr": "1.10.0b",
         "CleanShot X": "5.0.4"
       },
-      "comparison_id": "b7955b7f8a4a6d4eea99c73a2ff7a620fc0afbb3bb262c9353832ae8e0d0d230",
+      "comparison_id": "ba05c3dedae48575997986f98dc89c2f0f5b3190891ce921dc035b967a50e32c",
       "competitors": {
         "Shottr": {
           "first_ms": 109.0,
@@ -61,11 +61,11 @@
       }
     },
     "linux": {
-      "source_commit": "2372e7a7b1ead61cb0e19d4ebf0ffa369b418371",
+      "source_commit": "80570383b413cb2aa64279fd89231e3395d7ae7c",
       "environment": {
         "os": [
           "Linux",
-          "enquadre-linux",
+          "bench-linux-20261217-120022-1228",
           "6.12.118+deb13-arm64",
           "#1 SMP Debian 6.12.118-1 (2026-11-20)",
           "aarch64"
@@ -77,15 +77,15 @@
         ]
       },
       "metrics": {
-        "first_ms": 55.0,
-        "warm_ms": 44.35,
+        "first_ms": 46.1,
+        "warm_ms": 50.95,
         "idle_mib": 6.2,
-        "editor_ms": 5.9,
-        "editing_mib": 16.3,
-        "after_close_mib": 7.3,
-        "download_bytes": 3821588,
-        "installed_bytes": 10801161,
-        "first_editor_ms": 5.5
+        "editor_ms": 5.7,
+        "editing_mib": 17.7,
+        "after_close_mib": 8.4,
+        "download_bytes": 3840948,
+        "installed_bytes": 10866897,
+        "first_editor_ms": 5.8
       },
       "competitor_versions": {
         "Flameshot": "12.1.0+ds-2",
@@ -93,7 +93,7 @@
         "Spectacle": "4:6.3.5-2",
         "Shutter": "0.99.6-2"
       },
-      "comparison_id": "53ea2bb05d0e5d17f17acc406a6e4e553f30f9dbeafb6a17def7b2a01d7eed2c",
+      "comparison_id": "8e4f5c94338def51162c60a42600e4b177631e959b644d2e89ff817720e69d5e",
       "competitors": {
         "Flameshot": {
           "first_ms": 194.9,
@@ -136,7 +136,7 @@
       }
     },
     "windows": {
-      "source_commit": "2372e7a7b1ead61cb0e19d4ebf0ffa369b418371",
+      "source_commit": "80570383b413cb2aa64279fd89231e3395d7ae7c",
       "environment": {
         "os": {
           "Caption": "Microsoft Windows Server 2025 Standard Evaluation",
@@ -151,12 +151,12 @@
         "display": [
           "dpi\t\\\\.\\DISPLAY2\t96\t96",
           "monitor\t\\\\.\\DISPLAY2\t1\t0,0,1920,1080\t1920x1080\t0\t60",
-          "path\t\\\\.\\DISPLAY2\tVDD by MTT\t\\\\?\\DISPLAY#MTT1337#1&28a6823a&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}\t00000000:00059b04/0\t00000000:00059b04/256\t0,0\t1920x1080\t1\t60/1\t1920x1080\t60/1",
+          "path\t\\\\.\\DISPLAY2\tVDD by MTT\t\\\\?\\DISPLAY#MTT1337#1&28a6823a&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}\t00000000:0005ad98/0\t00000000:0005ad98/256\t0,0\t1920x1080\t1\t60/1\t1920x1080\t60/1",
           "mode-matches\t1",
           "monitor-pin\t\\\\.\\DISPLAY2\t\\\\?\\DISPLAY#MTT1337#1&28a6823a&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}\t1\t9436\t1337\t0",
-          "dxgi\t00000000:00004b98\t0\t\\\\.\\DISPLAY2\t1\t0,0,1920,1080\t1\tMicrosoft Basic Render Driver",
-          "adapter\t00000000:00004b98\t1414\t008c\t00000000\t0\t2\tMicrosoft Basic Render Driver",
-          "selected-output\t\\\\.\\DISPLAY2\t00000000:00004b98\t0\t0,0,1920,1080\t1"
+          "dxgi\t00000000:00004b5f\t0\t\\\\.\\DISPLAY2\t1\t0,0,1920,1080\t1\tMicrosoft Basic Render Driver",
+          "adapter\t00000000:00004b5f\t1414\t008c\t00000000\t0\t2\tMicrosoft Basic Render Driver",
+          "selected-output\t\\\\.\\DISPLAY2\t00000000:00004b5f\t0\t0,0,1920,1080\t1"
         ],
         "desktop": "Default console with existing owner apps preserved",
         "gpu": {
@@ -175,14 +175,14 @@
             "os_revision": 33296
           },
           "runner": {
-            "RUNNER_NAME": "blacksmith-4vcpu-windows-2025-jhk2nq5wxxtr2ipx",
+            "RUNNER_NAME": "blacksmith-4vcpu-windows-2025-yfwhjqyy7kx7wxdn",
             "RUNNER_OS": "Windows",
             "RUNNER_ARCH": "X64",
             "RUNNER_ENVIRONMENT": "self-hosted",
-            "GITHUB_RUN_ID": "48657766752",
+            "GITHUB_RUN_ID": "50050987311",
             "GITHUB_RUN_ATTEMPT": "1",
             "GITHUB_JOB": "qualify-enquadre",
-            "GITHUB_SHA": "46d0adcb0ea55bfd79fee150333f0fe950d60594",
+            "GITHUB_SHA": "60cb6459d5ab0434513ebf5f5435c0b58a8cbec4",
             "GITHUB_WORKFLOW": "Enquadre-only CI qualification (Windows x64)",
             "GITHUB_REPOSITORY": "micr-dev/enquadre-blacksmith-probe"
           }
@@ -194,14 +194,14 @@
         ]
       },
       "metrics": {
-        "first_ms": 52.9,
-        "warm_ms": 47.2,
+        "first_ms": 11.3,
+        "warm_ms": 7.05,
         "idle_mib": 1.359,
-        "editor_ms": 34.6,
+        "editor_ms": 35.95,
         "editing_mib": 10.3,
         "after_close_mib": 1.6,
-        "download_bytes": 1958686,
-        "installed_bytes": 4157761
+        "download_bytes": 1980646,
+        "installed_bytes": 4211521
       },
       "competitor_versions": {
         "ShareX": "22.5.0",

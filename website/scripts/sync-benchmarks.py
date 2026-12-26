@@ -21,7 +21,7 @@ def api(path, *args):
     return subprocess.check_output(["gh", "api", path, *args])
 
 
-def benchmarks(repo, release, latest_id):
+def benchmarks(repo, release):
     asset = next((a for a in release["assets"] if a["name"] == "benchmark-results.json"), None)
     if not asset:
         return None
@@ -35,8 +35,8 @@ def benchmarks(repo, release, latest_id):
             or result["source_tree"] != commit["commit"]["tree"]["sha"]
             or set(result["platforms"]) != PLATFORMS.keys()):
         raise ValueError(f"{tag}: benchmark evidence does not identify this release")
-    if release["id"] == latest_id:
-        Path("lib/site/benchmark-results.json").write_bytes(raw)
+    # Releases arrive oldest first, so the newest measured release is the one left on disk.
+    Path("lib/site/benchmark-results.json").write_bytes(raw)
     return result
 
 
@@ -68,19 +68,25 @@ def main():
     releases = [r for page in pages for r in page if not r["draft"] and not r["prerelease"]]
     history = {}
     previous = None
+    measured = False
     for release in sorted(releases, key=lambda r: r["published_at"]):
         tag = release["tag_name"]
-        current = benchmarks(repo, release, latest["id"])
+        current = benchmarks(repo, release)
         notes = timing_notes(previous, current) if previous and current else []
         history[tag] = {"publishedAt": release["published_at"], "timings": notes}
         if notes:
             history[tag]["previous"] = "v" + previous["version"]
-        if release["id"] == latest["id"] and not current:
-            raise ValueError(f"{tag}: missing qualified benchmarks")
+        measured = measured or current is not None
+        # Timing notes compare consecutive releases only, so a waived release resets the baseline.
         previous = current
 
     if latest["tag_name"] not in history:
         raise ValueError("Latest release missing from published history")
+    if not measured:
+        raise ValueError("No release has qualified benchmarks")
+    # Downloads follow the latest release, even when its benchmarks were waived.
+    Path("lib/site/latest-release.json").write_text(
+        json.dumps({"version": latest["tag_name"].removeprefix("v")}, indent=2) + "\n")
     Path("lib/site/release-history.json").write_text(json.dumps(history, indent=2) + "\n")
     if os.environ.get("GITHUB_ENV"):
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
