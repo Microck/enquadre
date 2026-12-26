@@ -22,6 +22,9 @@ capture() {
   wait "$pid" || { cat "$HOME/trace" >&2; exit 1; }
 }
 
+printf 'region other-monitor 56 48 64 56\n' >> "$HOME/settings.txt"
+capture key r key Escape
+test ! -e "$HOME"/*.png
 capture mousemove 56 48 mousedown 1 mousemove 64 56 mouseup 1
 capture key Escape
 capture key r

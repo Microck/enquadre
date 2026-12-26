@@ -271,6 +271,11 @@ fn update_file<T>(path: &std::path::Path, change: impl FnOnce(&mut Settings) -> 
         Err(e) => return Err(e),
     };
     let answer = change(&mut settings);
+    if let Some((name, _)) = &settings.region
+        && name.contains(['\n', '\r'])
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "monitor name contains a line break"));
+    }
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(format(&settings).as_bytes())?;
     temp.persist(path)?;
@@ -343,7 +348,8 @@ fn parse_region(value: &str) -> Option<(String, [i32; 4])> {
     for coordinate in rect.iter_mut().rev() {
         *coordinate = fields.next()?.parse().ok()?;
     }
-    Some((fields.next()?.to_owned(), rect))
+    let name = fields.next()?;
+    (!name.contains('\r')).then(|| (name.to_owned(), rect))
 }
 
 fn parse_quick(value: &str) -> Quick {
@@ -403,9 +409,7 @@ fn format(settings: &Settings) -> String {
     if let Some(editor) = &settings.editor {
         text += &format!("editor {editor}\n");
     }
-    if let Some((name, r)) = &settings.region
-        && !name.contains(['\n', '\r'])
-    {
+    if let Some((name, r)) = &settings.region {
         text += &format!("region {name} {} {} {} {}\n", r[0], r[1], r[2], r[3]);
     }
     if settings.exports > 0 {
@@ -439,16 +443,23 @@ mod tests {
 
     #[test]
     fn a_malformed_region_does_not_clear_an_unnamed_output() {
-        let saved = parse("region  1 2 3 4\nregion screen 5 6 broken 8\n");
+        let saved = parse("region  1 2 3 4\nregion screen 5 6 broken 8\nregion bad\rname 5 6 7 8\n");
         assert_eq!(saved.region, Some((String::new(), [1, 2, 3, 4])));
     }
 
     #[test]
-    fn monitor_names_cannot_add_settings_lines() {
-        let saved = Settings { region: Some(("screen\nafter echo".into(), [1, 2, 3, 4])), ..Settings::default() };
-        let saved = parse(&format(&saved));
+    fn monitor_names_cannot_add_settings_lines_or_erase_the_last_region() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.txt");
+        let previous = ("screen".to_owned(), [1, 2, 3, 4]);
+        update_file(&path, |s| s.region = Some(previous.clone())).unwrap();
+        for name in ["screen\nafter echo", "screen\r"] {
+            let error = update_file(&path, |s| s.region = Some((name.into(), [5, 6, 7, 8]))).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        }
+        let saved = load_file(&path).unwrap();
         assert_eq!(saved.after, None);
-        assert_eq!(saved.region, None);
+        assert_eq!(saved.region, Some(previous));
     }
 
     #[test]
