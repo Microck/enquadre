@@ -23,6 +23,12 @@ struct Overlay {
 }
 
 impl Overlay {
+    fn new(mut sel: Selector, scale: f32, quick: QuickActions, buttons: Buttons) -> Self {
+        sel.last_pixel_is_edge = true;
+        sel.instant = quick.any();
+        Self { scale, quick, sel, buttons }
+    }
+
     fn key(&mut self, sym: xkeysym::Keysym, event: KeyPressEvent) -> Response {
         let ctrl_only = event.state
             & (KeyButMask::CONTROL | KeyButMask::SHIFT | KeyButMask::MOD1 | KeyButMask::MOD4 | KeyButMask::MOD5)
@@ -254,14 +260,13 @@ pub fn capture(
     let targets_span = crate::debug::span("x11.window_targets");
     let targets = window_targets(&c, root, origin, size)?;
     targets_span.finish_with(|| format!("targets={}", targets.len()));
-    let mut sel = Selector::new(
+    let sel = Selector::new(
         (i32::from(monitor.width), i32::from(monitor.height)),
         targets,
         last_for(&name),
         (3. * scale).round() as i32,
     );
-    sel.instant = quick.any();
-    let overlay = Overlay { scale, quick, sel, buttons: Buttons::saved() };
+    let overlay = Overlay::new(sel, scale, quick, Buttons::saved());
     let anchor = ((origin.0 as f32 / scale) as i32, (origin.1 as f32 / scale) as i32);
     let (outcome, input_time) = select(&buffers, overlay, on_ready, |image, region| on_selection(image, region, anchor))?;
     Ok((outcome, anchor, name, input_time))
@@ -586,6 +591,156 @@ fn select(
 mod tests {
     use super::*;
 
+    fn selector(targets: Vec<Rect>) -> Selector {
+        let sel = Selector::with((320, 240), targets, None, 3, true, false);
+        Overlay::new(sel, 1., QuickActions { copy: false, save: true }, Buttons::Labeled).sel
+    }
+
+    #[test]
+    fn drag_includes_only_the_edges_it_reaches() {
+        for (start, end, expected) in [
+            ((0, 0), (319, 239), [0, 0, 320, 240]),
+            ((319, 239), (10, 20), [10, 20, 320, 240]),
+            ((10, 20), (319, 100), [10, 20, 320, 100]),
+            ((10, 20), (100, 239), [10, 20, 100, 240]),
+            ((10, 20), (318, 238), [10, 20, 318, 238]),
+        ] {
+            let mut s = selector(vec![]);
+            s.pointer_down(start, None);
+            s.pointer_move(end, None);
+            assert_eq!(s.live(), Some(expected));
+            assert_eq!(s.pointer_up(end, None), Response::Quick);
+            assert_eq!(s.rect(), expected);
+        }
+    }
+
+    #[test]
+    fn clicks_at_the_edge_use_the_press_location_and_pointer_distance() {
+        let target = [290, 205, 320, 240];
+        for (start, end, expected) in [
+            ((319, 239), (319, 239), target),
+            ((316, 236), (319, 239), target),
+            ((319, 239), (316, 236), target),
+            ((315, 235), (319, 239), [315, 235, 320, 240]),
+        ] {
+            let mut s = selector(vec![target]);
+            s.pointer_down(start, None);
+            assert_eq!(s.pointer_up(end, None), Response::Quick);
+            assert_eq!(s.rect(), expected);
+        }
+    }
+
+    #[test]
+    fn space_without_motion_keeps_edge_clicks_within_slop() {
+        let target = [290, 205, 320, 240];
+        for (start, end) in [((316, 236), (319, 239)), ((319, 239), (316, 236))] {
+            for release_space in [true, false] {
+                let mut s = selector(vec![target]);
+                s.pointer_down(start, None);
+                s.pointer_move(end, None);
+                s.key(Key::Space, Mods::default());
+                if release_space {
+                    s.space_up();
+                }
+                s.pointer_up(end, None);
+                assert_eq!(s.live(), Some(target));
+            }
+        }
+    }
+
+    #[test]
+    fn clamped_reverse_drag_tracks_one_pixel_of_pointer_motion() {
+        for (release_space, expected) in [(true, [279, 219, 320, 240]), (false, [279, 219, 319, 239])] {
+            let mut s = selector(vec![]);
+            s.pointer_down((70, 40), None);
+            s.pointer_move((30, 20), None);
+            s.key(Key::Space, Mods::default());
+            s.pointer_move((319, 239), None);
+            assert_eq!(s.rect(), [280, 220, 320, 240]);
+            if release_space {
+                s.space_up();
+            }
+            s.pointer_up((318, 238), None);
+            assert_eq!(s.live(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_reverse_drag_one_pixel_wide_survives_release_at_the_edge() {
+        for (corner, edge, expected) in [
+            ((69, 20), (319, 100), [319, 100, 320, 120]),
+            ((30, 39), (110, 239), [110, 239, 150, 240]),
+        ] {
+            let mut s = selector(vec![]);
+            s.pointer_down((70, 40), None);
+            s.pointer_move(corner, None);
+            s.key(Key::Space, Mods::default());
+            s.pointer_move(edge, None);
+            assert_eq!(s.live(), Some(expected));
+            s.space_up();
+            assert_eq!(s.pointer_up(edge, None), Response::Quick);
+            assert_eq!(s.rect(), expected);
+        }
+    }
+
+    #[test]
+    fn a_space_drag_to_the_edge_and_back_returns_to_the_original_region() {
+        let mut s = selector(vec![]);
+        s.pointer_down((10, 10), None);
+        s.pointer_move((30, 30), None);
+        s.key(Key::Space, Mods::default());
+        s.pointer_move((319, 239), None);
+        assert_eq!(s.live(), Some([300, 220, 320, 240]));
+        s.pointer_move((30, 30), None);
+        assert_eq!(s.live(), Some([10, 10, 30, 30]));
+        s.space_up();
+        s.pointer_up((30, 30), None);
+        assert_eq!(s.rect(), [10, 10, 30, 30]);
+    }
+
+    #[test]
+    fn space_moves_the_selection_to_the_edge_without_resizing_it() {
+        let mut s = selector(vec![]);
+        s.pointer_down((10, 10), None);
+        s.pointer_move((30, 30), None);
+        s.key(Key::Space, Mods::default());
+        s.pointer_move((319, 30), None);
+        assert_eq!(s.rect(), [300, 10, 320, 30]);
+        s.space_up();
+        s.pointer_up((319, 30), None);
+        assert_eq!(s.rect(), [300, 10, 320, 30]);
+    }
+
+    #[test]
+    #[ignore = "requires an X server, run under xvfb-run"]
+    fn drag_to_the_last_pixel_reads_the_last_row_and_column() -> Result<(), Error> {
+        let (c, screen) = x11rb::connect(None)?;
+        let root = c.setup().roots[screen].root;
+        let (w, h) = (320u16, 240u16);
+        let pixmap = c.generate_id()?;
+        let gc = c.generate_id()?;
+        c.create_pixmap(32, pixmap, root, w, h)?;
+        c.create_gc(gc, pixmap, &CreateGCAux::new())?;
+        let fill = |color: u32, rect: Rectangle| -> Result<(), Error> {
+            c.change_gc(gc, &ChangeGCAux::new().foreground(color))?;
+            c.poly_fill_rectangle(pixmap, gc, &[rect])?;
+            Ok(())
+        };
+        fill(0x202020, Rectangle { x: 0, y: 0, width: w, height: h })?;
+        fill(0x00ff00, Rectangle { x: 0, y: h as i16 - 1, width: w, height: 1 })?;
+        fill(0xff00ff, Rectangle { x: w as i16 - 1, y: 0, width: 1, height: h })?;
+        let mut sel = selector(vec![]);
+        sel.pointer_down((0, 0), None);
+        sel.pointer_move((w as i32 - 1, h as i32 - 1), None);
+        sel.pointer_up((w as i32 - 1, h as i32 - 1), None);
+        let image = read_pixels(&c, pixmap, sel.rect())?;
+        assert_eq!(image.dimensions(), (w.into(), h.into()));
+        assert_eq!(image.get_pixel(0, h as u32 - 1).0, [0, 255, 0, 255]);
+        assert_eq!(image.get_pixel(w as u32 - 1, 0).0, [255, 0, 255, 255]);
+        assert_eq!(image.get_pixel(w as u32 - 1, h as u32 - 1).0, [255, 0, 255, 255]);
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires an X server, run under xvfb-run"]
     fn reads_only_selected_pixels_from_the_frozen_pixmap() -> Result<(), Error> {
@@ -650,9 +805,8 @@ mod tests {
         send_button(BUTTON_RELEASE_EVENT, 3, 60, 60)?;
         c.flush()?;
 
-        let mut sel = Selector::new((160, 120), vec![[0, 0, 160, 120]], None, 3);
-        sel.instant = true;
-        let overlay = Overlay { scale: 1., quick: QuickActions { copy: true, save: false }, sel, buttons: Buttons::Labeled };
+        let sel = Selector::with((160, 120), vec![[0, 0, 160, 120]], None, 3, true, false);
+        let overlay = Overlay::new(sel, 1., QuickActions { copy: true, save: false }, Buttons::Labeled);
         assert!(matches!(select(&buffers, overlay, || {}, |_, _| {})?.0, Outcome::Cancel));
         Ok(())
     }

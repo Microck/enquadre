@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- On X11, dragging to the right or bottom edge now includes the last column or row of pixels.
 - On macOS, Snap to windows now highlights and selects the window under the pointer even when the Dock is visible.
 
 ### 0.1.21
