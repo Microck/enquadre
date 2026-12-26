@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Copy, X } from 'lucide-react';
 import {
+  BENCHMARK_SOURCE,
   PLATFORM_HEADLINE_STATS,
   VERSION,
   detectVisitorPlatform,
@@ -30,7 +31,7 @@ export function OverviewPlatformHeader() {
             ·
           </span>
           <span>{stat.idle}</span>
-          <span className="stat-muted">{`idle (${stat.label})`}</span>
+          <span className="stat-muted">{`idle (${stat.label}, v${BENCHMARK_SOURCE.version})`}</span>
         </Link>
 
         <div className="stat-cta-group">

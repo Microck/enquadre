@@ -68,6 +68,7 @@ def main():
     releases = [r for page in pages for r in page if not r["draft"] and not r["prerelease"]]
     history = {}
     previous = None
+    measured = False
     for release in sorted(releases, key=lambda r: r["published_at"]):
         tag = release["tag_name"]
         current = benchmarks(repo, release)
@@ -75,11 +76,14 @@ def main():
         history[tag] = {"publishedAt": release["published_at"], "timings": notes}
         if notes:
             history[tag]["previous"] = "v" + previous["version"]
-        # A release with waived benchmarks has no results; compare the next one with the last measured.
-        previous = current or previous
+        measured = measured or current is not None
+        # Timing notes compare consecutive releases only, so a waived release resets the baseline.
+        previous = current
 
     if latest["tag_name"] not in history:
         raise ValueError("Latest release missing from published history")
+    if not measured:
+        raise ValueError("No release has qualified benchmarks")
     # Downloads follow the latest release, even when its benchmarks were waived.
     Path("lib/site/latest-release.json").write_text(
         json.dumps({"version": latest["tag_name"].removeprefix("v")}, indent=2) + "\n")
