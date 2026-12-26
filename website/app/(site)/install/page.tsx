@@ -85,7 +85,10 @@ export default function InstallPage() {
         </div>
 
         <ul className="compact-notes">
-          <li>Unsigned binary, so SmartScreen may prompt once on first run.</li>
+          <li>
+            Unsigned binary, so SmartScreen may prompt once on first run. See the{' '}
+            <a href="/docs/code-signing/">code signing policy</a>.
+          </li>
           <li>
             Uses <code>Ctrl+PrtSc</code> because Windows 11 reserves bare Print Screen for Snipping
             Tool.

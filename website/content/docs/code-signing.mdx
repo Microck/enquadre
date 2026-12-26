@@ -1,0 +1,47 @@
+---
+title: Code signing policy
+description: Which enquadre downloads are signed, who approves a release, and what the app sends over the network.
+---
+
+## What is signed
+
+| Download | Signature |
+| --- | --- |
+| macOS | Signed with an Apple Developer ID and notarized by Apple |
+| Windows | Not code signed yet |
+| Linux | Not code signed |
+
+Every release also includes `SHA256SUMS.txt` and its minisign signature, `SHA256SUMS.txt.minisig`. To check a download yourself, run this in the folder with both files, then compare the package's hash with `SHA256SUMS.txt`:
+
+```sh
+minisign -Vm SHA256SUMS.txt -P RWQoTOD5d12SRNF8podL/UL5TdcLwy/B3X8R1ZCs5Wu36gtrV7Gm8wjK
+```
+
+In-app updates check both the signature and the hash before they install anything.
+
+For Windows, the plan is free code signing provided by [SignPath.io](https://about.signpath.io/), with a certificate by [SignPath Foundation](https://signpath.org/). Enquadre is not approved for that program yet, so no Windows release carries the signature today.
+
+## How releases are built
+
+GitHub Actions builds every release from a version tag in the [public repository](https://github.com/Microck/enquadre). The [release workflow](https://github.com/Microck/enquadre/blob/main/.github/workflows/release.yml) tests, packages and publishes it. No release file is built on a personal computer.
+
+## Who approves releases
+
+- Committers and reviewers: [Microck](https://github.com/Microck)
+- Approver: [Microck](https://github.com/Microck)
+
+Microck reviews every outside contribution before it is merged.
+
+## Privacy
+
+Enquadre has no account and no telemetry. Your screenshots stay on your computer unless you send them somewhere.
+
+The app uses the network in these cases only:
+
+- **Update checks.** Direct installs request `https://enquadre.micr.dev/latest.json` automatically at most once a day, and whenever you check for updates yourself. GitHub Pages hosts that file, so GitHub receives your IP address and the app's name and version. If you choose to update, the app downloads the release from GitHub. You can turn off automatic checks in Settings. Installs from a package manager skip them.
+- **Optional OCR download.** If you choose to install PaddleOCR, the app downloads it from GitHub. Text recognition then runs on your computer.
+- **Your after-capture command.** If you set one that uploads files, your screenshots go where that command sends them.
+
+## Report a problem
+
+If a download fails its hash check or your antivirus flags it, [open an issue](https://github.com/Microck/enquadre/issues). Include the file name and the name of the detection.

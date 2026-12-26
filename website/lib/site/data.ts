@@ -712,7 +712,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'How do update checks work?',
         answer: [
-          'Direct installs check enquadre.micr.dev once a day and only notify you; package-manager installs skip checks completely.',
+          'Direct installs check enquadre.micr.dev automatically once a day and install a signed update only when you choose to; package-manager installs skip checks completely.',
         ],
       },
       {
