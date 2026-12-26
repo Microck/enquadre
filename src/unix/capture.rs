@@ -122,8 +122,13 @@ pub(super) fn capture(trigger: settings::Trigger, guard: StartingGuard) {
     let saved = settings::load();
     let quick = saved.quick_actions(trigger);
     let editor = std::cell::RefCell::new(None::<PreparedChild>);
+    let tray = state().lock().unwrap().tray;
     let capture = crate::x11_overlay::capture(saved.cursor, quick, |monitor| {
-        state().lock().unwrap().last.get(monitor).copied()
+        if tray {
+            state().lock().unwrap().last.get(monitor).copied()
+        } else {
+            saved.region.filter(|(name, _)| name == monitor).map(|(_, region)| region)
+        }
     }, || {
         if !quick.any() {
             *editor.borrow_mut() = PreparedChild::start("--capture-editor");
@@ -135,11 +140,20 @@ pub(super) fn capture(trigger: settings::Trigger, guard: StartingGuard) {
     });
     let editor = editor.into_inner();
     crate::trace("overlay-closed");
-    drop(guard);
-    match capture {
-        Ok((outcome, anchor, name, input_time)) => native_outcome(outcome, anchor, &name, editor, input_time),
-        Err(error) => eprintln!("Could not open the X11 capture screen: {error}"),
+    let (outcome, anchor, name, input_time) = match capture {
+        Ok(capture) => capture,
+        Err(error) => return eprintln!("Could not open the X11 capture screen: {error}"),
+    };
+    // Publish the region before another capture can acquire capture.lock.
+    if let Some(region) = outcome.region() {
+        if tray {
+            state().lock().unwrap().last.insert(name, region);
+        } else if let Err(error) = settings::update(|saved| saved.region = Some((name, region))) {
+            eprintln!("Could not remember the capture region: {error}");
+        }
     }
+    drop(guard);
+    native_outcome(outcome, anchor, editor, input_time);
 }
 
 /// Takes a screenshot (on this thread) and opens the native capture screen on it (on the main
@@ -185,9 +199,12 @@ pub(super) fn capture_native(trigger: settings::Trigger, position: (i32, i32), g
             },
             Box::new(move |outcome, anchor| {
                 let editor = editor.borrow_mut().take();
+                if let Some(region) = outcome.region() {
+                    state().lock().unwrap().last.insert(name, region);
+                }
                 drop(guard);
                 std::thread::spawn(move || {
-                    native_outcome(outcome, anchor, &name, editor, 0);
+                    native_outcome(outcome, anchor, editor, 0);
                     dispatch2::DispatchQueue::main().exec_async(after);
                 });
             }),
@@ -196,11 +213,8 @@ pub(super) fn capture_native(trigger: settings::Trigger, position: (i32, i32), g
 }
 
 /// Handles native captures after the overlay has released its window and input grabs.
-fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), monitor: &str, mut editor: Option<PreparedChild>, input_time: u32) {
+fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), mut editor: Option<PreparedChild>, input_time: u32) {
     use crate::protocol::Outcome;
-    if let Some(r) = outcome.region() {
-        state().lock().unwrap().last.insert(monitor.to_owned(), r);
-    }
     if !matches!(outcome, Outcome::Edit(..)) {
         drop(editor.take());
     }

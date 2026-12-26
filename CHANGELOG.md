@@ -3,6 +3,7 @@
 ### Unreleased
 
 - On macOS, Snap to windows now highlights and selects the window under the pointer even when the Dock is visible.
+- On X11, press R to reuse the last region when you start a new capture with `Enquadre --capture`.
 
 ### 0.1.21
 
