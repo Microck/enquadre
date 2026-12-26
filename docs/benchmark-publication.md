@@ -2,15 +2,15 @@
 
 Each release publishes `benchmark-results.json` beside its packages. The release workflow collects complete Unix and Windows gate artifacts from a successful `bench.yml` run, checks that their source trees match the release, and evaluates the raw receipts again with the canonical gate. Missing or failing evidence stops publication. A successful wrapper that skipped Windows measurement is not evidence.
 
-The website workflow downloads this asset from the latest release, verifies its GitHub asset digest and source tree, and generates the Enquadre rows, headline measurements and documentation tables from it. Its update manifest uses the same release ID, so a newer release appearing during the build cannot mix versions.
+The website workflow downloads this asset from the latest release, verifies its GitHub asset digest and source tree, and generates every tool's row from it. Its update manifest uses the same release ID, so a newer release appearing during the build cannot mix versions.
 
 ## Competitor comparisons
 
-Ordinary releases update Enquadre only. Windows and macOS retain the existing published competitor values while their comparison identity is unchanged. Linux uses the complete corrected-observer baseline published for 0.1.17. A comparison identity includes the machine, OS, display, observer hashes and competitor versions and executable hashes.
+Routine CI measures only enquadre. The release asset includes the stored competitor measurements, versions and comparison identity for each platform. That identity covers the machine, OS, display, observer hashes and competitor versions and executable hashes. The Windows identity also includes the capture protocol and run count.
 
-When that setup changes, remeasure every affected competitor before accepting the baseline. The canonical gate rejects mismatched environments. The publisher then includes the new baseline and the website updates those competitor rows together. A changed tool roster requires matching website row metadata; the build fails if a tool is missing.
+Windows qualification requires three separate VMs per tool. Follow the [Windows capture protocol](performance/windows-capture.md) to refresh the baseline once when the observer, machine or OS changes. For a tool update, replace only that tool's measurements. The website marks historical Windows capture times as unverified and excludes them from speed claims.
 
-No measurement thresholds are relaxed by publication. The test packages share the release source tree, but signing and packaging happen separately and may change download sizes.
+The gate rejects mismatched environments, incomplete trials and any tie or loss against the best eligible competitor. A changed tool roster requires matching website metadata. The test packages share the release source tree, but signing and packaging happen separately and may change download sizes.
 
 ## Required configuration
 

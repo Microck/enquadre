@@ -1,12 +1,25 @@
 import copy
+import gzip
+import hashlib
 import json
-from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
-from gate import PLATFORMS, ROSTER, environments_match, evaluate, load_json, measurements
+from gate import (
+    CAPTURE_PROTOCOL,
+    PLATFORMS,
+    ROSTER,
+    WINDOWS_RUNS,
+    capture_sources,
+    environments_match,
+    evaluate,
+    load_json,
+    measurements,
+)
 from receipts import run_receipt
 
 COMMIT = "a" * 40
@@ -28,16 +41,36 @@ def tool(value):
     }
 
 
+def windows_tool(value, name="enquadre"):
+    entry = tool(value)
+    entry["architecture"] = "x64"
+    for row in entry["runs"][0]["captures"]:
+        row.update(protocol=CAPTURE_PROTOCOL, source_frame_ms=-10, first_read_ms=value / 2, top="app/Window",
+                   confirmed_ms=2495, stable_samples=150, max_gap_ms=20)
+    entry["runs"] = [copy.deepcopy(entry["runs"][0]) for _ in range(WINDOWS_RUNS)]
+    for index, run in enumerate(entry["runs"]):
+        run["environment"] = vm_environment()
+        job = {"enquadre": "qualify-enquadre", "Snagit": "snagit-voxl"}.get(name, "benchmark")
+        run["environment"]["vm"]["runner"].update(RUNNER_NAME=f"{name}-boot-{index}",
+                                                  GITHUB_RUN_ID=str(111 + index), GITHUB_JOB=job)
+    return entry
+
+
 def evidence():
     baseline = {"schema": 1, "platforms": {}}
     candidate = {"schema": 1, "commit": COMMIT, "platforms": {}}
     for platform in PLATFORMS:
+        environment = vm_environment() if platform == "windows" else {"fixture": platform}
         baseline["platforms"][platform] = {
-            "environment": {"fixture": platform}, "qualified": True,
-            "competitors": {name: tool(20) for name in ROSTER[platform]},
+            "environment": environment, "qualified": True,
+            "competitors": {name: windows_tool(20, name) if platform == "windows" else tool(20)
+                            for name in ROSTER[platform]},
         }
+        if platform == "windows":
+            baseline["platforms"][platform]["capture_sources"] = capture_sources()
         candidate["platforms"][platform] = {
-            "environment": {"fixture": platform}, "artifact_commit": COMMIT, "enquadre": tool(10),
+            "environment": copy.deepcopy(environment), "artifact_commit": COMMIT,
+            "enquadre": windows_tool(10) if platform == "windows" else tool(10),
         }
     return baseline, candidate
 
@@ -88,8 +121,83 @@ class PublicationTests(unittest.TestCase):
         self.assertFalse(bound(run, commit, set()))
         self.assertTrue(bound({**run, "event": "pull_request"}, commit, set()))
 
+    def test_windows_series_from_job_receipts_to_release(self):
+        baseline, candidate = evidence()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = root / "runner"
+            binary = runner / "harness/bin/capture-latency.exe"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"fixture observer")
+            observer = hashlib.sha256(binary.read_bytes()).hexdigest()
+            (runner / "observer-build.json").write_text(json.dumps({
+                "binary_sha256": observer, "source_sha256": capture_sources(),
+            }))
+            rivals = root / "competitors"
+            receipts = root / "candidate"
+            roster = {}
+            tools = {**baseline["platforms"]["windows"]["competitors"],
+                     "enquadre": candidate["platforms"]["windows"]["enquadre"]}
+            for name, tool in tools.items():
+                digest = hashlib.sha256(name.encode()).hexdigest()
+                tool["executable_sha256"] = tool["package"]["installed_files"][0]["sha256"] = digest
+                if name not in ("enquadre", "Snagit"):
+                    roster[name] = {"name": name, "version": tool["version"],
+                                    "executable_sha256": digest, "package": {"sha256": tool["package"]["sha256"]}}
+                for index, run in enumerate(tool["runs"]):
+                    environment = run.pop("environment")
+                    environment["observer_sha256"] = [observer]
+                    job = environment["vm"]["runner"]["GITHUB_RUN_ID"]
+                    if name == "enquadre":
+                        run["captures"][0]["frozen"] = [17, 7, 9][index]
+                        path = receipts / job / "windows-candidate.json"
+                    else:
+                        path = rivals / name / job / "receipt.json"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(json.dumps({"environment": environment, "run_environments": [environment],
+                                                "tool": {**tool, "runs": [run]}, "metrics": {"first_ms": 999}}))
+            (runner / "roster.json").write_text(json.dumps(roster))
+            stored = root / "blacksmith-x64-baseline.json.gz"
+            series = [sys.executable, Path(__file__).with_name("windows-series.py")]
+            subprocess.run([*series, "--baseline", rivals, "--runner", runner, "--output", stored], check=True)
+            subprocess.run([*series, "--check-baseline", stored], check=True)
+            combine = [*series, "--candidate", receipts, "--output", receipts / "windows-candidate.json"]
+            subprocess.run(combine, check=True)
+            summary = root / "summary.md"
+            report = root / "report.json"
+            combined = root / "candidate.json"
+            command = [sys.executable, Path(__file__).with_name("summarize.py"), "--baseline", stored,
+                       "--receipts-dir", receipts, "--platforms", "windows", "--commit", COMMIT,
+                       "--candidate-out", combined, "--report-out", report]
+            env = dict(os.environ, GITHUB_STEP_SUMMARY=str(summary))
+            subprocess.run(command, env=env, check=True, capture_output=True)
+            self.assertIn("Enquadre [17, 7, 9]", summary.read_text())
+            self.assertEqual(load_json(report)["platforms"]["windows"]["first_ms"]["candidate"], 9)
+            with gzip.open(root / "baseline.json.gz", "wt") as stream:
+                json.dump(baseline, stream)
+            candidate["platforms"].pop("windows")
+            release = self.publisher.assemble(candidate, load_json(combined), root, COMMIT, "d" * 40, "test-fixture")
+            runs = release["platforms"]["windows"]["capture_runs"]
+            self.assertEqual(len(runs), 13)
+            self.assertEqual(runs["enquadre"][0]["presses_ms"], [17] + [10] * 20)
+            self.assertEqual([run["run_id"] for run in runs["Snagit"]], ["111", "112", "113"])
+
+            # A complete, losing measurement remains in the report and blocks release.
+            for path in receipts.glob("*/windows-candidate.json"):
+                receipt = load_json(path)
+                receipt["tool"]["runs"][0]["captures"][0]["frozen"] = 25
+                path.write_text(json.dumps(receipt))
+            subprocess.run(combine, check=True)
+            self.assertEqual(subprocess.run(command, env=env, check=False, capture_output=True).returncode, 1)
+            self.assertIn("| LOSS |", summary.read_text())
+            self.assertEqual(load_json(report)["platforms"]["windows"]["first_ms"]["candidate"], 25)
+            receipt["tool"]["package"]["sha256"] = "e" * 64
+            path.write_text(json.dumps(receipt))
+            failed = subprocess.run(combine, check=False, capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("package changed", failed.stderr)
+
     def test_publication_requires_complete_matching_passing_evidence(self):
-        import gzip
         module = self.publisher
         baseline, candidate = evidence()
         unix = {**candidate, "platforms": {p: candidate["platforms"][p] for p in ("macos", "linux")}}
@@ -100,6 +208,11 @@ class PublicationTests(unittest.TestCase):
                 with gzip.open(root / name, "wt") as stream:
                     json.dump(baseline, stream)
             result = module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
+            windows_results = result["platforms"]["windows"]
+            self.assertEqual(windows_results["capture_protocol"], CAPTURE_PROTOCOL)
+            self.assertEqual(set(windows_results["capture_runs"]), {"enquadre", *ROSTER["windows"]})
+            self.assertEqual(windows_results["capture_runs"]["enquadre"][2],
+                             {"run_id": "113", "first_ms": 10, "warm_ms": 10, "presses_ms": [10] * 21})
             self.assertEqual(result["platforms"]["linux"]["metrics"]["first_editor_ms"], 10)
             self.assertEqual(result["platforms"]["linux"]["competitors"]["ksnip"]["first_editor_ms"], 20)
             with self.assertRaisesRegex(ValueError, "version differs"):
@@ -114,8 +227,8 @@ class PublicationTests(unittest.TestCase):
             windows["platforms"]["windows"]["environment"] = {"fixture": "different"}
             with self.assertRaisesRegex(ValueError, "machine, OS"):
                 module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
-            windows["platforms"]["windows"]["environment"] = {"fixture": "windows"}
-            windows["platforms"]["windows"]["enquadre"] = tool(30)
+            windows["platforms"]["windows"]["environment"] = vm_environment()
+            windows["platforms"]["windows"]["enquadre"] = windows_tool(30)
             with self.assertRaisesRegex(ValueError, "gate failed"):
                 module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
 
@@ -142,7 +255,7 @@ class EnvironmentTests(unittest.TestCase):
         baseline["platforms"]["windows"]["environment"] = reference
         candidate["platforms"]["windows"]["environment"] = measured
         self.assertTrue(evaluate(baseline, candidate, COMMIT)["passed"])
-        candidate["platforms"]["windows"]["enquadre"] = tool(20)
+        candidate["platforms"]["windows"]["enquadre"] = windows_tool(20)
         self.assertFalse(evaluate(baseline, candidate, COMMIT)["passed"])
         measured["gpu"]["DriverVersion"] = "different"
         with self.assertRaisesRegex(ValueError, "machine, OS, display or harness differs"):
@@ -294,13 +407,14 @@ class GateTests(unittest.TestCase):
     def test_a_tie_or_loss_in_any_metric_fails(self):
         for platform in PLATFORMS:
             baseline, candidate = evidence()
-            candidate["platforms"][platform]["enquadre"] = tool(20)
+            candidate["platforms"][platform]["enquadre"] = windows_tool(20) if platform == "windows" else tool(20)
             report = evaluate(baseline, candidate, COMMIT)
             self.assertFalse(report["passed"])
             self.assertTrue(all(not row["passed"] for row in report["platforms"][platform].values()))
 
     def test_incomplete_or_incomparable_evidence_is_rejected(self):
         mutations = (
+            lambda b, c: b["platforms"]["windows"]["capture_sources"].update({"src/main.rs": "d" * 64}),
             lambda b, c: c["platforms"].pop("linux"),
             lambda b, c: c.update(commit="d" * 40),
             lambda b, c: c["platforms"]["windows"].update(artifact_commit="d" * 40),
@@ -336,6 +450,51 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluate(baseline, candidate, COMMIT)
 
+    def test_windows_takes_a_median_per_vm_then_across_vms(self):
+        baseline, candidate = evidence()
+        runs = candidate["platforms"]["windows"]["enquadre"]["runs"]
+        for run, first, warm in zip(runs, [11.3, 39.9, 21], [7, 42, 25]):
+            run["captures"][0]["frozen"] = first
+            run["captures"][0]["first_read_ms"] = first - 5
+            for index, row in enumerate(run["captures"][1:]):
+                row["frozen"] = 1 if index < 9 else warm
+                row["first_read_ms"] = row["frozen"] - 0.5
+        rows = evaluate(baseline, candidate, COMMIT)["platforms"]["windows"]
+        self.assertEqual(rows["first_ms"]["candidate"], 21)
+        self.assertEqual(rows["warm_ms"]["candidate_runs"], [7, 42, 25])
+        self.assertEqual(rows["warm_ms"]["candidate"], 25)
+        self.assertFalse(rows["warm_ms"]["passed"])
+
+    def test_windows_evidence_rules_apply_equally_to_app_and_competitors(self):
+        mutations = (
+            lambda runs: runs.pop(),
+            lambda runs: runs.append(copy.deepcopy(runs[0])),
+            lambda runs: runs[2]["environment"]["vm"]["runner"].update(GITHUB_RUN_ID="111"),
+            lambda runs: runs[1]["environment"]["vm"]["runner"].update(
+                RUNNER_NAME=runs[0]["environment"]["vm"]["runner"]["RUNNER_NAME"]),
+            lambda runs: runs[2]["environment"]["vm"]["runner"].update(GITHUB_JOB="latency-probe"),
+            lambda runs: runs[1]["environment"].update(observer_sha256=["f" * 64]),
+            lambda runs: runs[1]["captures"][12].pop("protocol"),
+            lambda runs: runs[0]["captures"][3].update(top="wrong.exe/Window"),
+            lambda runs: runs[0]["captures"][0].update(first_read_ms=0),
+            lambda runs: runs[1]["captures"][0].update(first_read_ms=30),
+            lambda runs: runs[1]["captures"][3].update(frozen=2201, confirmed_ms=2499),
+            lambda runs: runs[2]["captures"][20].update(max_gap_ms=120),
+            lambda runs: runs[2]["captures"][20].update(source_frame_ms=-180),
+            lambda runs: runs[2]["captures"][20].update(source_frame_ms=21),
+            lambda runs: runs[0]["captures"][0].update(stable_samples=3),
+            lambda runs: runs[0]["captures"][0].update(confirmed_ms=2000),
+        )
+        for subject in ("enquadre", "Snipaste"):
+            for mutate in mutations:
+                with self.subTest(subject=subject, mutation=mutate):
+                    baseline, candidate = evidence()
+                    app = (candidate["platforms"]["windows"]["enquadre"] if subject == "enquadre"
+                           else baseline["platforms"]["windows"]["competitors"][subject])
+                    mutate(app["runs"])
+                    with self.assertRaises((ValueError, KeyError)):
+                        evaluate(baseline, candidate, COMMIT)
+
     def test_windows_accepts_native_cancellation_confirmation_for_recorded_tools(self):
         baseline, candidate = evidence()
         windows = baseline["platforms"]["windows"]["competitors"]
@@ -349,6 +508,24 @@ class GateTests(unittest.TestCase):
         windows["Snipaste"]["runs"][0]["captures"][0]["closed"] = "confirmed"
         windows["ShareX"]["runs"][0]["captures"][0]["closed"] = "confirmed"
         with self.assertRaisesRegex(ValueError, "did not close normally"):
+            evaluate(baseline, candidate, COMMIT)
+
+    def test_windows_confirmation_requires_a_full_300_ms_after_the_second_read(self):
+        baseline, candidate = evidence()
+        press = candidate["platforms"]["windows"]["enquadre"]["runs"][0]["captures"][1]
+        press.update(first_read_ms=2185, frozen=2195, confirmed_ms=2495)
+        self.assertTrue(evaluate(baseline, candidate, COMMIT)["passed"])
+        press["frozen"] = 2195.001
+        with self.assertRaisesRegex(ValueError, "missing sustained capture evidence"):
+            evaluate(baseline, candidate, COMMIT)
+
+    def test_windows_independent_timestamp_rounding_allows_one_microsecond(self):
+        baseline, candidate = evidence()
+        press = candidate["platforms"]["windows"]["enquadre"]["runs"][0]["captures"][1]
+        press.update(first_read_ms=28.500, frozen=45.017, max_gap_ms=16.516, stable_samples=151)
+        self.assertTrue(evaluate(baseline, candidate, COMMIT)["platforms"]["windows"]["warm_ms"]["passed"])
+        press["max_gap_ms"] = 16.515
+        with self.assertRaisesRegex(ValueError, "missing sustained capture evidence"):
             evaluate(baseline, candidate, COMMIT)
 
     def test_overlay_and_on_demand_exclusions_do_not_remove_other_cells(self):

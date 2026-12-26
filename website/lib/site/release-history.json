@@ -73,15 +73,11 @@
   },
   "v0.1.18": {
     "publishedAt": "2026-12-12T21:12:26Z",
-    "timings": [
-      "In the Windows benchmark, the first capture after three minutes of inactivity took 11.4 ms, down from 52.9 ms. Repeat captures took 7.7 ms, down from 47.2 ms."
-    ],
-    "previous": "v0.1.17"
+    "timings": []
   },
   "v0.1.19": {
     "publishedAt": "2026-12-13T14:31:33Z",
     "timings": [
-      "In the Windows benchmark, the first capture after three minutes of inactivity took 0.9 ms, down from 11.4 ms.",
       "In the macOS benchmark, the first editor launch took 61.6 ms, down from 77.5 ms.",
       "In the Linux benchmark, the first capture after three minutes of inactivity took 47.2 ms, up from 36.4 ms. Repeat captures took 48.4 ms, down from 58.9 ms."
     ],

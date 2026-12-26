@@ -6,12 +6,11 @@
 //!   or physical:<key> to wait for a person to press that key on the real keyboard each run
 //!
 //!   enquadre-bench-latency editor ...: editor open time and memory instead (see `editor`)
-//!   enquadre-bench-latency pattern ...: content-checked timing over the harness's own test
-//!   pattern, the method of bench/mac-latency and bench/linux-latency (see `pattern`); and
-//!   enquadre-bench-latency floor, the black-window helper that times its floor (see `floor`)
+//!   enquadre-bench-latency pattern ...: verified capture timing (see `pattern`)
+//!   enquadre-bench-latency floor, the solid-cover negative control (see `floor`)
 //!
-//! Each run waits for the primary display to go quiet, presses the shortcut with SendInput, and
-//! waits for the tool's capture screen: a visible top-level window covering at least half of the
+//! The default diagnostic waits for the display to go quiet, presses the shortcut with SendInput,
+//! and waits for the tool's capture screen: a visible top-level window covering at least half of the
 //! primary display that was not visible before the press. Many tools show a frozen copy of the
 //! screen, which can look identical to the desktop, so the window, not a pixel change, says the
 //! capture screen is up. The time ends at the present time of the first frame DWM shows after that
@@ -24,7 +23,7 @@
 //! (its capture border) half a second before its overlay window is up; without the names that redraw
 //! would count as its capture screen.
 use std::time::Duration;
-use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::*;
@@ -32,7 +31,7 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::Foundation::WPARAM;
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetCursorPos, SetForegroundWindow, WM_CLOSE, WM_KEYDOWN, WM_KEYUP};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetForegroundWindow, WM_CLOSE, WM_KEYDOWN, WM_KEYUP};
 use windows::core::PWSTR;
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx};
@@ -62,7 +61,7 @@ fn key(name: &str) -> VIRTUAL_KEY {
 }
 
 /// Presses the keys in order and releases them in reverse, 80 ms later.
-fn press(keys: &[VIRTUAL_KEY]) {
+fn press(keys: &[VIRTUAL_KEY]) -> i64 {
     let event = |vk: VIRTUAL_KEY, up: bool| {
         let mut flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
         if matches!(vk, VK_SNAPSHOT | VK_LWIN | VK_DELETE) {
@@ -76,9 +75,12 @@ fn press(keys: &[VIRTUAL_KEY]) {
     // instead of waiting for key messages would never see a zero-length press.
     let down: Vec<INPUT> = keys.iter().map(|&k| event(k, false)).collect();
     let up: Vec<INPUT> = keys.iter().rev().map(|&k| event(k, true)).collect();
-    unsafe { SendInput(&down, size_of::<INPUT>() as i32) };
+    let start = now();
+    let sent = unsafe { SendInput(&down, size_of::<INPUT>() as i32) };
     std::thread::sleep(Duration::from_millis(80));
-    unsafe { SendInput(&up, size_of::<INPUT>() as i32) };
+    let released = unsafe { SendInput(&up, size_of::<INPUT>() as i32) };
+    assert!(sent as usize == down.len() && released as usize == up.len(), "shortcut injection failed");
+    start
 }
 
 /// Visible top-level windows that cover at least half of the primary display.
@@ -232,6 +234,7 @@ fn focus_own_console() -> bool {
 fn focus(window: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     unsafe {
+        if GetForegroundWindow() == window { return true }
         // Windows lets a process take the foreground after it receives input; a tap of Alt counts.
         let alt = |up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { dwExtraInfo: HARNESS_INPUT, wVk: VK_MENU, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } } };
         SendInput(&[alt(false), alt(true)], size_of::<INPUT>() as i32);
@@ -268,10 +271,7 @@ fn next_frame(dup: &IDXGIOutputDuplication, timeout_ms: u32) -> Option<(i64, u64
     Some((info.LastPresentTime, area))
 }
 
-/// Desktop duplication of the primary display (the output whose desktop rectangle starts at
-/// (0, 0)), with its size in pixels and the Direct3D device it runs on (`pattern` copies its probe
-/// areas with it).
-fn duplicate_primary() -> windows::core::Result<(IDXGIOutputDuplication, ID3D11Device, ID3D11DeviceContext, u32, u32)> {
+fn duplicate_primary() -> windows::core::Result<(IDXGIOutputDuplication, u32, u32)> {
     unsafe {
         // The primary display: the output whose desktop rectangle starts at (0, 0).
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
@@ -289,12 +289,11 @@ fn duplicate_primary() -> windows::core::Result<(IDXGIOutputDuplication, ID3D11D
         }
         let (adapter, output) = found.expect("a primary display");
         let mut device = None;
-        let mut context = None;
-        D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
+        D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut device), None, None)?;
         let device = device.unwrap();
         let dup = output.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
         let mode = dup.GetDesc().ModeDesc;
-        Ok((dup, device, context.unwrap(), mode.Width, mode.Height))
+        Ok((dup, mode.Width, mode.Height))
     }
 }
 
@@ -446,7 +445,7 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
         }).collect()
     };
     let on_close: Vec<VIRTUAL_KEY> = args.get(6).map_or(Vec::new(), |k| k.split(',').map(step_key).collect());
-    let (dup, _, _, width, height) = duplicate_primary()?;
+    let (dup, width, height) = duplicate_primary()?;
     let mut frequency = 0;
     unsafe { QueryPerformanceFrequency(&mut frequency)? };
     let threshold = width as u64 * height as u64 / 4;
@@ -551,7 +550,7 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
             for (i, step) in prep.iter().chain(std::iter::once(last)).enumerate() {
                 let is_last = i == prep.len();
                 match *step {
-                    Ok(k) => { if is_last { up = tool_windows(&processes(&names)); asked = now() } press(&[k]) }
+                    Ok(k) => { if is_last { up = tool_windows(&processes(&names)); asked = now() } press(&[k]); }
                     Err((x, y)) => {
                         mouse(x, y, width, height, None);
                         std::thread::sleep(Duration::from_millis(50));
@@ -626,27 +625,26 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// One frame of the primary display as `pattern` reads it: its present time (QueryPerformanceCounter)
-/// and the mean brightness (green channel, 0-255) of the two probe areas.
-#[derive(Clone, Copy)]
-struct Probe { time: i64, still: f64, moving: f64 }
+mod capture;
+use capture::Probe;
 
-/// The two probe areas for a display of this size: the still gray area and the moving square. The
-/// same places as on macOS and Linux; a capture screen's crosshair through the pointer (which rests
-/// at the middle, low on the screen) passes between them and below them.
-fn probe_rects(width: u32, height: u32) -> (RECT, RECT) {
-    let (w, h) = (width as f64, height as f64);
-    let rect = |x: f64, y: f64, rw: f64, rh: f64| RECT { left: (w * x) as i32, top: (h * y) as i32, right: (w * (x + rw)) as i32, bottom: (h * (y + rh)) as i32 };
-    (rect(0.6, 0.4, 0.25, 0.2), rect(0.15, 0.4, 0.2, 0.2))
+const DRAW_MARKER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP;
+
+fn probe_points(rect: RECT) -> [POINT; 2] {
+    let y = (rect.bottom + 1) / 2;
+    [POINT { x: rect.right / 4, y }, POINT { x: rect.right * 3 / 4, y }]
 }
-
-/// While set, the pattern's animation stops (the self-test freezes the square itself).
-static PATTERN_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 unsafe extern "system" fn pattern_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::DefWindowProcW;
     // Nothing but the harness's exit closes the pattern: a tool's stray WM_CLOSE or Alt+F4 must not.
     if message == WM_CLOSE { return windows::Win32::Foundation::LRESULT(0) }
+    if message == DRAW_MARKER {
+        let mut rect = RECT::default();
+        let painted = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rect) }.is_ok()
+            && draw_marker(hwnd, probe_points(rect)[0], wparam.0 as u32);
+        return windows::Win32::Foundation::LRESULT(painted as isize);
+    }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
@@ -685,398 +683,201 @@ fn open_window(class: windows::core::PCWSTR, color: u32, rect: RECT, show: bool)
     HWND(receiver.recv().unwrap() as *mut _)
 }
 
-/// Fills `rect` of the window with a solid gray level.
-fn fill(hwnd: HWND, rect: &RECT, level: u32) {
-    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC, ReleaseDC};
+const CELL_WIDTH: i32 = 4;
+const MARKER_WIDTH: i32 = capture::CELLS as i32 * CELL_WIDTH;
+
+fn bitmap(width: i32) -> windows::Win32::Graphics::Gdi::BITMAPINFO {
+    use windows::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER};
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width,
+            biHeight: -1, biPlanes: 1, biBitCount: 32, ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+// One blit publishes the whole marker. It occupies the middle of the left probe,
+// away from the crosshair, cursor and toolbar. Each bit spans several pixels.
+fn draw_marker(window: HWND, POINT { x, y }: POINT, frame: u32) -> bool {
+    use windows::Win32::Graphics::Gdi::*;
+    let cells = capture::encode(frame);
     unsafe {
-        let dc = GetDC(Some(hwnd));
-        let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(level | level << 8 | level << 16));
-        FillRect(dc, rect, brush);
-        let _ = DeleteObject(brush.into());
-        ReleaseDC(Some(hwnd), dc);
-        let _ = GdiFlush();
+        let dc = GetDC(Some(window));
+        let copied = StretchDIBits(dc, x - MARKER_WIDTH / 2, y - 4, MARKER_WIDTH, 8, 0, 0,
+            cells.len() as i32, 1, Some(cells.as_ptr().cast()), &bitmap(cells.len() as i32),
+            DIB_RGB_COLORS, SRCCOPY);
+        let flushed = GdiFlush().as_bool();
+        ReleaseDC(Some(window), dc);
+        copied > 0 && flushed
     }
 }
 
-/// Reads every frame of the primary display on this thread, keeping only the two probe areas: the
-/// frame's probe boxes are copied on the GPU into two small staging textures and only those are
-/// mapped, so no other pixel of the screen is ever read. Sends the display's size once it runs.
-/// Pointer-only updates (present time 0) carry no new image and are skipped. Exits the process if
-/// the duplication is lost (the desktop switched, or the display mode changed): no later reading
-/// could be trusted.
-fn read_probes(frames: std::sync::Arc<std::sync::Mutex<Vec<Probe>>>, size: std::sync::mpsc::Sender<(u32, u32)>) -> windows::core::Result<()> {
-    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-    let (dup, device, context, width, height) = duplicate_primary()?;
-    let (still, moving) = probe_rects(width, height);
-    let staging = |r: &RECT| -> windows::core::Result<ID3D11Texture2D> {
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: (r.right - r.left) as u32, Height: (r.bottom - r.top) as u32, MipLevels: 1, ArraySize: 1,
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0,
-        };
-        let mut texture = None;
-        unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture))? };
-        Ok(texture.unwrap())
-    };
-    let boxes = [(staging(&still)?, still), (staging(&moving)?, moving)];
-    size.send((width, height)).unwrap();
+fn cover_at(points: [POINT; 2]) -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+    let [left, right] = points.map(|p| unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) });
+    if left == right { left.0 as isize } else { 0 }
+}
+
+// Read the composed desktop even when nothing changes. DXGI duplication alone
+// cannot tell an unchanged screenshot from a producer that stopped presenting.
+fn read_probes(log: std::sync::Arc<std::sync::Mutex<Vec<Probe>>>, fixture: isize,
+               points: [POINT; 2], millis: impl Fn() -> f64) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::{Dwm::DwmFlush, Gdi::*};
+    let window = HWND(fixture as *mut _);
+    let POINT { x, y } = points[0];
+    let sample = unsafe { CreateCompatibleDC(None) };
+    let mut bits = std::ptr::null_mut();
+    let strip = unsafe { CreateDIBSection(Some(sample), &bitmap(MARKER_WIDTH), DIB_RGB_COLORS, &mut bits, None, 0)? };
+    let previous = unsafe { SelectObject(sample, strip.into()) };
+    assert!(!previous.is_invalid(), "could not select capture probe bitmap");
+    let mut drawn = now() as u32;
     loop {
-        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
-        let mut resource = None;
-        match unsafe { dup.AcquireNextFrame(100, &mut info, &mut resource) } {
-            Ok(()) => {}
-            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
-            Err(e) => {
-                println!("{{\"error\":\"desktop duplication lost: {e}\"}}");
-                std::process::exit(2);
+        // Keep the frame ID independent of the app, press number and wall clock.
+        drawn = drawn.wrapping_add(1);
+        let started = millis();
+        // Paint on the owning thread, including after the window becomes visible again.
+        unsafe {
+            let painted = SendMessageW(window, DRAW_MARKER, Some(WPARAM(drawn as usize)), None);
+            if painted.0 == 0 {
+                return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL,
+                    "could not advance the capture marker"));
             }
+            DwmFlush()?;
         }
-        if info.LastPresentTime != 0 && let Some(resource) = resource {
-            let frame: ID3D11Texture2D = resource.cast()?;
-            let mut means = [0.0; 2];
-            for (i, (texture, r)) in boxes.iter().enumerate() {
-                let area = D3D11_BOX { left: r.left as u32, top: r.top as u32, front: 0, right: r.right as u32, bottom: r.bottom as u32, back: 1 };
-                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                unsafe {
-                    context.CopySubresourceRegion(texture, 0, 0, 0, 0, &frame, 0, Some(&area));
-                    context.Map(texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-                    // Mean of the green channel (BGRA), every 4th pixel each way.
-                    let (mut sum, mut n) = (0u64, 0u64);
-                    for y in (0..(r.bottom - r.top) as usize).step_by(4) {
-                        let row = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize);
-                        for x in (0..(r.right - r.left) as usize).step_by(4) {
-                            sum += *row.add(x * 4 + 1) as u64;
-                            n += 1;
-                        }
-                    }
-                    context.Unmap(texture, 0);
-                    means[i] = sum as f64 / n as f64;
-                }
-            }
-            frames.lock().unwrap().push(Probe { time: info.LastPresentTime, still: means[0], moving: means[1] });
+        let owner = cover_at(points);
+        unsafe {
+            let screen = GetDC(None);
+            let copied = BitBlt(sample, 0, 0, MARKER_WIDTH, 1, Some(screen), x - MARKER_WIDTH / 2, y, SRCCOPY | CAPTUREBLT);
+            ReleaseDC(None, screen);
+            copied?;
+            GdiFlush().ok()?;
         }
-        let _ = unsafe { dup.ReleaseFrame() };
+        let owner = if cover_at(points) == owner { owner } else { 0 };
+        let read = millis();
+        // BGRA green, sampled at the centre of each scaled cell.
+        let cells = std::array::from_fn(|i| unsafe {
+            *bits.cast::<u8>().add((i * CELL_WIDTH as usize + 2) * 4 + 1)
+        });
+        log.lock().unwrap().push(Probe { started, read, drawn, seen: capture::decode(cells), owner });
     }
 }
 
-/// The Windows pattern rule for one press. `reference` holds the frames
-/// just before the press, `inside` those of the watch window after it, and `at` gives a frame's
-/// time in ms since the press. Returns (`appear`, `frozen`), see `pattern`.
-fn judge(reference: &[Probe], inside: &[Probe], at: impl Fn(&Probe) -> f64, window_ms: f64) -> (Option<f64>, Option<f64>) {
-    let still0 = reference.iter().map(|p| p.still).sum::<f64>() / reference.len().max(1) as f64;
-    // Every frame here was presented after the press (desktop duplication's own present time), so
-    // none is left over from before it. The other platforms' harnesses skip the first 15 ms for
-    // that reason; here it would skip a real change: the floor's black window shows in about 12 ms.
-    let appear = inside.iter().find(|p| (p.still - still0).abs() > 3.0).map(|p| at(p));
-    // The last frame whose square differs from the one before it: from there on the square no
-    // longer changes. A live square changes on every frame, so a final level reached well before
-    // the end of the window means a frozen copy covers it. Desktop duplication only delivers a
-    // frame when the screen changed, so once the square holds no frames follow and the one before
-    // the freeze can be from before the press. As for `appear`, there is no 15 ms rule: it would
-    // discard the self-test's own change, shown one refresh (about 4 ms) later.
-    let frames: Vec<&Probe> = reference.last().into_iter().chain(inside).collect();
-    let transition = (1..frames.len()).rev().find(|&i| (frames[i].moving - frames[i - 1].moving).abs() > 1.0);
-    // A capture can retain the last pre-key level. Require a live reference and a sampled,
-    // unchanged plateau lasting at least 300 ms before assigning its first observed frame.
-    // A lone identical frame or an already stalled pattern cannot establish this case.
-    let matching = || {
-        let first = inside.first()?;
-        let last = inside.last()?;
-        let live_changes = reference.windows(2)
-            .filter(|pair| (pair[1].moving - pair[0].moving).abs() > 1.0).count();
-        (live_changes >= 2 && at(last) - at(first) >= 300.0
-            && reference.iter().chain(inside).all(|p| (p.still - 128.0).abs() <= 3.0))
-            .then_some(first)
-    };
-    let freeze_frame = transition.map(|i| frames[i]).or_else(matching);
-    let frozen = freeze_frame
-        // Adjacent sub-threshold steps must not disguise a slowly moving square as a freeze.
-        .filter(|first| inside.iter().filter(|p| at(p) >= at(first))
-            .all(|p| (p.moving - first.moving).abs() <= 1.0))
-        .map(at)
-        .filter(|&t| t > 0.0 && t < window_ms - 300.0);
-    (appear, frozen)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Frames every 4 ms (time in ms as the tick), the square stepping like the pattern's until
-    /// `freeze_at`, then holding; the still area turning dark from `cover_at`.
-    fn frames(freeze_at: Option<i64>, cover_at: Option<i64>) -> Vec<Probe> {
-        (1..625).map(|i| {
-            let t = i * 4;
-            let step = freeze_at.map_or(t, |f| t.min(f)) / 4;
-            let moving = (0x30 + (step * 23) % 0xA0) as f64;
-            let still = if cover_at.is_some_and(|c| t >= c) { 60.0 } else { 128.0 };
-            Probe { time: t, still, moving }
-        }).collect()
-    }
-    const BEFORE: [Probe; 2] = [Probe { time: 0, still: 128.0, moving: 50.0 }, Probe { time: 0, still: 128.0, moving: 90.0 }];
-
-    #[test]
-    fn frozen_copy_is_timed_at_its_first_frame() {
-        assert_eq!(judge(&BEFORE, &frames(Some(60), Some(60)), |p| p.time as f64, 2500.0), (Some(60.0), Some(60.0)));
-    }
-
-    #[test]
-    fn frozen_copy_without_darkening_has_no_appear() {
-        assert_eq!(judge(&BEFORE, &frames(Some(100), None), |p| p.time as f64, 2500.0), (None, Some(100.0)));
-    }
-
-    #[test]
-    fn live_overlay_never_freezes() {
-        assert_eq!(judge(&BEFORE, &frames(None, Some(80)), |p| p.time as f64, 2500.0), (Some(80.0), None));
-    }
-
-    #[test]
-    fn freeze_in_the_last_300_ms_does_not_count() {
-        assert_eq!(judge(&BEFORE, &frames(Some(2300), None), |p| p.time as f64, 2500.0), (None, None));
-    }
-
-    /// Desktop duplication delivers nothing once the screen holds still: the self-test's black
-    /// square is the only frame after the press, one refresh in.
-    #[test]
-    fn single_early_frame_after_the_press_is_the_freeze() {
-        let inside = [Probe { time: 4, still: 128.0, moving: 0.0 }];
-        assert_eq!(judge(&BEFORE, &inside, |p| p.time as f64, 2500.0), (None, Some(4.0)));
-    }
-
-    fn snipaste_trial_8() -> (Vec<Probe>, Vec<Probe>) {
-        // Exact run 8 from Blacksmith diagnostic Actions run 48088521959, in tenth-ms ticks.
-        include_str!("snipaste-trial-8.txt").lines().map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            Probe {
-                time: (fields[2].parse::<f64>().unwrap() * 10.0).round() as i64,
-                still: fields[5].parse().unwrap(), moving: fields[7].parse().unwrap(),
-            }
-        }).partition(|p| p.time < 0)
-    }
-
-    #[test]
-    fn snipaste_trial_8_matching_pre_key_level_is_timed_at_1_point_2_ms() {
-        let (reference, inside) = snipaste_trial_8();
-        assert_eq!(reference.last().unwrap().time, -155);
-        assert_eq!(reference.last().unwrap().moving, 84.0);
-        assert_eq!(inside.last().unwrap().time, 24848);
-        assert!(inside.iter().all(|p| p.moving == 84.0 && p.still == 128.0));
-        assert_eq!(judge(&reference, &inside, |p| p.time as f64 / 10.0, 2500.0), (None, Some(1.2)));
-    }
-
-    #[test]
-    fn matching_level_requires_live_reference_and_sustained_observation() {
-        let (reference, inside) = snipaste_trial_8();
-        for before in [&[][..], &reference[2..], &reference[1..]] {
-            assert_eq!(judge(before, &inside, |p| p.time as f64 / 10.0, 2500.0).1, None);
-        }
-        for after in [&[][..], &inside[..1], &inside[..3]] {
-            assert_eq!(judge(&reference, after, |p| p.time as f64 / 10.0, 2500.0).1, None);
-        }
-    }
-
-    #[test]
-    fn matching_level_rejects_broken_still_probe_and_preexisting_overlay() {
-        let (mut reference, mut inside) = snipaste_trial_8();
-        for level in [0.0, 60.0, 255.0] {
-            inside[4].still = level;
-            assert_eq!(judge(&reference, &inside, |p| p.time as f64 / 10.0, 2500.0).1, None);
-        }
-        inside[4].still = 128.0;
-        reference[0].still = 0.0;
-        assert_eq!(judge(&reference, &inside, |p| p.time as f64 / 10.0, 2500.0).1, None);
-        for p in reference.iter_mut().chain(&mut inside) { p.still = 0.0; }
-        assert_eq!(judge(&reference, &inside, |p| p.time as f64 / 10.0, 2500.0).1, None);
-    }
-
-    #[test]
-    fn matching_level_does_not_hide_later_motion_or_slow_drift() {
-        let (reference, mut inside) = snipaste_trial_8();
-        for (i, p) in inside.iter_mut().enumerate() { p.moving += i as f64 * 0.5; }
-        assert_eq!(judge(&reference, &inside, |p| p.time as f64 / 10.0, 2500.0).1, None);
-        let (_, mut inside) = snipaste_trial_8();
-        inside.last_mut().unwrap().moving += 23.0;
-        assert_eq!(judge(&reference, &inside, |p| p.time as f64 / 10.0, 2500.0).1, None);
-    }
-
-    #[test]
-    fn freeze_cutoff_and_positive_time_are_strict() {
-        for tick in [0, 2200, 2499] {
-            let inside = [Probe { time: tick, still: 128.0, moving: 0.0 }];
-            assert_eq!(judge(&BEFORE, &inside, |p| p.time as f64, 2500.0).1, None);
-        }
-        let inside = [Probe { time: 2199, still: 128.0, moving: 0.0 }];
-        assert_eq!(judge(&BEFORE, &inside, |p| p.time as f64, 2500.0).1, Some(2199.0));
-    }
-}
-
-/// Content-checked timing over the harness's own test pattern, the method of `patternRuns` in
-/// bench/mac-latency and `pattern_cmd` in bench/linux-latency:
-///
-///   enquadre-bench-latency pattern <keys>|selftest <runs> [gap-ms]
-///
-/// The harness covers the primary display with its own topmost window: a still gray area and a
-/// square that changes brightness on every frame DWM composes. Only the primary display is covered
-/// and read (the tools' capture screens cover it like any other); the other monitors keep the
-/// owner's desktop, which is never read. Each run presses the keys and reads two probe areas of
-/// every frame (see `read_probes`) for 2.5 s:
-/// - `appear`: the first frame where the still area changed (a capture screen drew over it);
-/// - `frozen`: the first frame from which the square stopped changing for good, which is when a
-///   frozen copy of the screen covers it. A capture screen drawn over the live screen never
-///   freezes it. This is the moment comparable across tools and platforms.
-///
-/// `top` names the window over the still area just before Escape ("pattern" when it is the
-/// harness's own: a capture screen, if any, stacked below the pattern). `selftest` presses nothing:
-/// the harness paints its own square black and stops it, which times how long its own change takes
-/// to be seen (the method's floor, with `floor` for the key path).
+/// enquadre-bench-latency pattern <keys>|selftest <runs> [gap-ms]
+/// See docs/performance/windows-capture.md for the scoring contract.
 fn pattern(args: &[String]) -> windows::core::Result<()> {
-    use std::sync::atomic::Ordering;
     use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WindowFromPoint};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos};
     let selftest = args[2] == "selftest";
     let keys: Vec<VIRTUAL_KEY> = if selftest { Vec::new() } else { args[2].split('+').map(key).collect() };
     let runs: usize = args[3].parse().expect("runs");
     let gap = Duration::from_millis(args.get(4).map_or(1500, |g| g.parse().expect("gap-ms")));
-    // Physical pixels everywhere, matching the duplicated frames; and the display kept on, since a
-    // display that sleeps composes no frames.
-    unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-    }
     let mut frequency = 0;
-    unsafe { QueryPerformanceFrequency(&mut frequency)? };
-    let ms = |from: i64, to: i64| (to - from) as f64 * 1000.0 / frequency as f64;
-    const WINDOW_MS: f64 = 2500.0;
-
-    let frames = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Probe>::new()));
-    let (size_sender, size) = std::sync::mpsc::channel();
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+        QueryPerformanceFrequency(&mut frequency)?;
+    }
+    let epoch = now();
+    let ms = move |tick: i64| (tick - epoch) as f64 * 1000.0 / frequency as f64;
+    let millis = move || ms(now());
+    let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    assert!(width >= MARKER_WIDTH * 2 && height >= 16, "display too small for capture marker");
+    // One row short of full screen so focus assist does not suppress hotkeys.
+    let rect = RECT { left: 0, top: 0, right: width, bottom: height - 1 };
+    let points = probe_points(rect);
+    let window = open_window(w!("enquadre-bench pattern"), 0x808080, rect, true);
+    let fixture = window.0 as isize;
+    let control = selftest.then(|| open_window(w!("enquadre-bench copy"), 0x808080, rect, false));
+    let frames = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = frames.clone();
     std::thread::spawn(move || {
-        if let Err(e) = read_probes(log, size_sender) {
-            println!("{{\"error\":\"desktop duplication: {e}\"}}");
+        if let Err(e) = read_probes(log, fixture, points, millis) {
+            eprintln!("capture probe failed: {e}");
             std::process::exit(2);
         }
     });
-    let (width, height) = size.recv().expect("display size");
-    let (still, moving) = probe_rects(width, height);
-    // One pixel row short of the display, so Windows does not take it for a full-screen program
-    // (it turns on Focus Assist, and a tool may hold its hotkeys while one is in front).
-    let window = open_window(w!("enquadre-bench pattern"), 0x808080, RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 - 1 }, true);
-    // The square takes a new level on every composed frame: drawn, then DwmFlush waits for the
-    // frame that shows it. Stepping by 23 over 160 levels never repeats a level twice in a row.
-    let animated = window.0 as isize;
-    std::thread::spawn(move || {
-        let window = HWND(animated as *mut _);
-        let mut step = 0u32;
-        loop {
-            if PATTERN_PAUSED.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(1));
-                continue;
-            }
-            fill(window, &moving, 0x30 + (step * 23) % 0xA0);
-            step = step.wrapping_add(1);
-            if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() { std::thread::sleep(Duration::from_millis(4)) }
-        }
-    });
-    // The pointer rests low on the screen, away from the probes and any magnifier near them.
-    mouse(width as i32 / 2, height as i32 * 85 / 100, width, height, None);
-    std::thread::sleep(Duration::from_millis(1000));
-    // Live: in the last 150 ms the square changed at least twice and the still area holds the
-    // pattern's gray (128), so the pattern is on top and nothing is left over it.
-    let live = || {
-        let t = now();
-        let all = frames.lock().unwrap();
-        let recent: Vec<Probe> = all.iter().rev().take_while(|p| ms(p.time, t) < 150.0).copied().collect();
-        recent.windows(2).filter(|p| (p[0].moving - p[1].moving).abs() > 1.0).count() >= 2 && recent.iter().all(|p| (p.still - 128.0).abs() <= 3.0)
-    };
     let wait_live = |limit_ms: f64| {
-        let start = now();
-        while ms(start, now()) < limit_ms {
-            if live() { return true }
+        let deadline = millis() + limit_ms;
+        while millis() < deadline {
+            if let Some(marker) = capture::live_marker(&frames.lock().unwrap(), fixture, millis()) {
+                return Some(marker);
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        false
+        let all = frames.lock().unwrap();
+        for probe in all.iter().rev().take(12) {
+            eprintln!("pattern not live (fixture {fixture}, age {:.1} ms): {probe:?}", millis() - probe.read);
+        }
+        None
     };
-    if !wait_live(3000.0) {
-        println!("{{\"error\":\"the test pattern is not live on screen (frames read: {})\"}}", frames.lock().unwrap().len());
-        std::process::exit(3);
-    }
-
+    let (width, height) = (width as u32, height as u32);
+    mouse(points[0].x * 2, height as i32 * 85 / 100, width, height, None);
+    std::thread::sleep(Duration::from_millis(1000));
     for run in 0..runs {
         let before = large_windows(width, height);
-        if !wait_live(5000.0) {
-            println!("{{\"run\":{run},\"miss\":\"pattern not live before the press\"}}");
+        if !selftest && !focus(window) {
+            println!(r#"{{"run":{run},"miss":"pattern does not have keyboard focus"}}"#);
             continue;
         }
-        // The keys go to the pattern window when the tool lets them through; Delete (Lightshot's
-        // binding) must never reach another program's window.
-        if !selftest && !focus(window) && keys.contains(&VK_DELETE) {
-            println!("{{\"run\":{run},\"miss\":\"pattern not in front\"}}");
+        let Some(marker) = wait_live(5000.0) else {
+            println!(r#"{{"run":{run},"miss":"pattern not live"}}"#);
             continue;
-        }
-        let first = frames.lock().unwrap().len();
-        let pressed;
-        if selftest {
-            PATTERN_PAUSED.store(true, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(20));
-            pressed = now();
-            fill(window, &moving, 0);
+        };
+        let (pressed, earliest) = if let Some(copy) = control {
+            // Hold a real frame back while the fixture keeps moving. The observer
+            // must never score the time at which this old frame was drawn.
+            let pressed = millis();
+            std::thread::sleep(Duration::from_millis(200));
+            let earliest = millis() - pressed;
+            unsafe { SetWindowPos(copy, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+            unsafe { SendMessageW(copy, DRAW_MARKER, Some(WPARAM(marker as usize)), None); }
+            (pressed, earliest)
         } else {
-            pressed = now();
-            press(&keys);
-        }
-        while ms(pressed, now()) < WINDOW_MS { std::thread::sleep(Duration::from_millis(20)) }
-        let (appear, frozen, count) = {
-            let all = frames.lock().unwrap();
-            let inside: Vec<Probe> = all[first..].iter().filter(|p| p.time > pressed && ms(pressed, p.time) < WINDOW_MS).copied().collect();
-            let (appear, frozen) = judge(&all[first.saturating_sub(5)..first], &inside, |p| ms(pressed, p.time), WINDOW_MS);
-            // ENQUADRE_BENCH_TRACE=1: every frame of the run on stderr, for checking the rule.
-            if std::env::var_os("ENQUADRE_BENCH_TRACE").is_some() {
-                for p in all[first.saturating_sub(3)..].iter().filter(|p| ms(pressed, p.time) < WINDOW_MS) {
-                    eprintln!("  run {run}  {:.1} ms  still {:.1}  moving {:.1}", ms(pressed, p.time), p.still, p.moving);
-                }
+            (ms(press(&keys)), 0.0)
+        };
+        let remaining = (pressed + capture::WINDOW_MS - millis()).max(0.0);
+        std::thread::sleep(Duration::from_secs_f64(remaining / 1000.0));
+        let cover = cover_at(points);
+        let all = std::mem::take(&mut *frames.lock().unwrap());
+        let trial = &all[all.partition_point(|p| p.read < pressed - capture::LIVE_MS)..];
+        if std::env::var_os("ENQUADRE_BENCH_TRACE").is_some() {
+            for p in trial {
+                eprintln!("run {run} {:.3} ms drawn {} seen {:?} owner {}", p.read - pressed, p.drawn, p.seen, p.owner);
             }
-            (appear, frozen, inside.len())
-        };
-        let fmt = |v: Option<f64>| v.map_or("null".to_string(), |v| format!("{v:.1}"));
-        if selftest {
-            PATTERN_PAUSED.store(false, Ordering::SeqCst);
-            println!("{{\"run\":{run},\"selftest_frozen\":{},\"frames\":{count}}}", fmt(frozen));
-            std::thread::sleep(gap);
-            continue;
         }
-        let top = unsafe {
-            let point = windows::Win32::Foundation::POINT { x: (still.left + still.right) / 2, y: (still.top + still.bottom) / 2 };
-            let w = GetAncestor(WindowFromPoint(point), GA_ROOT);
-            if w == window { "pattern".to_string() } else { describe(w.0 as isize) }
-        };
-        let mut closed = close_capture(&before, width, height).to_string();
-        // Something still over the square once the capture screen is closed: the pattern goes back
-        // on top (after the capture screen is gone, so a later one still stacks above it).
-        if !wait_live(3000.0) {
-            unsafe { SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE)? };
-            closed += "+raised";
+        let measured = capture::judge(trial, pressed, fixture, cover);
+        if let Some(copy) = control {
+            unsafe { SetWindowPos(copy, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW)?; }
+            let frozen = measured.filter(|c| cover == copy.0 as isize && c.first_read >= earliest)
+                .map_or("null".to_owned(), |c| format!("{:.3}", c.frozen));
+            println!(r#"{{"run":{run},"selftest_frozen":{frozen},"shown_after_ms":{earliest:.3}}}"#);
+        } else {
+            let top = describe(cover);
+            let closed = close_capture(&before, width, height);
+            if let Some(c) = measured.filter(|_| wait_live(3000.0).is_some()) {
+                println!(r#"{{"run":{run},"protocol":"marker-v1","frozen":{:.3},"source_frame_ms":{:.3},"first_read_ms":{:.3},"confirmed_ms":{:.3},"stable_samples":{},"max_gap_ms":{:.3},"top":"{top}","closed":"{closed}"}}"#,
+                    c.frozen, c.source, c.first_read, c.confirmed, c.samples, c.max_gap);
+            } else {
+                println!(r#"{{"run":{run},"miss":"no verified frozen capture","top":"{top}","closed":"{closed}"}}"#);
+            }
         }
-        println!("{{\"run\":{run},\"appear\":{},\"frozen\":{},\"frames\":{count},\"top\":\"{top}\",\"closed\":\"{closed}\"}}", fmt(appear), fmt(frozen));
-        std::thread::sleep(gap);
+        // Spread presses over a 60 Hz refresh interval, identically for every tool.
+        if run + 1 < runs {
+            std::thread::sleep(gap + Duration::from_millis((run as u64 * 7) % 17));
+        }
     }
     Ok(())
 }
 
-/// The timing floor for `pattern`:
-///
-///   enquadre-bench-latency floor
-///
-/// Registers Ctrl+Shift+F11 and, the moment it arrives, shows a black topmost window over the
-/// primary display the way a capture tool shows its capture screen (the moving square stops, so it
-/// reads as frozen); Escape hides it. Whatever `pattern ctrl+shift+f11` measures for it is the cost
-/// of the key path and DWM, with no capture work at all. Runs until it is stopped.
+/// A solid black overlay on Ctrl+Shift+F11. The pattern observer must reject it:
+/// it covers the desktop but contains no readable screenshot. Escape hides it.
 fn floor() -> windows::core::Result<()> {
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, HWND_TOPMOST, MSG, SW_HIDE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WM_HOTKEY};
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let (_, _, _, width, height) = duplicate_primary()?;
+    let (_, width, height) = duplicate_primary()?;
     let window = open_window(w!("enquadre-bench floor"), 0, RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 }, false);
     unsafe {
         RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F11.0 as u32)?;
@@ -1177,7 +978,7 @@ fn main() -> windows::core::Result<()> {
         processes(&owners).contains(&pid)
     };
 
-    let (dup, _, _, width, height) = duplicate_primary()?;
+    let (dup, width, height) = duplicate_primary()?;
     let mut frequency = 0;
     unsafe { QueryPerformanceFrequency(&mut frequency)? };
     // The pointer rests mid-screen, as a person's would; tools that snap to windows see the desktop.
@@ -1207,7 +1008,7 @@ fn main() -> windows::core::Result<()> {
             (Some(icon), _) => click(*icon),
             (_, Some(exe)) => { let _ = std::process::Command::new(exe).spawn(); }
             _ if physical.is_some() => {}
-            _ => press(&keys),
+            _ => { press(&keys); }
         }
         let mut result = None;
         let mut shown: Option<i64> = None;

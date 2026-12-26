@@ -24,11 +24,13 @@ export function OverviewPlatformHeader() {
     <>
       <div className="docs-install-stats">
         <Link href="/benchmarks/" className="stat-summary-link">
-          <span>{stat.capture}</span>
-          <span className="stat-muted">capture</span>
-          <span className="stat-muted" aria-hidden="true">
-            ·
-          </span>
+          {stat.capture && (
+            <>
+              <span>{stat.capture}</span>
+              <span className="stat-muted">capture</span>
+              <span className="stat-muted" aria-hidden="true">·</span>
+            </>
+          )}
           <span>{stat.idle}</span>
           <span className="stat-muted">{`idle (${stat.label})`}</span>
         </Link>
@@ -42,7 +44,7 @@ export function OverviewPlatformHeader() {
       </div>
 
       <header className="docs-header">
-        <h1>The fastest screenshot tool, without the bloat</h1>
+        <h1>A fast screenshot tool without the bloat</h1>
         <p className="tagline">{stat.tagline}</p>
       </header>
     </>
