@@ -7,13 +7,39 @@ use crate::{
 };
 use x11rb::{
     CURRENT_TIME, NONE,
-    connection::Connection,
-    protocol::{Event, xproto::*},
+    connection::{Connection, RequestConnection},
+    protocol::{
+        Event,
+        render::{Color, ConnectionExt as _, CreatePictureAux, PictOp, Transform},
+        xkb::{self, ConnectionExt as _},
+        xproto::*,
+    },
+    rust_connection::RustConnection,
 };
 
 type Error = Box<dyn std::error::Error>;
-use x11rb::protocol::render::{Color, ConnectionExt as _, CreatePictureAux, PictOp, Transform};
-use x11rb::rust_connection::RustConnection;
+
+/// Use the base symbol in the event's XKB group. The selector handles modifiers separately.
+fn shortcut_keysym(event: &KeyPressEvent, first: Keycode, keys: &[xkb::KeySymMap]) -> Option<xkeysym::Keysym> {
+    let key = keys.get(usize::from(event.detail.checked_sub(first)?))?;
+    let groups = key.group_info & 0x0f;
+    if groups == 0 {
+        return None;
+    }
+    // XkbGroupForCoreState reads the group from bits 13 and 14. A key such as Space
+    // can define fewer groups than the keyboard and specify how to map the others.
+    let requested = ((event.state.bits() >> 13) & 3) as u8;
+    let group = match xkb::GroupsWrap::from(key.group_info & 0xc0) {
+        _ if requested < groups => requested,
+        xkb::GroupsWrap::CLAMP_INTO_RANGE => groups - 1,
+        xkb::GroupsWrap::REDIRECT_INTO_RANGE => {
+            let target = (key.group_info >> 4) & 3;
+            if target < groups { target } else { 0 }
+        }
+        _ => requested % groups,
+    };
+    key.syms.get(usize::from(group) * usize::from(key.width)).copied().map(xkeysym::Keysym::new)
+}
 
 struct Overlay {
     scale: f32,
@@ -330,6 +356,7 @@ fn freeze(
     let freeze = c.copy_area(screen.root, pixmap, gc, origin.0.try_into()?, origin.1.try_into()?, 0, 0, w, h)?;
     let pointer = EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
     let mask = pointer | EventMask::KEY_PRESS | EventMask::KEY_RELEASE | EventMask::EXPOSURE;
+    c.prefetch_extension_information(xkb::X11_EXTENSION_NAME)?;
     c.create_window(
         depth,
         win,
@@ -344,11 +371,16 @@ fn freeze(
         &CreateWindowAux::new().background_pixmap(pixmap).override_redirect(1).event_mask(mask),
     )?
     .check()?;
+    // Negotiate XKB before mapping the window so even queued events carry the layout.
+    let xkb = c.xkb_use_extension(1, 0)?;
     if !include_cursor {
         c.map_window(win)?;
         c.flush()?;
     }
     let formats = c.render_query_pict_formats()?.reply()?;
+    if !xkb.reply()?.supported {
+        return Err("XKB 1.0 is required for capture shortcuts".into());
+    }
     create_original.check()?;
     create_gc.check()?;
     freeze.check()?;
@@ -465,9 +497,14 @@ fn select(
     mut on_selection: impl FnMut(&image::RgbaImage, Rect),
 ) -> Result<(Outcome, u32), Error> {
     let c = buffers.c;
-    let min = c.setup().min_keycode;
-    let keys = c.get_keyboard_mapping(min, c.setup().max_keycode - min + 1)?.reply()?;
+    let keys = c.send_trait_request_with_reply(xkb::GetMapRequest {
+        device_spec: xkb::ID::USE_CORE_KBD.into(),
+        full: xkb::MapPart::KEY_SYMS,
+        ..Default::default()
+    })?;
     let pos = c.query_pointer(buffers.window)?.reply()?;
+    let keys = keys.reply()?;
+    let symbols = keys.map.syms_rtrn.ok_or("missing XKB key symbols")?;
     overlay.sel.pointer_move((pos.win_x.into(), pos.win_y.into()), None);
     crate::trace("x11-selector-ready");
     let mut draw_stats = crate::debug::FrameStats::new("x11.draw");
@@ -578,8 +615,7 @@ fn select(
             Event::ButtonPress(e) if e.detail == 3 => overlay.sel.right_down(),
             Event::ButtonRelease(e) if e.detail == 3 => overlay.sel.right_up(),
             Event::KeyPress(e) | Event::KeyRelease(e) => {
-                let sym = keys.keysyms[usize::from(e.detail - min) * usize::from(keys.keysyms_per_keycode)];
-                overlay.key(xkeysym::Keysym::new(sym), e)
+                shortcut_keysym(&e, keys.first_key_sym, &symbols).map_or(Response::Ignored, |sym| overlay.key(sym, e))
             }
             Event::Error(e) => return Err(format!("X11 overlay: {e:?}").into()),
             _ => Response::Ignored,
@@ -739,6 +775,42 @@ mod tests {
         assert_eq!(image.get_pixel(w as u32 - 1, 0).0, [255, 0, 255, 255]);
         assert_eq!(image.get_pixel(w as u32 - 1, h as u32 - 1).0, [255, 0, 255, 255]);
         Ok(())
+    }
+
+    #[test]
+    fn shortcuts_follow_the_layout_in_each_key_event() {
+        use xkeysym::Keysym;
+        // The bottom-left letter is Z on US and W on French. Each layout has four levels.
+        let key = xkb::KeySymMap {
+            group_info: 2,
+            width: 4,
+            syms: vec![Keysym::z.raw(), Keysym::Z.raw(), 0, 0, Keysym::w.raw(), Keysym::W.raw(), 0, 0],
+            ..Default::default()
+        };
+        let keys = [xkb::KeySymMap::default(), key];
+        let mut event = KeyPressEvent { detail: 52, ..Default::default() };
+        assert_eq!(shortcut_keysym(&event, 51, &keys), Some(Keysym::z));
+        event.state = KeyButMask::from(1u16 << 13) | KeyButMask::CONTROL;
+        assert_eq!(shortcut_keysym(&event, 51, &keys), Some(Keysym::w));
+        event.detail = 51;
+        assert_eq!(shortcut_keysym(&event, 51, &keys), None);
+    }
+
+    #[test]
+    fn shortcuts_use_the_keys_own_group_policy() {
+        use xkeysym::Keysym;
+        let mut keys = [xkb::KeySymMap {
+            group_info: 2,
+            width: 1,
+            syms: vec![Keysym::w.raw(), Keysym::z.raw()],
+            ..Default::default()
+        }];
+        let third = KeyPressEvent { detail: 25, state: KeyButMask::from(2u16 << 13), ..Default::default() };
+        assert_eq!(shortcut_keysym(&third, 25, &keys), Some(Keysym::w));
+        keys[0].group_info = 2 | u8::from(xkb::GroupsWrap::CLAMP_INTO_RANGE);
+        assert_eq!(shortcut_keysym(&third, 25, &keys), Some(Keysym::z));
+        keys[0].group_info = 2 | u8::from(xkb::GroupsWrap::REDIRECT_INTO_RANGE) | (1 << 4);
+        assert_eq!(shortcut_keysym(&third, 25, &keys), Some(Keysym::z));
     }
 
     #[test]

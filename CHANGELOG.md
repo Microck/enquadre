@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- On X11, shortcuts on the capture screen follow the active keyboard layout, even if you switch layouts during a capture.
 - On X11, dragging to the right or bottom edge now includes the last column or row of pixels.
 - On macOS, Snap to windows now highlights and selects the window under the pointer even when the Dock is visible.
 - On X11, press R to reuse the last region when you start a new capture with `Enquadre --capture`.
