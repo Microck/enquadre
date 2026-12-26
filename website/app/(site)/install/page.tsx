@@ -86,7 +86,15 @@ export default function InstallPage() {
 
         <ul className="compact-notes">
           <li>
-            Unsigned binary, so SmartScreen may prompt once on first run. See the{' '}
+            Unsigned binary, so SmartScreen may prompt once on first run. Free code signing by{' '}
+            <a href="https://about.signpath.io/" target="_blank" rel="noopener noreferrer">
+              SignPath.io
+            </a>
+            , with a certificate by{' '}
+            <a href="https://signpath.org/" target="_blank" rel="noopener noreferrer">
+              SignPath Foundation
+            </a>
+            , is planned but not active yet. See the{' '}
             <a href="/docs/code-signing/">code signing policy</a>.
           </li>
           <li>
