@@ -54,8 +54,7 @@ pub struct Settings {
     pub notifications: bool,
     /// macOS: show Enquadre in the Dock in addition to the menu bar.
     pub dock_icon: bool,
-    /// Wayland: the last region used and its output's name, for R (each capture there is a
-    /// fresh process, so it can't stay in memory).
+    /// Last region and output for R across Wayland and standalone X11 capture processes.
     pub region: Option<(String, [i32; 4])>,
     /// Copies and saves made from the editor, counted until the star reminder is answered
     /// (`editor_ui::star_wait`). Internal state, not an option.
@@ -272,6 +271,11 @@ fn update_file<T>(path: &std::path::Path, change: impl FnOnce(&mut Settings) -> 
         Err(e) => return Err(e),
     };
     let answer = change(&mut settings);
+    if let Some((name, _)) = &settings.region
+        && name.contains(['\n', '\r'])
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "monitor name contains a line break"));
+    }
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(format(&settings).as_bytes())?;
     temp.persist(path)?;
@@ -327,18 +331,25 @@ fn parse(text: &str) -> Settings {
             },
             "check-updates" => settings.check_updates = value == "on",
             "region" => {
-                let parts: Vec<&str> = value.split(' ').collect();
-                if let [name, rest @ ..] = &parts[..]
-                    && let Ok(r) = rest.iter().map(|v| v.parse()).collect::<Result<Vec<i32>, _>>()
-                    && let Ok(r) = <[i32; 4]>::try_from(r)
-                {
-                    settings.region = Some((name.to_string(), r));
+                if let Some(region) = parse_region(value) {
+                    settings.region = Some(region);
                 }
             }
             _ => {}
         }
     }
     settings
+}
+
+fn parse_region(value: &str) -> Option<(String, [i32; 4])> {
+    // RandR monitor names can contain spaces. Only the last four fields are coordinates.
+    let mut fields = value.rsplitn(5, ' ');
+    let mut rect = [0; 4];
+    for coordinate in rect.iter_mut().rev() {
+        *coordinate = fields.next()?.parse().ok()?;
+    }
+    let name = fields.next()?;
+    (!name.contains('\r')).then(|| (name.to_owned(), rect))
 }
 
 fn parse_quick(value: &str) -> Quick {
@@ -417,6 +428,39 @@ fn format(settings: &Settings) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_region_keeps_the_monitor_name_and_coordinates_between_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.txt");
+        let region = ("HDMI 1".to_owned(), [56, 48, 64, 56]);
+        update_file(&path, |s| s.region = Some(region.clone())).unwrap();
+        update_file(&path, |s| s.snap = false).unwrap();
+        let saved = load_file(&path).unwrap();
+        assert_eq!(saved.region, Some(region));
+        assert!(!saved.snap);
+    }
+
+    #[test]
+    fn a_malformed_region_does_not_clear_an_unnamed_output() {
+        let saved = parse("region  1 2 3 4\nregion screen 5 6 broken 8\nregion bad\rname 5 6 7 8\n");
+        assert_eq!(saved.region, Some((String::new(), [1, 2, 3, 4])));
+    }
+
+    #[test]
+    fn monitor_names_cannot_add_settings_lines_or_erase_the_last_region() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.txt");
+        let previous = ("screen".to_owned(), [1, 2, 3, 4]);
+        update_file(&path, |s| s.region = Some(previous.clone())).unwrap();
+        for name in ["screen\nafter echo", "screen\r"] {
+            let error = update_file(&path, |s| s.region = Some((name.into(), [5, 6, 7, 8]))).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        }
+        let saved = load_file(&path).unwrap();
+        assert_eq!(saved.after, None);
+        assert_eq!(saved.region, Some(previous));
+    }
 
     #[test]
     fn concurrent_updates_keep_every_change() {
