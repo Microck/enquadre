@@ -31,6 +31,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   ENQUADRE_UPDATE_PUBKEY: ${{ vars.ENQUADRE_UPDATE_PUBKEY }}
+  # The one version allowed to publish without benchmark-results.json. 0.1.22 ships while the Mac
+  # runner cannot create Linux VMs (hdiutil fails), so no commit can qualify. Every other version
+  # still needs evidence. Delete this and its `if` below once the runner works.
+  BENCHMARK_WAIVED_VERSION: 0.1.22
 
 jobs:
   version:
@@ -211,6 +215,7 @@ jobs:
           merge-multiple: true
           path: dist
       - name: Collect qualified release benchmark results
+        if: env.VERSION != env.BENCHMARK_WAIVED_VERSION
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONDONTWRITEBYTECODE: '1'

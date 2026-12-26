@@ -1,6 +1,6 @@
 # Changelog
 
-### Unreleased
+### 0.1.22
 
 - On X11, shortcuts on the capture screen follow the active keyboard layout, even if you switch layouts during a capture.
 - On X11, dragging to the right or bottom edge now includes the last column or row of pixels.
