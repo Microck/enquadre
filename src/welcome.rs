@@ -175,8 +175,9 @@ impl Render for Welcome {
                                 div()
                                     .flex()
                                     .flex_col()
+                                    .min_w_0()
                                     .child("Screen recording")
-                                    .child(div().text_size(px(12.)).text_color(rgb(QUIET)).child("macOS asks once so Enquadre can see the screen.")),
+                                    .child(div().text_size(px(12.)).text_color(rgb(QUIET)).child("macOS asks once for screen access.")),
                             )
                             .child(
                                 button("allow", false)
