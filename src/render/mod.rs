@@ -1557,6 +1557,19 @@ mod tests {
                 assert!(mixed_baseline.abs_diff(baseline) <= 1, "{text}: baseline {mixed_baseline}, not {baseline}");
             }
 
+            // Fonts such as DejaVu Sans Bold have outline versions of some of these emoji.
+            let (system, font_id) = fallback_text_system().unwrap();
+            if system.all_font_names().iter().any(|name| name == "Noto Color Emoji") {
+                let color = |text| {
+                    let layout = system.layout_line(text, gpui::px(font_size), font_id);
+                    layout.runs.iter().flat_map(|run| &run.glyphs).all(|glyph| glyph.is_emoji)
+                };
+                for emoji in ["😀", "❤\u{fe0f}", "👍🏽", "🇪🇸", "👨\u{200d}👩\u{200d}👧"] {
+                    assert!(color(emoji), "{emoji} is not drawn in color");
+                }
+                assert!(!color("❤\u{fe0e}") && !color("A"));
+            }
+
             let (w, h) = text_size(text, font_size);
             assert!(w > 0. && h > font_size * LINE_HEIGHT);
 
