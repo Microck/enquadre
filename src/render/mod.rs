@@ -51,6 +51,13 @@ fn bundled_covers(line: &str) -> bool {
     line.chars().all(|ch| TEXT_FONT.glyph_id(ch).0 != 0)
 }
 
+/// The size at which the OS text system draws letters as large as `ab_glyph` does at `font_size`.
+/// `ab_glyph` scales the font's ascent + descent to the size, GPUI scales its em square.
+fn fallback_size(font_size: f32) -> gpui::Pixels {
+    let units_per_em = TEXT_FONT.units_per_em().expect("bundled font has an em size");
+    gpui::px(font_size * units_per_em / TEXT_FONT.height_unscaled())
+}
+
 pub const LINE_HEIGHT: f32 = 1.25;
 /// Highlight box opacity (the ShareX default, 25%).
 const HIGHLIGHT_ALPHA: f32 = 63. / 255.;
@@ -555,7 +562,7 @@ fn line_width(font: &ab_glyph::PxScaleFont<&FontRef<'_>>, line: &str, font_size:
     if !bundled_covers(line)
         && let Some((system, font_id)) = fallback_text_system()
     {
-        return f32::from(system.layout_line(line, gpui::px(font_size), font_id).width);
+        return f32::from(system.layout_line(line, fallback_size(font_size), font_id).width);
     }
     line_width_ab(font, line)
 }
@@ -570,7 +577,7 @@ fn line_x_for_offset(
     if !bundled_covers(line)
         && let Some((system, font_id)) = fallback_text_system()
     {
-        let layout = system.layout_line(line, gpui::px(font_size), font_id);
+        let layout = system.layout_line(line, fallback_size(font_size), font_id);
         return f32::from(layout.x_for_index(offset));
     }
     line_x_for_offset_ab(font, line, offset)
@@ -585,7 +592,7 @@ fn line_closest_offset(
     if !bundled_covers(line)
         && let Some((system, font_id)) = fallback_text_system()
     {
-        let layout = system.layout_line(line, gpui::px(font_size), font_id);
+        let layout = system.layout_line(line, fallback_size(font_size), font_id);
         return layout.closest_index_for_x(gpui::px(target_x.max(0.)));
     }
     line_closest_offset_ab(font, line, target_x)
@@ -679,22 +686,21 @@ fn text_mask(mask: &mut Mask, at: Pt, text: &str, font_size: f32) -> Vec<ColorGl
     let font = TEXT_FONT.as_scaled(PxScale::from(font_size));
     let line_height = font_size * LINE_HEIGHT;
     // CSS line boxes center the font's ascent+descent in the line height.
-    let ab_leading = (line_height - (font.ascent() - font.descent())) / 2.;
+    let leading = (line_height - (font.ascent() - font.descent())) / 2.;
     let mut color_glyphs = Vec::new();
     for (row, line) in text.split('\n').enumerate() {
-        let line_top = at.y + row as f32 * line_height;
+        // Every line keeps Inter's baseline, so letters stay put when a fallback glyph joins them.
+        let baseline = at.y + row as f32 * line_height + leading + font.ascent();
         if !bundled_covers(line)
             && let Some((system, font_id)) = fallback_text_system()
         {
-            let layout = system.layout_line(line, gpui::px(font_size), font_id);
-            let leading = (line_height - f32::from(layout.ascent) - f32::from(layout.descent)) / 2.;
-            let baseline = line_top + leading + f32::from(layout.ascent);
+            let layout = system.layout_line(line, fallback_size(font_size), font_id);
             for run in &layout.runs {
                 for glyph in &run.glyphs {
                     let Ok((bounds, size, bytes)) = system.rasterize_glyph_bitmap(
                         run.font_id,
                         glyph.id,
-                        gpui::px(font_size),
+                        fallback_size(font_size),
                         glyph.is_emoji,
                     ) else {
                         continue;
@@ -721,7 +727,6 @@ fn text_mask(mask: &mut Mask, at: Pt, text: &str, font_size: f32) -> Vec<ColorGl
             }
             continue;
         }
-        let baseline = line_top + ab_leading + font.ascent();
         let mut x = at.x;
         let mut previous = None;
         for ch in line.chars() {
@@ -1525,10 +1530,33 @@ mod tests {
     #[test]
     fn cjk_text_shapes_and_renders_via_os_fallback() {
         gpui::Application::headless().run(|cx| {
+            // Register the editor's fonts so Latin letters use Inter here too.
+            cx.text_system().add_fonts(crate::fonts::editor_faces()).unwrap();
             set_text_system(cx.text_system().clone());
 
             let text = "Hello 日本語\nテスト";
             let font_size = 32.;
+
+            // A character outside Inter must not resize or move the letters beside it.
+            let measure = |text: &str| {
+                let mut image = RgbaImage::from_pixel(700, 160, Rgba([255; 4]));
+                draw_single(&mut image, &Shape {
+                    crop_with_source: false,
+                    kind: Kind::Text(pt(16., 16.), text.into()),
+                    color: [0; 3],
+                    size: 100. / crate::edit::TEXT_SIZE_FACTOR,
+                });
+                let (width, _) = text_offset(text, "Hello".len(), 100.);
+                let inked = |&y: &u32| (0..16 + width as u32).any(|x| image.get_pixel(x, y)[0] < 128);
+                (width, (0..160).rev().find(inked).unwrap())
+            };
+            let (width, baseline) = measure("Hello");
+            for text in ["Hello 日本語", "Hello 😀"] {
+                let (mixed_width, mixed_baseline) = measure(text);
+                assert!((mixed_width - width).abs() < 1., "{text}: {mixed_width} wide, not {width}");
+                assert!(mixed_baseline.abs_diff(baseline) <= 1, "{text}: baseline {mixed_baseline}, not {baseline}");
+            }
+
             let (w, h) = text_size(text, font_size);
             assert!(w > 0. && h > font_size * LINE_HEIGHT);
 
