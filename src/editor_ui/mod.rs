@@ -307,8 +307,8 @@ pub enum Output {
     Save { format: Format, ask: bool },
 }
 
-/// Receives the composed image and requested output action. Returns success.
-pub type OutputHandler = Rc<dyn Fn(RgbaImage, Output, &mut Window, &mut App) -> bool>;
+/// Resolves after the copy or save finishes. Opening a dialog isn't a successful save.
+pub type OutputHandler = Rc<dyn Fn(RgbaImage, Output, &mut Window, &mut App) -> gpui::Task<bool>>;
 
 /// What the editor needs from its platform shell.
 pub struct Hooks {
@@ -332,6 +332,12 @@ struct OcrPrompt {
     choice: OcrEngine,
     installed: bool,
     error: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiscardChoice {
+    Cancel,
+    Discard,
 }
 
 /// Active text-annotation edit state. Byte ranges are UTF-8 offsets into that shape's text.
@@ -631,6 +637,7 @@ pub struct EditorView {
     picked_color: Option<u32>,
     format_menu: bool,
     shortcuts: bool,
+    discard_choice: Option<DiscardChoice>,
     ocr_prompt: Option<OcrPrompt>,
     ocr_status: Option<&'static str>,
     /// Copy shows a short confirmation ("Copied", "Copied text", "Copied #RRGGBB") briefly; the
@@ -709,6 +716,7 @@ impl EditorView {
             picked_color: None,
             format_menu: false,
             shortcuts: false,
+            discard_choice: None,
             ocr_prompt: None,
             ocr_status: None,
             copied: None,
@@ -1314,7 +1322,9 @@ impl Render for EditorView {
             .on_key_down(cx.listener(Self::key))
             // Dropping an image file adds it as a layer at the drop point, like Ctrl+V.
             .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
-                if let Some(image) = paths.paths().iter().find_map(|path| image::open(path).ok()) {
+                if this.discard_choice.is_none()
+                    && let Some(image) = paths.paths().iter().find_map(|path| image::open(path).ok())
+                {
                     this.input();
                     let at = this.to_work(bounds, window.mouse_position());
                     this.add_layer(image.into_rgba8(), at, window, cx);
@@ -1364,7 +1374,8 @@ impl Render for EditorView {
             .child(div().absolute().right(px(12.)).bottom(px(12.)).child(self.zoom_pill(zoom, scale, cx)))
             .when(self.star.showing, |s| s.child(div().absolute().left(px(12.)).bottom(px(12.)).child(self.star_card(cx))))
             .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, window, cx)))
-            .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)));
+            .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)))
+            .when_some(self.discard_choice, |s, choice| s.child(self.discard_panel(choice, cx)));
         #[cfg(target_os = "linux")]
         let view = view.children(Self::resize_handles(window));
         let shapes = self.model.doc().shapes.len();
@@ -1520,7 +1531,7 @@ pub fn preview(image: RgbaImage, name: String, output: std::path::PathBuf) {
                 image.width(),
                 image.height()
             );
-            saved
+            gpui::Task::ready(saved)
         });
         let hooks = Hooks {
             output: on_output,

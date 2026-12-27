@@ -530,6 +530,7 @@ pub struct Editor {
     history: Vec<Document>,
     index: usize,
     live: Option<Document>,
+    saved: Document,
 }
 
 impl Editor {
@@ -545,6 +546,7 @@ impl Editor {
         };
         Self {
             source: display_frame(source),
+            saved: document.clone(),
             history: vec![document],
             index: 0,
             live: None,
@@ -554,6 +556,15 @@ impl Editor {
     /// The document as currently shown, including a gesture in progress.
     pub fn doc(&self) -> &Document {
         self.live.as_ref().unwrap_or(&self.history[self.index])
+    }
+
+    pub fn has_unsaved_edits(&self) -> bool {
+        self.doc() != &self.saved
+    }
+
+    /// An undo followed by an edit can replace the saved step at the same history index.
+    pub fn mark_saved(&mut self, snapshot: Document) {
+        self.saved = snapshot;
     }
 
     /// Starts or continues a gesture and returns the document to change.
@@ -826,6 +837,37 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsaved_edits_follow_the_saved_document_across_undo_and_new_edits() {
+        let mut editor = Editor::new(RgbaImage::new(40, 30));
+        assert!(!editor.has_unsaved_edits());
+        editor.edit().flip = true;
+        editor.commit();
+        assert!(editor.has_unsaved_edits());
+        editor.undo();
+        assert!(!editor.has_unsaved_edits());
+
+        editor.redo();
+        let saving = editor.doc().clone();
+        editor.edit().frame.enabled = true;
+        editor.commit();
+        // The save dialog finishes after another edit.
+        editor.mark_saved(saving);
+        assert!(editor.has_unsaved_edits());
+        editor.undo();
+        assert!(!editor.has_unsaved_edits());
+        editor.undo();
+        assert!(editor.has_unsaved_edits());
+        editor.redo();
+        assert!(!editor.has_unsaved_edits());
+
+        // Replace the saved step with a different edit at the same undo index.
+        editor.undo();
+        editor.set_crop(Rect::spanning(pt(1., 1.), pt(20., 20.)));
+        editor.commit();
+        assert!(editor.has_unsaved_edits());
+    }
 
     #[test]
     fn drag_preview_captures_one_revision_without_cloning_history() {

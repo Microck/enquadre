@@ -369,6 +369,28 @@ impl EditorView {
             .child(div().absolute().top(px(HEADER - 6.)).left(px(left)).child(menu))
     }
 
+    pub(super) fn discard_panel(&self, focused: DiscardChoice, cx: &Context<Self>) -> impl IntoElement {
+        let button = |label: &'static str, choice: DiscardChoice| {
+            div().id(label).flex().items_center().h(px(32.)).px(px(14.)).rounded(px(8.))
+                .cursor_pointer().border_1().border_color(rgba(EDGE))
+                .when(focused == choice, |s| primary_fill(s).border_color(rgba(FOCUS)))
+                .when(focused != choice, |s| s.hover(|s| s.bg(rgba(HOVER))).active(|s| s.bg(rgba(PRESSED))))
+                .on_click(cx.listener(move |this, _, window, cx| this.answer_discard(choice, window, cx)))
+                .child(label)
+        };
+        div().id("discard-scrim").absolute().size_full().flex().items_center().justify_center()
+            .cursor_default().bg(rgba(0x0000008c)).occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .child(
+                panel().flex_col().p(px(20.)).gap(px(16.))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Discard unsaved edits?"))
+                    .child(div().flex().gap(px(8.))
+                        .child(button("Cancel", DiscardChoice::Cancel))
+                        .child(button("Discard", DiscardChoice::Discard))),
+            )
+    }
+
     pub(super) fn shortcuts_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let rows: &[(&str, &[(&str, &str)])] = &[
             ("Tools", &[

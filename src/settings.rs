@@ -28,6 +28,8 @@ pub struct Settings {
     pub folder: Option<PathBuf>,
     /// Ask where to save with a dialog; when false, Save writes directly to `save_folder()`.
     pub ask_save: bool,
+    /// Ask before Escape discards unsaved edits. Configurable only in settings.txt.
+    pub confirm_discard: bool,
     /// The editor's last tool, colors and sizes (`editor_ui::Prefs`), stored opaquely.
     pub editor: Option<String>,
     /// Which shortcut copies as soon as a selection is made, skipping the action bar.
@@ -187,6 +189,7 @@ impl Default for Settings {
             quality: 92,
             folder: None,
             ask_save: true,
+            confirm_discard: true,
             editor: None,
             region: None,
             after: None,
@@ -312,6 +315,7 @@ fn parse(text: &str) -> Settings {
             }
             "folder" if !value.is_empty() => settings.folder = Some(value.into()),
             "ask-save" => settings.ask_save = value == "on",
+            "confirm-discard" => settings.confirm_discard = value != "off",
             "editor" if !value.is_empty() => settings.editor = Some(value.to_owned()),
             "quick-copy" => settings.quick_copy = parse_quick(value),
             "quick-save" => settings.quick_save = parse_quick(value),
@@ -407,6 +411,7 @@ fn format(settings: &Settings) -> String {
         text += &format!("folder {}\n", folder.display());
     }
     text += &format!("ask-save {}\n", if settings.ask_save { "on" } else { "off" });
+    text += &format!("confirm-discard {}\n", if settings.confirm_discard { "on" } else { "off" });
     if let Some(after) = &settings.after {
         text += &format!("after {after}\n");
     }
@@ -499,6 +504,7 @@ mod tests {
             quality: 80,
             folder: Some(r"C:\Users\me\Pictures\Shots and more".into()),
             ask_save: false,
+            confirm_discard: false,
             editor: Some("tool=4 color=ff3b30".into()),
             region: Some(("DP-1".into(), [1, 2, 300, 400])),
             after: Some("curl -F file=@{file} https://example.com".into()),
@@ -582,6 +588,14 @@ mod tests {
         let formatted = format(&enabled);
         assert!(formatted.contains("dock-icon on\n"));
         assert!(parse(&formatted).dock_icon);
+    }
+
+    #[test]
+    fn only_explicitly_turning_off_confirm_discard_skips_the_prompt() {
+        assert!(parse("").confirm_discard);
+        assert!(parse("confirm-discard invalid").confirm_discard);
+        assert!(!parse("confirm-discard off").confirm_discard);
+        assert!(parse("confirm-discard off\nconfirm-discard on").confirm_discard);
     }
 
     #[test]
