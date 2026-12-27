@@ -1,0 +1,54 @@
+// Shows the app in the phone's language. English is the source text, written in index.html.
+
+const LANGUAGES = ['es', 'gl', 'eu', 'ca'];
+
+const PHRASES = {
+  // English: [Spanish, Galician, Basque, Catalan]
+  'Open': ['Abrir', 'Abrir', 'Ireki', 'Obre'],
+  'Undo': ['Deshacer', 'Desfacer', 'Desegin', 'Desfés'],
+  'Save': ['Guardar', 'Gardar', 'Gorde', 'Desa'],
+  'Share': ['Compartir', 'Compartir', 'Partekatu', 'Comparteix'],
+  'Add': ['Añadir', 'Engadir', 'Gehitu', 'Afegeix'],
+  'Tool': ['Herramienta', 'Ferramenta', 'Tresna', 'Eina'],
+  'Arrow': ['Flecha', 'Frecha', 'Gezia', 'Fletxa'],
+  'Text': ['Texto', 'Texto', 'Testua', 'Text'],
+  'Redact': ['Tapar', 'Tapar', 'Estali', 'Tapa'],
+  'Step': ['Paso', 'Paso', 'Urratsa', 'Pas'],
+  'Crop': ['Recortar', 'Recortar', 'Moztu', 'Retalla'],
+  'Color': ['Color', 'Cor', 'Kolorea', 'Color'],
+  'Red': ['Rojo', 'Vermello', 'Gorria', 'Vermell'],
+  'Yellow': ['Amarillo', 'Amarelo', 'Horia', 'Groc'],
+  'Green': ['Verde', 'Verde', 'Berdea', 'Verd'],
+  'Blue': ['Azul', 'Azul', 'Urdina', 'Blau'],
+  'White': ['Blanco', 'Branco', 'Zuria', 'Blanc'],
+  'Black': ['Negro', 'Negro', 'Beltza', 'Negre'],
+  'Open a screenshot, or share one to Enquadre from your gallery.': [
+    'Abre una captura o compártela con Enquadre desde la galería.',
+    'Abre unha captura ou compártea con Enquadre desde a galería.',
+    'Ireki pantaila-argazki bat, edo partekatu Enquadre-rekin galeriatik.',
+    'Obre una captura o comparteix-la amb Enquadre des de la galeria.',
+  ],
+  'That file could not be opened. Choose a PNG, JPEG or WebP image.': [
+    'No se ha podido abrir ese archivo. Elige una imagen PNG, JPEG o WebP.',
+    'Non se puido abrir ese ficheiro. Escolle unha imaxe PNG, JPEG ou WebP.',
+    'Ezin izan da fitxategi hori ireki. Aukeratu PNG, JPEG edo WebP irudi bat.',
+    "No s'ha pogut obrir aquest fitxer. Tria una imatge PNG, JPEG o WebP.",
+  ],
+};
+
+// The first of the phone's languages that the app speaks.
+const language = navigator.languages
+  .map((tag) => tag.split('-')[0])
+  .find((code) => code === 'en' || LANGUAGES.includes(code)) ?? 'en';
+
+export const translate = (phrase) => PHRASES[phrase]?.[LANGUAGES.indexOf(language)] ?? phrase;
+
+export function translatePage() {
+  document.documentElement.lang = language;
+  for (const element of document.querySelectorAll('[aria-label]')) {
+    element.ariaLabel = translate(element.ariaLabel);
+  }
+  for (const element of document.querySelectorAll('[data-translate]')) {
+    element.textContent = translate(element.textContent);
+  }
+}

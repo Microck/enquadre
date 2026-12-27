@@ -1,4 +1,5 @@
 import { drawCropPreview, rectOf, render, visibleArea } from './draw.js';
+import { translate, translatePage } from './translate.js';
 
 const { canvas, file, message, options, save, share, textDialog, textInput, undo } =
   Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element]));
@@ -18,7 +19,7 @@ async function open(blob) {
   try {
     image = await createImageBitmap(blob);
   } catch {
-    message.textContent = 'That file could not be opened. Choose a PNG, JPEG or WebP image.';
+    message.textContent = translate('That file could not be opened. Choose a PNG, JPEG or WebP image.');
     message.hidden = false;
     return;
   }
@@ -123,5 +124,6 @@ async function openShared() {
   open(await shared.blob());
 }
 
+translatePage();
 navigator.serviceWorker.register('sw.js');
 openShared();
