@@ -142,11 +142,19 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
             match c.wait_for_event()? {
                 Event::MapNotify(_) | Event::ConfigureNotify(_) | Event::CirculateNotify(_) => {
                     // Grab crossing events go to the window under the pointer.
-                    // A higher window can receive that event instead of ours.
+                    // A window stacked above ours can receive it if it overlaps the screen.
                     let stack = c.query_tree(root)?.reply()?.children;
                     for above in stack.into_iter().rev().take_while(|id| *id != window) {
-                        if c.get_window_attributes(above)?.reply().is_ok_and(|attrs| attrs.map_state == MapState::VIEWABLE) {
-                            return Ok(grab()?);
+                        if !c.get_window_attributes(above)?.reply().is_ok_and(|attrs| attrs.map_state == MapState::VIEWABLE) {
+                            continue;
+                        }
+                        let Ok(bounds) = c.get_geometry(above)?.reply() else { continue };
+                        let (x, y) = (i32::from(bounds.x), i32::from(bounds.y));
+                        let borders = 2 * i32::from(bounds.border_width);
+                        if x < i32::from(screen.width_in_pixels) && x + i32::from(bounds.width) + borders > 0
+                            && y < i32::from(screen.height_in_pixels) && y + i32::from(bounds.height) + borders > 0
+                        {
+                            return grab();
                         }
                     }
                 }
@@ -445,7 +453,7 @@ fn freeze(
         0,
         WindowClass::INPUT_OUTPUT,
         screen.root_visual,
-        &CreateWindowAux::new().background_pixmap(pixmap).override_redirect(1).event_mask(mask),
+        &CreateWindowAux::new().override_redirect(1).event_mask(mask),
     )?
     .check()?;
     // Negotiate XKB before mapping the window so even queued events carry the layout.
