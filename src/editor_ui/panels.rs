@@ -395,7 +395,7 @@ impl EditorView {
         let rows: &[(&str, &[(&str, &str)])] = &[
             ("Tools", &[
                 ("Select and move", "1 · V"), ("Pen", "2 · P"), ("Highlight", "3 · H"),
-                ("Arrow", "4 · A"), ("Rectangle", "5 · U"), ("Text", "6 · X"),
+                ("Arrow", "4 · A"), ("Shapes", "5 · U"), ("Text", "6 · X"),
                 ("Redact", "7 · R"), ("Crop", "8 · C"), ("Frame", "9 · B"), ("Spotlight", "S"), ("Numbered step", "N"),
                 ("Color picker", "I"),
             ]),

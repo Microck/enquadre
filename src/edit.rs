@@ -58,6 +58,16 @@ impl Rect {
         }
     }
 
+    pub fn square(fixed: Pt, pointer: Pt) -> Rect {
+        let delta = pointer - fixed;
+        let side = delta.x.abs().max(delta.y.abs());
+        Rect::spanning(fixed, fixed + pt(side.copysign(delta.x), side.copysign(delta.y)))
+    }
+
+    pub fn center(&self) -> Pt {
+        pt(self.x + self.w / 2., self.y + self.h / 2.)
+    }
+
     pub fn right(&self) -> f32 {
         self.x + self.w
     }
@@ -124,8 +134,10 @@ pub enum RedactStyle {
 pub enum Kind {
     Pen(Vec<Pt>),
     Arrow(Pt, Pt),
+    Line(Pt, Pt),
     /// An outline with an optional solid RGB fill.
     Rectangle(Rect, Option<u32>),
+    Circle(Rect, Option<u32>),
     /// Translucent box that keeps text readable (the ShareX highlight).
     Highlight(Rect),
     /// Text with its top-left corner at the point. Text stays upright when the image rotates.
@@ -190,7 +202,9 @@ impl Shape {
         let kind = match &self.kind {
             Kind::Pen(points) => Kind::Pen(points.iter().map(|&p| f(p)).collect()),
             Kind::Arrow(a, b) => Kind::Arrow(f(*a), f(*b)),
+            Kind::Line(a, b) => Kind::Line(f(*a), f(*b)),
             Kind::Rectangle(r, fill) => Kind::Rectangle(rect(r), *fill),
+            Kind::Circle(r, fill) => Kind::Circle(rect(r), *fill),
             Kind::Highlight(r) => Kind::Highlight(rect(r)),
             Kind::Text(at, text, bg) => Kind::Text(f(*at), text.clone(), *bg),
             Kind::Redact(r, style, strength, outside) => Kind::Redact(rect(r), *style, *strength, *outside),
@@ -210,10 +224,11 @@ impl Shape {
         7. * scale + self.size * 2.
     }
 
-    /// The box this shape resizes by: rect shapes and image layers. Arrows resize by their ends.
+    /// The box this shape resizes by: rect shapes and image layers. Arrows and lines resize by their ends.
     pub fn rect(&self) -> Option<Rect> {
         match &self.kind {
             Kind::Rectangle(r, _)
+            | Kind::Circle(r, _)
             | Kind::Highlight(r)
             | Kind::Redact(r, ..)
             | Kind::Spotlight(r)
@@ -260,7 +275,8 @@ impl Shape {
                     h,
                 }
             }
-            Kind::Rectangle(r, _) => grow(*r),
+            Kind::Line(a, b) => grow(Rect::spanning(*a, *b)),
+            Kind::Rectangle(r, _) | Kind::Circle(r, _) => grow(*r),
             Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) | Kind::Image(r, _) => *r,
             Kind::Step(at, _) => {
                 let r = self.step_radius(1.);
@@ -280,6 +296,12 @@ impl Shape {
             Kind::Arrow(a, b) => {
                 distance(p, *a, *b) <= reach || render::hit_arrow_head(p, *a, *b, self.size, tolerance)
             }
+            Kind::Line(a, b) => distance(p, *a, *b) <= reach,
+            Kind::Circle(r, fill) => {
+                let delta = p - r.center();
+                let edge = delta.x.hypot(delta.y) - r.w / 2.;
+                edge <= reach && (fill.is_some() || edge >= -reach)
+            }
             Kind::Rectangle(r, fill) => {
                 r.contains(p, reach) && (fill.is_some() || !inset(*r, reach).contains(p, 0.))
             }
@@ -295,17 +317,17 @@ impl Shape {
     pub fn is_visible(&self) -> bool {
         match &self.kind {
             Kind::Pen(_) => true,
-            Kind::Arrow(a, b) => (*a - *b).x.hypot((*a - *b).y) >= 2.,
+            Kind::Arrow(a, b) | Kind::Line(a, b) => (*a - *b).x.hypot((*a - *b).y) >= 2.,
             Kind::Text(_, text, _) => !text.trim().is_empty(),
             Kind::Step(..) => true,
             _ => self.rect().is_some_and(|r| r.w >= 2. && r.h >= 2.),
         }
     }
 
-    /// Resize handles: the box corners, or the arrow's two ends. Text and pen strokes only move.
+    /// Resize handles: the box corners, or the two ends of a line or arrow. Text and pen strokes only move.
     pub fn handles(&self) -> Vec<Pt> {
         match &self.kind {
-            Kind::Arrow(a, b) => vec![*a, *b],
+            Kind::Arrow(a, b) | Kind::Line(a, b) => vec![*a, *b],
             _ => self.rect().map(|r| r.corners().to_vec()).unwrap_or_default(),
         }
     }
@@ -315,7 +337,8 @@ impl Shape {
     /// picture never stretches, and stay within [`LAYER_MAX`] times `orient.size()`.
     pub fn drag_handle(&mut self, index: usize, fixed: Pt, from: Pt, p: Pt, orient: Orient) {
         match &mut self.kind {
-            Kind::Arrow(a, b) => *(if index == 0 { a } else { b }) = p,
+            Kind::Arrow(a, b) | Kind::Line(a, b) => *(if index == 0 { a } else { b }) = p,
+            Kind::Circle(r, _) => *r = Rect::square(fixed, p),
             Kind::Rectangle(r, _) | Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) => {
                 *r = Rect::spanning(fixed, p);
             }
