@@ -646,6 +646,26 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
+fn changed_guides(old: Option<[Rect; 2]>, new: Option<[Rect; 2]>) -> impl Iterator<Item = Rect> + Clone {
+    [0, 1].into_iter().flat_map(move |axis| {
+        let before = old.map(|lines| lines[axis]);
+        let after = new.map(|lines| lines[axis]);
+        before.into_iter().chain(after).filter(move |_| before != after)
+    })
+}
+
+#[test]
+fn dirty_strips_follow_guide_visibility_and_motion() {
+    let v = [3, 0, 4, 100];
+    let h = [0, 7, 100, 8];
+    let moved = [0, 9, 100, 10];
+    let lines = Some([v, h]);
+    assert!(changed_guides(None, lines).eq([v, h]));
+    assert!(changed_guides(lines, None).eq([v, h]));
+    assert!(changed_guides(lines, lines).next().is_none());
+    assert!(changed_guides(lines, Some([v, moved])).eq([h, moved]));
+}
+
 fn paint(hwnd: HWND, kind: usize) {
     let timer = crate::debug::start_frame();
     unsafe {
@@ -673,11 +693,9 @@ fn paint(hwnd: HWND, kind: usize) {
                 // Pointer events can coalesce. Erase the last painted crosshair, not the
                 // previous event's. Submit each strip independently to the layered window.
                 let full = to_rect(area) == [0, 0, overlay.width() as i32, overlay.height() as i32];
-                let changed = overlay.painted_guides.zip(overlay.sel.guides()).filter(|_| !full);
-                let regions = changed.into_iter()
-                    .flat_map(|(old, new)| old.into_iter().zip(new))
-                    .filter(|(old, new)| old != new)
-                    .flat_map(|(old, new)| [from_rect(old), from_rect(new)])
+                let regions = changed_guides(overlay.painted_guides, overlay.sel.guides())
+                    .take_while(move |_| !full)
+                    .map(from_rect)
                     .chain([area]);
                 for dirty in regions.clone() {
                     let saved = SaveDC(dc);

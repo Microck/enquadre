@@ -902,32 +902,42 @@ fn capture_key(event: &NSEvent) -> Option<Key> {
     Some(match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
-        8 if plain => Key::PickColor,
-        5 if plain => Key::Guides, // G
         KEY_SPACE => Key::Space,
         48 => Key::Tab,
         123 => Key::Left,
         124 => Key::Right,
         125 => Key::Down,
         126 => Key::Up,
-        46 => Key::Magnifier, // M
-        13 => Key::Snap,      // W
-        15 => Key::Repeat,    // R
+        _ if plain => match event.charactersIgnoringModifiers()?.to_string().as_str() {
+            "c" | "C" => Key::PickColor,
+            "g" | "G" => Key::Guides,
+            "m" | "M" => Key::Magnifier,
+            "w" | "W" => Key::Snap,
+            "r" | "R" => Key::Repeat,
+            _ => return None,
+        },
         _ => return None,
     })
 }
 
 #[test]
-fn command_shortcuts_follow_the_keyboard_layout() {
+fn capture_shortcuts_follow_the_keyboard_layout() {
     use objc2_app_kit::NSEventType;
     use objc2_foundation::NSString;
-    let command = |code, text: &str| {
+    use NSEventModifierFlags as Flags;
+    let key = |code, text: &str, flags| {
         let chars = NSString::from_str(text);
         let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-            NSEventType::KeyDown, CGPoint::default(), NSEventModifierFlags::Command, 0., 0, None, &chars, &chars, false, code,
+            NSEventType::KeyDown, CGPoint::default(), flags, 0., 0, None, &chars, &chars, false, code,
         ).unwrap();
         capture_key(&event)
     };
+    assert_eq!(key(5, "i", Flags::empty()), None);
+    assert_eq!(key(32, "g", Flags::empty()), Some(Key::Guides));
+    assert_eq!(key(32, "G", Flags::Shift), Some(Key::Guides));
+    assert_eq!(key(32, "g", Flags::Option), None);
+    assert_eq!(key(34, "c", Flags::empty()), Some(Key::PickColor));
+    let command = |code, text: &str| key(code, text, Flags::Command);
     // Dvorak puts O, J and period on the US S, C and E keys.
     assert_eq!(command(1, "o"), None);
     assert_eq!(command(8, "j"), None);
