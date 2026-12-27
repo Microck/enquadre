@@ -16,6 +16,7 @@ use x11rb::{
         xproto::*,
     },
     rust_connection::RustConnection,
+    wrapper::GrabServer,
 };
 
 type Error = Box<dyn std::error::Error>;
@@ -175,20 +176,36 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
     c.create_window(
         0, window, root, 0, 0, screen.width_in_pixels, screen.height_in_pixels, 0, WindowClass::INPUT_ONLY, 0,
         &CreateWindowAux::new().override_redirect(1).event_mask(
-            EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW | EventMask::FOCUS_CHANGE,
+            EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW | EventMask::FOCUS_CHANGE | EventMask::PROPERTY_CHANGE,
         ),
     )?.check()?;
+    // A CLI capture has no shortcut timestamp. Use the server's PropertyNotify
+    // time for both focus requests so a newer focus change takes precedence.
+    let name = Atom::from(AtomEnum::WM_NAME);
+    c.change_property(PropMode::APPEND, window, name, AtomEnum::STRING, 8, 0, &[])?.check()?;
     c.map_window(window)?.check()?;
-    let previous = c.get_input_focus()?.reply()?;
-    c.set_input_focus(InputFocus::POINTER_ROOT, window, CURRENT_TIME)?.check()?;
-
-    crate::trace("x11-waiting-for-pointer");
+    let mut restore = None;
     let result = (|| {
         while !grab()? {
             if !c.query_pointer(root)?.reply()?.same_screen {
                 return Ok(false);
             }
             match c.wait_for_event()? {
+                Event::PropertyNotify(e) if e.window == window && e.atom == name && restore.is_none() => {
+                    // Timestamps can tie. Keep the read and write atomic, never the event wait.
+                    let guard = GrabServer::grab(c)?;
+                    let previous = c.get_input_focus()?;
+                    let focus = c.set_input_focus(InputFocus::POINTER_ROOT, window, e.time)?;
+                    drop(guard);
+                    let current = c.get_input_focus()?.reply()?;
+                    focus.check()?;
+                    // X11 silently ignores stale focus requests.
+                    if current.focus != window {
+                        return Ok(false);
+                    }
+                    restore = Some((previous.reply()?, e.time));
+                    crate::trace("x11-waiting-for-pointer");
+                }
                 Event::MapNotify(_) | Event::ConfigureNotify(_) | Event::CirculateNotify(_) => {
                     if listener_covered(c, screen, window)? {
                         return grab();
@@ -208,11 +225,15 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
         Ok(true)
     })();
     // Leave newer focus choices alone. The former window may have closed.
-    if c.get_input_focus()?.reply()?.focus == window {
-        let _ = c.set_input_focus(previous.revert_to, previous.focus, CURRENT_TIME)?.check();
+    if let Some((previous, time)) = restore {
+        let _guard = GrabServer::grab(c)?;
+        if c.get_input_focus()?.reply()?.focus == window {
+            c.set_input_focus(previous.revert_to, previous.focus, time)?.ignore_error();
+        }
     }
     c.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT))?;
-    c.destroy_window(window)?;
+    // Finish restoring focus before cancellation drops the X11 connection.
+    c.destroy_window(window)?.check()?;
     result
 }
 
