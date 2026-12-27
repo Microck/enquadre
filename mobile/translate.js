@@ -11,6 +11,8 @@ const PHRASES = {
   'Add': ['Añadir', 'Engadir', 'Gehitu', 'Afegeix'],
   'Tool': ['Herramienta', 'Ferramenta', 'Tresna', 'Eina'],
   'Arrow': ['Flecha', 'Frecha', 'Gezia', 'Fletxa'],
+  'Straight': ['Recta', 'Recta', 'Zuzena', 'Recta'],
+  'Hand-drawn': ['A mano', 'Á man', 'Eskuz', 'A mà'],
   'Text': ['Texto', 'Texto', 'Testua', 'Text'],
   'Redact': ['Tapar', 'Tapar', 'Estali', 'Tapa'],
   'Step': ['Paso', 'Paso', 'Urratsa', 'Pas'],

@@ -14,7 +14,7 @@ let versions = [];
 // position into a new version, which is only a preview until the finger lifts.
 let gesture;
 let typing; // The text being written, before it joins the document.
-let selected; // Position in `marks` of the text that a new color or background changes.
+let selected; // Position in `marks` of the arrow or text that a new color or background changes.
 
 const current = () => versions.at(-1);
 const isCropping = () => options.tool.value === 'crop';
@@ -124,7 +124,9 @@ function startMark(start) {
     };
   }
 
-  const mark = { tool: options.tool.value, color: options.color.value, from: start, text: '' };
+  const mark = {
+    tool: options.tool.value, color: options.color.value, style: options.arrowStyle.value, from: start, text: '',
+  };
   selected = undefined;
   return { update: (point) => withMarks([...marks, { ...mark, to: point }]) };
 }
@@ -137,6 +139,8 @@ function isBigEnough({ crop, marks }) {
   if (mark.tool === 'arrow') return Math.hypot(w, h) > 10;
   return mark.tool !== 'redact' || (w > 10 && h > 10);
 }
+
+const isRestylable = ({ tool }) => tool === 'arrow' || tool === 'text';
 
 function isOverTrash({ clientX, clientY }) {
   const { left, right, top, bottom } = trash.getBoundingClientRect();
@@ -161,7 +165,7 @@ function finishTyping() {
   commit({ ...current(), marks: [...current().marks, mark] });
 }
 
-// Changes the selected text, if there is one.
+// Changes the selected mark, if there is one.
 function restyle(change) {
   if (selected === undefined) return redraw();
   commit({ ...current(), marks: current().marks.map((mark, i) => (i === selected ? { ...mark, ...change } : mark)) });
@@ -201,12 +205,15 @@ canvas.onpointerup = (event) => {
   const version = update(end);
   gesture = undefined;
 
-  if (grabbed) selected = grabbed.tool === 'text' && !deleted ? current().marks.indexOf(grabbed) : undefined;
-  if (selected !== undefined) options.background.checked = grabbed.background;
+  if (grabbed) {
+    selected = isRestylable(grabbed) && !deleted ? current().marks.indexOf(grabbed) : undefined;
+    if (grabbed.tool === 'text') options.background.checked = grabbed.background;
+  }
   if (deleted) return commit({ ...current(), marks: current().marks.filter((mark) => mark !== grabbed) });
   if (grabbed) return commit(end.x === start.x && end.y === start.y ? current() : version);
   if (!isBigEnough(version)) return redraw();
   if (options.tool.value === 'text') return startTyping(version.marks.at(-1));
+  if (options.tool.value === 'arrow') selected = version.marks.length - 1;
   commit(version);
 };
 
@@ -227,7 +234,7 @@ undo.onclick = () => {
   redraw();
 };
 
-// Choosing a tool, even the same one again, lets go of the selected text.
+// Choosing a tool, even the same one again, lets go of the selected mark.
 tools.onclick = () => {
   selected = undefined;
   showControls();

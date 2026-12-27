@@ -58,6 +58,14 @@ canvas { max-width: 100%; max-height: 100%; min-height: 0; touch-action: pinch-z
 #tools input, #file { position: absolute; opacity: 0; pointer-events: none; }
 label:has(:focus-visible) { outline: 2px solid #fafafa; }
 
+#tools { position: relative; }
+#tools img { pointer-events: none; }
+/* The corner mark says that holding the button opens a menu. */
+#arrowButton { position: relative; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+#arrowButton::after { content: ""; position: absolute; top: 6px; right: 6px; border: 4px solid; border-color: #ababb4 #ababb4 transparent transparent; }
+#arrowStyles { position: absolute; bottom: 100%; left: 12px; display: flex; gap: 4px; padding: 8px; border-radius: 16px; background: #27272a; box-shadow: 0 4px 16px #000; }
+#arrowStyles label { width: 88px; }
+
 #colors, #cropActions { height: 64px; }
 #colors input { appearance: none; flex: none; width: 32px; height: 32px; margin: 0; border: 2px solid #52525b; border-radius: 50%; }
 #colors input:checked { outline: 3px solid #fafafa; outline-offset: 2px; }

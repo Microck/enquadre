@@ -1,7 +1,7 @@
 // Draws a screenshot and its marks. Arrow and step proportions follow src/render/mod.rs.
 //
-// Every mark is { tool, color, from, to, text, background } in the pixels of the original
-// image. `background` puts text on a box of its color.
+// Every mark is { tool, color, from, to, style, text, background } in the pixels of the
+// original image. `style` is for arrows, and `background` puts text on a box of its color.
 
 // Crop handles, as fractions of the crop's width and height: four corners and four sides.
 const HANDLES = [
@@ -47,7 +47,7 @@ export function render(canvas, image, marks, area) {
   let step = 0;
   for (const mark of marks) {
     ctx.fillStyle = ctx.strokeStyle = mark.color;
-    if (mark.tool === 'arrow') drawArrow(ctx, mark, stroke);
+    if (mark.tool === 'arrow') (mark.style === 'hand' ? drawHandArrow : drawArrow)(ctx, mark, stroke);
     if (mark.tool === 'text') drawText(ctx, mark, stroke);
     if (mark.tool === 'redact') drawRedaction(ctx, mark);
     if (mark.tool === 'step') drawStep(ctx, mark, stroke, ++step);
@@ -85,13 +85,15 @@ export function drawCursor(canvas, image, mark, pixel) {
   ctx.fillRect(right - 1.5 * pixel, mark.to.y - height / 2, 3 * pixel, height);
 }
 
-// Outlines the text that a new color or background would change.
+// Outlines the mark that a new color or background would change.
 export function drawSelection(canvas, image, mark, pixel) {
   const ctx = canvas.getContext('2d');
+  const stroke = strokeOf(image);
+  const box = mark.tool === 'text' ? textBox(ctx, mark, stroke) : arrowBox(mark, stroke);
   ctx.strokeStyle = '#0a84ff';
   ctx.lineWidth = 1.5 * pixel;
   ctx.setLineDash([5 * pixel, 4 * pixel]);
-  ctx.strokeRect(...textBox(ctx, mark, strokeOf(image)));
+  ctx.strokeRect(...box);
 }
 
 // The crop handle closest to the finger, if it is within reach.
@@ -114,11 +116,10 @@ export function findMark(canvas, image, marks, point, reach) {
 }
 
 function outlineOf(ctx, mark, stroke) {
-  const { from, to } = mark;
+  const { to } = mark;
   const outline = new Path2D();
   if (mark.tool === 'arrow') {
-    outline.moveTo(from.x, from.y);
-    outline.lineTo(to.x, to.y);
+    for (const { x, y } of shaftOf(mark, stroke)) outline.lineTo(x, y);
   } else if (mark.tool === 'step') {
     outline.arc(to.x, to.y, stepRadius(stroke), 0, Math.PI * 2);
   } else if (mark.tool === 'text') {
@@ -150,6 +151,59 @@ function drawArrow(ctx, { from, to }, stroke) {
   ctx.lineTo(length - head, -head * 0.6);
   ctx.fill();
   ctx.restore();
+}
+
+// The points that an arrow's shaft goes through.
+const shaftOf = (mark, stroke) => (mark.style === 'hand' ? handCurve(mark, stroke) : [mark.from, mark.to]);
+
+// The box around an arrow, with some padding.
+function arrowBox(mark, stroke) {
+  const xs = shaftOf(mark, stroke).map(({ x }) => x);
+  const ys = shaftOf(mark, stroke).map(({ y }) => y);
+  const [left, top] = [Math.min(...xs) - stroke * 4, Math.min(...ys) - stroke * 4];
+  return [left, top, Math.max(...xs) + stroke * 4 - left, Math.max(...ys) + stroke * 4 - top];
+}
+
+// The shaft of a hand-drawn arrow: a gentle arc with a slight wobble, as 25 points.
+function handCurve({ from, to }, stroke) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy) || 1;
+  return Array.from({ length: 25 }, (_, i) => {
+    const t = i / 24;
+    const bend = length * 0.5 * t * (1 - t) + stroke * 0.25 * Math.sin(t * Math.PI * 3);
+    return { x: from.x + dx * t + (dy / length) * bend, y: from.y + dy * t - (dx / length) * bend };
+  });
+}
+
+function drawHandArrow(ctx, mark, stroke) {
+  const curve = handCurve(mark, stroke);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // The line gets thicker towards the tip, like a marker pressed harder.
+  for (let i = 1; i < curve.length; i++) {
+    ctx.lineWidth = stroke * (0.6 + (0.3 * i) / curve.length);
+    ctx.beginPath();
+    ctx.moveTo(curve[i - 1].x, curve[i - 1].y);
+    ctx.lineTo(curve[i].x, curve[i].y);
+    ctx.stroke();
+  }
+
+  // An open head whose two strokes are uneven and slightly curved.
+  const tip = curve.at(-1);
+  const beforeTip = curve.at(-4);
+  const direction = Math.atan2(tip.y - beforeTip.y, tip.x - beforeTip.x);
+  const size = Math.min(stroke * 6, Math.hypot(mark.to.x - mark.from.x, mark.to.y - mark.from.y) * 0.4);
+  const behindTip = (angle, distance) => [
+    tip.x - Math.cos(direction + angle) * distance,
+    tip.y - Math.sin(direction + angle) * distance,
+  ];
+  ctx.beginPath();
+  ctx.moveTo(...behindTip(0.65, size));
+  ctx.quadraticCurveTo(...behindTip(0.35, size * 0.5), tip.x, tip.y);
+  ctx.quadraticCurveTo(...behindTip(-0.3, size * 0.45), ...behindTip(-0.55, size * 0.9));
+  ctx.stroke();
 }
 
 function drawText(ctx, mark, stroke) {

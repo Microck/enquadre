@@ -12,6 +12,7 @@
   <link rel="apple-touch-icon" href="icons/app-192.png">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
+  <script type="module" src="arrow-menu.js"></script>
 </head>
 <body>
   <header id="header">
@@ -47,7 +48,11 @@
       <button class="primary" data-translate>Add</button>
     </fieldset>
     <fieldset id="tools" aria-label="Tool">
-      <label><input type="radio" name="tool" value="arrow" checked><img src="icons/arrow.svg" alt=""><span data-translate>Arrow</span></label>
+      <div id="arrowStyles" hidden>
+        <label><input type="radio" name="arrowStyle" value="straight" checked><img src="icons/arrow.svg" alt=""><span data-translate>Straight</span></label>
+        <label><input type="radio" name="arrowStyle" value="hand"><img src="icons/arrow-hand.svg" alt=""><span data-translate>Hand-drawn</span></label>
+      </div>
+      <label id="arrowButton"><input type="radio" name="tool" value="arrow" checked><img src="icons/arrow.svg" alt=""><span data-translate>Arrow</span></label>
       <label><input type="radio" name="tool" value="text"><img src="icons/text.svg" alt=""><span data-translate>Text</span></label>
       <label><input type="radio" name="tool" value="redact"><img src="icons/redact.svg" alt=""><span data-translate>Redact</span></label>
       <label><input type="radio" name="tool" value="step"><img src="icons/step.svg" alt=""><span data-translate>Step</span></label>
