@@ -38,7 +38,7 @@ Settings are plain `name value` lines in `settings.txt`:
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\Enquadre` |
 | macOS | `~/Library/Application Support/Enquadre` |
-| Linux | `~/.config/Enquadre` |
+| Linux | `$XDG_CONFIG_HOME/Enquadre` if set, otherwise `~/.config/Enquadre` |
 
 **Open settings file** in the settings window opens `settings.txt` in your text editor. To keep settings in another folder, set the `ENQUADRE_SETTINGS_DIR` environment variable to that folder.
 

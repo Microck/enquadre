@@ -108,6 +108,10 @@ impl EditorView {
                         let _ = this.update(cx, |this, cx| {
                             if let Some(snapshot) = snapshot {
                                 this.model.mark_saved(snapshot);
+                                if this.discard_choice.is_some() && !this.model.has_unsaved_edits() {
+                                    this.discard_choice = None;
+                                    cx.notify();
+                                }
                             }
                             match output {
                                 Output::Copy if this.copy_request == request => this.confirm("Copied", cx),
