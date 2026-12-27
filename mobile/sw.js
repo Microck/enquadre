@@ -2,7 +2,7 @@
 
 const APP_FILES = [
   './', 'app.js', 'draw.js', 'translate.js', 'style.css', 'manifest.webmanifest', 'icons/app-192.png',
-  ...['arrow', 'crop', 'download', 'image', 'redact', 'redo', 'step', 'text'].map((name) => `icons/${name}.svg`),
+  ...['arrow', 'crop', 'delete', 'download', 'image', 'redact', 'redo', 'step', 'text'].map((name) => `icons/${name}.svg`),
 ];
 
 self.oninstall = (event) => {
@@ -23,10 +23,11 @@ async function receiveShare(request) {
   return Response.redirect('./', 303);
 }
 
-// The network first, so updates arrive on the next launch; the saved copy when offline.
+// The network first, so updates arrive on the next launch; the saved copy when offline. Asking the
+// server every time keeps the browser from mixing old and new files.
 async function loadAppFile(request) {
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { cache: 'no-cache' });
     if (response.ok) await (await caches.open('app')).put(request, response.clone());
     return response;
   } catch {

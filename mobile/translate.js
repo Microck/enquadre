@@ -15,6 +15,8 @@ const PHRASES = {
   'Redact': ['Tapar', 'Tapar', 'Estali', 'Tapa'],
   'Step': ['Paso', 'Paso', 'Urratsa', 'Pas'],
   'Crop': ['Recortar', 'Recortar', 'Moztu', 'Retalla'],
+  'Reset': ['Restablecer', 'Restablecer', 'Berrezarri', 'Restableix'],
+  'Done': ['Listo', 'Feito', 'Eginda', 'Fet'],
   'Color': ['Color', 'Cor', 'Kolorea', 'Color'],
   'Red': ['Rojo', 'Vermello', 'Gorria', 'Vermell'],
   'Yellow': ['Amarillo', 'Amarelo', 'Horia', 'Groc'],

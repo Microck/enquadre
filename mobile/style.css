@@ -35,9 +35,22 @@ button:disabled { opacity: .4; }
 img { width: 24px; height: 24px; filter: invert(1); }
 .mirrored { transform: scaleX(-1); }
 
-main { flex: 1; min-height: 0; display: grid; place-items: center; padding: 8px; }
+main { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; padding: 8px; }
 /* One finger draws; two fingers use the browser's own zoom. */
 canvas { max-width: 100%; max-height: 100%; min-height: 0; touch-action: pinch-zoom; }
+#trash {
+  position: absolute;
+  bottom: 16px;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #27272ae6;
+  pointer-events: none;
+  transition: transform .15s;
+}
+#trash.active { background: #dc2626; transform: scale(1.25); }
 #message { max-width: 28ch; text-align: center; color: #ababb4; }
 
 #tools label { flex: 1; display: grid; justify-items: center; gap: 4px; padding: 8px 0; border-radius: 12px; font-size: 12px; }
@@ -45,6 +58,7 @@ canvas { max-width: 100%; max-height: 100%; min-height: 0; touch-action: pinch-z
 #tools input, #file { position: absolute; opacity: 0; pointer-events: none; }
 label:has(:focus-visible) { outline: 2px solid #fafafa; }
 
+#colors, #cropActions { height: 64px; }
 #colors input { appearance: none; width: 32px; height: 32px; margin: 4px; border: 2px solid #52525b; border-radius: 50%; }
 #colors input:checked { outline: 3px solid #fafafa; outline-offset: 2px; }
 #colors [value="#ff3b30"] { background: #ff3b30; }
@@ -59,4 +73,4 @@ dialog form { display: flex; gap: 8px; }
 /* 16px stops iOS from zooming in when the field gets focus. */
 #textInput { flex: 1; min-width: 0; padding: 0 12px; border: 1px solid #52525b; border-radius: 12px; background: #18181b; color: inherit; font-size: 16px; }
 
-[hidden] { display: none; }
+[hidden] { display: none !important; }

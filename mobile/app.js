@@ -1,18 +1,43 @@
-import { drawCropPreview, rectOf, render, visibleArea } from './draw.js';
+import { drawCropFrame, findHandle, findMark, rectOf, render } from './draw.js';
 import { translate, translatePage } from './translate.js';
 
-const { canvas, file, message, options, save, share, textDialog, textInput, undo } =
-  Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element]));
+const {
+  canvas, colors, cropActions, cropDone, cropReset, file, message, options, save, share, textDialog, textInput, trash, undo,
+} = Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element]));
 
 let image;
-let marks = [];
-let draft; // The mark under the finger, until it lifts.
+// Every version of the document, { crop, marks }, oldest first. Versions never change once added.
+let versions = [];
+// What the finger is doing: { start, update, grabbed, version }. `update` turns the finger's
+// position into a new version, which is only a preview until the finger lifts.
+let gesture;
+
+const current = () => versions.at(-1);
+const isCropping = () => options.tool.value === 'crop';
+const wholeImage = () => ({ x: 0, y: 0, w: image.width, h: image.height });
+
+// Cropping shows the whole image, with a margin so the handles at its edges are easy to reach.
+function shownArea() {
+  if (!isCropping()) return current().crop;
+  const margin = Math.round(Math.max(image.width, image.height) * 0.04);
+  return { x: -margin, y: -margin, w: image.width + margin * 2, h: image.height + margin * 2 };
+}
+
+// One screen pixel, measured in image pixels.
+const pixelSize = () => canvas.width / canvas.getBoundingClientRect().width;
 
 function redraw() {
-  const cropping = draft?.tool === 'crop';
-  render(canvas, image, draft && !cropping ? [...marks, draft] : marks);
-  if (cropping) drawCropPreview(canvas, image, marks, draft);
-  undo.disabled = !marks.length;
+  if (!image) return;
+  const { crop, marks } = gesture?.version ?? current();
+  render(canvas, image, marks, shownArea());
+  if (isCropping()) drawCropFrame(canvas, image, crop, pixelSize());
+  trash.hidden = !gesture?.grabbed;
+  undo.disabled = versions.length < 2;
+}
+
+function commit(version) {
+  if (version !== current()) versions.push(version);
+  redraw();
 }
 
 async function open(blob) {
@@ -23,27 +48,88 @@ async function open(blob) {
     message.hidden = false;
     return;
   }
-  marks = [];
+  versions = [{ crop: wholeImage(), marks: [] }];
   message.hidden = true;
   canvas.hidden = save.disabled = share.disabled = false;
   redraw();
 }
 
-// Where the finger is, in pixels of the original image and never outside the visible part.
+const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+
+// Where the finger is, in pixels of the original image and never outside the part in use.
 function pointAt(event) {
-  const area = visibleArea(image, marks);
-  const along = (offset, shown, size) => Math.round(Math.min(Math.max(offset / shown, 0), 1) * size);
+  const shown = canvas.getBoundingClientRect();
+  const area = shownArea();
+  const limits = isCropping() ? wholeImage() : area;
+  const x = area.x + ((event.clientX - shown.x) / shown.width) * area.w;
+  const y = area.y + ((event.clientY - shown.y) / shown.height) * area.h;
   return {
-    x: area.x + along(event.offsetX, canvas.clientWidth, area.w),
-    y: area.y + along(event.offsetY, canvas.clientHeight, area.h),
+    x: Math.round(clamp(x, limits.x, limits.x + limits.w)),
+    y: Math.round(clamp(y, limits.y, limits.y + limits.h)),
   };
 }
 
+function startCrop(start) {
+  const { crop } = current();
+  const withCrop = (rect) => ({ ...current(), crop: rect });
+  const from = { x: crop.x, y: crop.y };
+  const to = { x: crop.x + crop.w, y: crop.y + crop.h };
+
+  const handle = findHandle(crop, start, 28 * pixelSize());
+  if (handle) {
+    // A corner moves both of its sides. The handle in the middle of a side moves only that one.
+    const pull = (point, side) => ({
+      x: handle.x === side ? point.x : [from, to][side].x,
+      y: handle.y === side ? point.y : [from, to][side].y,
+    });
+    return { update: (point) => withCrop(rectOf({ from: pull(point, 0), to: pull(point, 1) })) };
+  }
+
+  const isInside = start.x > from.x && start.x < to.x && start.y > from.y && start.y < to.y;
+  const isWhole = crop.w === image.width && crop.h === image.height;
+  if (isInside && !isWhole) {
+    return {
+      update: (point) => withCrop({
+        ...crop,
+        x: clamp(crop.x + point.x - start.x, 0, image.width - crop.w),
+        y: clamp(crop.y + point.y - start.y, 0, image.height - crop.h),
+      }),
+    };
+  }
+  return { update: (point) => withCrop(rectOf({ from: start, to: point })) };
+}
+
+function startMark(start) {
+  const { marks } = current();
+  const withMarks = (list) => ({ ...current(), marks: list });
+
+  const grabbed = findMark(canvas, image, marks, start, 14 * pixelSize());
+  if (grabbed) {
+    const move = (corner, point) => ({ x: corner.x + point.x - start.x, y: corner.y + point.y - start.y });
+    return {
+      grabbed,
+      update: (point) => withMarks(marks.map((mark) => (
+        mark === grabbed ? { ...mark, from: move(mark.from, point), to: move(mark.to, point) } : mark
+      ))),
+    };
+  }
+
+  const mark = { tool: options.tool.value, color: options.color.value, from: start, text: '' };
+  return { update: (point) => withMarks([...marks, { ...mark, to: point }]) };
+}
+
 // Ignores accidental taps with the tools that need a drag.
-function isBigEnough({ tool, from, to }) {
-  if (tool === 'step' || tool === 'text') return true;
-  const { w, h } = rectOf({ from, to });
-  return tool === 'arrow' ? Math.hypot(w, h) > 10 : w > 10 && h > 10;
+function isBigEnough({ crop, marks }) {
+  if (isCropping()) return crop.w > 10 && crop.h > 10;
+  const mark = marks.at(-1);
+  const { w, h } = rectOf(mark);
+  if (mark.tool === 'arrow') return Math.hypot(w, h) > 10;
+  return mark.tool !== 'redact' || (w > 10 && h > 10);
+}
+
+function isOverTrash({ clientX, clientY }) {
+  const { left, right, top, bottom } = trash.getBoundingClientRect();
+  return clientX > left && clientX < right && clientY > top && clientY < bottom;
 }
 
 function askForText() {
@@ -57,39 +143,71 @@ function askForText() {
 canvas.onpointerdown = (event) => {
   if (!event.isPrimary) return;
   canvas.setPointerCapture(event.pointerId);
-  const point = pointAt(event);
-  draft = { tool: options.tool.value, color: options.color.value, from: point, to: point, text: '' };
+  const start = pointAt(event);
+  gesture = { start, ...(isCropping() ? startCrop(start) : startMark(start)) };
   redraw();
 };
 
 canvas.onpointermove = (event) => {
-  if (!draft || !event.isPrimary) return;
-  draft.to = pointAt(event);
+  if (!gesture || !event.isPrimary) return;
+  gesture.version = gesture.update(pointAt(event));
+  trash.classList.toggle('active', isOverTrash(event));
   redraw();
 };
 
 canvas.onpointerup = async (event) => {
-  if (!draft || !event.isPrimary) return;
-  const mark = draft;
-  draft = undefined;
-  if (mark.tool === 'text') mark.text = await askForText();
-  if (isBigEnough(mark) && (mark.tool !== 'text' || mark.text)) marks.push(mark);
-  redraw();
+  if (!gesture || !event.isPrimary) return;
+  const { start, update, grabbed } = gesture;
+  const deleted = grabbed && isOverTrash(event);
+  const end = pointAt(event);
+  const version = update(end);
+  gesture = undefined;
+
+  if (deleted) return commit({ ...current(), marks: current().marks.filter((mark) => mark !== grabbed) });
+  if (grabbed) return commit(end.x === start.x && end.y === start.y ? current() : version);
+  if (!isBigEnough(version)) return redraw();
+  if (options.tool.value === 'text') {
+    const mark = version.marks.at(-1);
+    mark.text = await askForText();
+    if (!mark.text) return redraw();
+  }
+  commit(version);
 };
 
 // The browser takes the touch over when a second finger starts a zoom.
 canvas.onpointercancel = () => {
-  draft = undefined;
+  gesture = undefined;
   redraw();
+};
+
+// Stops a quick stroke from becoming a scroll, which would swallow the next tap on a button.
+canvas.ontouchmove = (event) => {
+  if (event.touches.length === 1) event.preventDefault();
 };
 
 undo.onclick = () => {
-  marks.pop();
+  versions.pop();
   redraw();
 };
 
+options.onchange = () => {
+  colors.hidden = isCropping();
+  cropActions.hidden = !isCropping();
+  redraw();
+};
+
+cropReset.onclick = () => commit({ ...current(), crop: wholeImage() });
+
+cropDone.onclick = () => {
+  options.tool.value = 'arrow';
+  options.onchange();
+};
+
 async function exportFile() {
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+  // Not the canvas on screen, which can be showing the crop handles.
+  const output = document.createElement('canvas');
+  render(output, image, current().marks, current().crop);
+  const blob = await new Promise((resolve) => output.toBlob(resolve));
   return new File([blob], `enquadre-${Date.now()}.png`, { type: 'image/png' });
 }
 

@@ -24,6 +24,7 @@
   <main>
     <p id="message" data-translate>Open a screenshot, or share one to Enquadre from your gallery.</p>
     <canvas id="canvas" hidden></canvas>
+    <div id="trash" hidden><img src="icons/delete.svg" alt=""></div>
   </main>
 
   <form id="options">
@@ -34,6 +35,10 @@
       <input type="radio" name="color" value="#0a84ff" aria-label="Blue">
       <input type="radio" name="color" value="#ffffff" aria-label="White">
       <input type="radio" name="color" value="#1c1c1e" aria-label="Black">
+    </fieldset>
+    <fieldset id="cropActions" hidden>
+      <button id="cropReset" type="button" data-translate>Reset</button>
+      <button id="cropDone" type="button" class="primary" data-translate>Done</button>
     </fieldset>
     <fieldset id="tools" aria-label="Tool">
       <label><input type="radio" name="tool" value="arrow" checked><img src="icons/arrow.svg" alt=""><span data-translate>Arrow</span></label>
