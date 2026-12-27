@@ -11,6 +11,7 @@ use x11rb::{
     protocol::{
         Event,
         render::{Color, ConnectionExt as _, CreatePictureAux, PictOp, Transform},
+        xinput::{self, ConnectionExt as _},
         xkb::{self, ConnectionExt as _},
         xproto::*,
     },
@@ -102,10 +103,61 @@ struct Frame<'a> {
     height: u16,
 }
 
+fn grab_keyboard(c: &RustConnection, root: Window) -> Result<(), Error> {
+    let grab = || c.grab_keyboard(false, root, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
+    let mut status = grab()?.reply()?.status;
+    if status == GrabStatus::ALREADY_GRABBED {
+        // The tray or window manager can hold a passive grab until the shortcut
+        // comes up. XI 2.1 delivers releases even while another client owns input.
+        let version = c.xinput_xi_query_version(2, 1)?.reply()?;
+        if (version.major_version, version.minor_version) >= (2, 1) {
+            let deviceid = xinput::Device::ALL_MASTER.into();
+            let releases = xinput::EventMask { deviceid, mask: vec![xinput::XIEventMask::RAW_KEY_RELEASE] };
+            c.xinput_xi_select_events(root, &[releases])?.check()?;
+            loop {
+                let keys = c.query_keymap()?.reply()?.keys;
+                status = grab()?.reply()?.status;
+                if status != GrabStatus::ALREADY_GRABBED || keys == [0; 32] {
+                    break;
+                }
+                if let Event::Error(error) = c.wait_for_event()? {
+                    return Err(format!("X11 keyboard grab: {error:?}").into());
+                }
+            }
+            c.xinput_xi_select_events(root, &[xinput::EventMask { deviceid, mask: vec![] }])?;
+        }
+    }
+    if status != GrabStatus::SUCCESS {
+        return Err(format!("could not grab X11 keyboard ({status:?})").into());
+    }
+    Ok(())
+}
+
+// A higher window can receive the pointer ungrab event instead of the listener.
+// Ignore unmapped windows and those entirely outside the screen.
+fn listener_covered(c: &RustConnection, screen: &Screen, window: Window) -> Result<bool, Error> {
+    let stack = c.query_tree(screen.root)?.reply()?.children;
+    for above in stack.into_iter().rev().take_while(|id| *id != window) {
+        if !c.get_window_attributes(above)?.reply().is_ok_and(|attrs| attrs.map_state == MapState::VIEWABLE) {
+            continue;
+        }
+        let Ok(bounds) = c.get_geometry(above)?.reply() else { continue };
+        let (x, y) = (i32::from(bounds.x), i32::from(bounds.y));
+        let borders = 2 * i32::from(bounds.border_width);
+        if x < i32::from(screen.width_in_pixels) && x + i32::from(bounds.width) + borders > 0
+            && y < i32::from(screen.height_in_pixels) && y + i32::from(bounds.height) + borders > 0
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
     let root = screen.root;
     let grab = || -> Result<bool, Error> {
-        let status = c.grab_pointer(false, root, EventMask::NO_EVENT, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)?
+        let status = c
+            .grab_pointer(false, root, EventMask::NO_EVENT, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)?
             .reply()?.status;
         match status {
             GrabStatus::SUCCESS => Ok(true),
@@ -117,8 +169,7 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
         return Ok(true);
     }
 
-    // Focus an invisible window so the popup can dismiss. Watch the root's
-    // children too: another window can cover ours and receive the crossing event.
+    // Let the popup dismiss on focus loss without showing the selector yet.
     let window = c.generate_id()?;
     c.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY))?.check()?;
     c.create_window(
@@ -131,31 +182,16 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
     let previous = c.get_input_focus()?.reply()?;
     c.set_input_focus(InputFocus::POINTER_ROOT, window, CURRENT_TIME)?.check()?;
 
+    crate::trace("x11-waiting-for-pointer");
     let result = (|| {
-        loop {
-            if grab()? {
-                return Ok(true);
-            }
+        while !grab()? {
             if !c.query_pointer(root)?.reply()?.same_screen {
                 return Ok(false);
             }
             match c.wait_for_event()? {
                 Event::MapNotify(_) | Event::ConfigureNotify(_) | Event::CirculateNotify(_) => {
-                    // Grab crossing events go to the window under the pointer.
-                    // A window stacked above ours can receive it if it overlaps the screen.
-                    let stack = c.query_tree(root)?.reply()?.children;
-                    for above in stack.into_iter().rev().take_while(|id| *id != window) {
-                        if !c.get_window_attributes(above)?.reply().is_ok_and(|attrs| attrs.map_state == MapState::VIEWABLE) {
-                            continue;
-                        }
-                        let Ok(bounds) = c.get_geometry(above)?.reply() else { continue };
-                        let (x, y) = (i32::from(bounds.x), i32::from(bounds.y));
-                        let borders = 2 * i32::from(bounds.border_width);
-                        if x < i32::from(screen.width_in_pixels) && x + i32::from(bounds.width) + borders > 0
-                            && y < i32::from(screen.height_in_pixels) && y + i32::from(bounds.height) + borders > 0
-                        {
-                            return grab();
-                        }
+                    if listener_covered(c, screen, window)? {
+                        return grab();
                     }
                 }
                 Event::FocusOut(event) if event.event == window => return Ok(false),
@@ -169,6 +205,7 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
                 _ => {}
             }
         }
+        Ok(true)
     })();
     // Leave newer focus choices alone. The former window may have closed.
     if c.get_input_focus()?.reply()?.focus == window {
@@ -543,10 +580,7 @@ fn freeze(
         &[Rectangle { x: 0, y: 0, width: w, height: h }],
     )?;
     c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(dim))?;
-    let status = c.grab_keyboard(false, screen.root, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?.reply()?.status;
-    if status != GrabStatus::SUCCESS {
-        return Err(format!("could not grab X11 keyboard ({status:?})").into());
-    }
+    grab_keyboard(c, screen.root)?;
     if !grab_pointer(c, screen)? {
         return Ok(None);
     }

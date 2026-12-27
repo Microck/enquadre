@@ -17,14 +17,14 @@ if not __debug__:
 binary = str(Path(sys.argv[1]).resolve())
 
 
-def check_capture(key, two_screens=False):
+def check_capture(key, two_screens=False, grabbed=False):
     edit = key == "ctrl+e"
     hook = key == "ctrl+c"
     with tempfile.TemporaryDirectory() as directory:
         env = dict(PATH=os.environ["PATH"], HOME=directory, XDG_CONFIG_HOME=directory,
                    XDG_RUNTIME_DIR=directory, XDG_SESSION_TYPE="x11",
                    ENQUADRE_SETTINGS_DIR=directory, ENQUADRE_TRACE="1")
-        Path(directory, "i3config").write_text("font pango:monospace 10\n")
+        Path(directory, "i3config").write_text("font pango:monospace 10\nbindsym Print nop\n")
         Path(directory, "settings.txt").write_text(
             f"folder {directory}\nask-save off\nnotifications off\nsound off\ncheck-updates off\n"
             + ("after echo https://example.test/result\n" if hook else "")
@@ -73,6 +73,9 @@ def check_capture(key, two_screens=False):
                 observer = start(["stdbuf", "-oL", "xev", "-id", window, "-event", "structure"], stdout=events)
             time.sleep(0.3)
             assert observer.poll() is None, "event observer failed to start"
+            if grabbed:
+                # Hold the pointer in xterm and the keyboard in i3 across capture startup.
+                output("xdotool", "mousemove", "100", "100", "mousedown", "1", "keydown", "Print")
             with open(Path(directory, "trace"), "wb") as trace:
                 capture = start([binary, "--capture"], stdout=subprocess.DEVNULL, stderr=trace)
 
@@ -90,7 +93,14 @@ def check_capture(key, two_screens=False):
                 assert "ConfigureNotify" not in event_path.read_text(), "capture reconfigured the tiled client"
                 assert geometry() == before, "capture changed the tiled client geometry"
 
+            if grabbed:
+                wait_for(b"x11-frozen-pixmap")
+                output("xdotool", "keyup", "Print")
+                wait_for(b"x11-waiting-for-pointer")
+                output("xdotool", "mouseup", "1")
             wait_for(b"x11-selector-ready")
+            if grabbed:
+                assert output("xdotool", "getwindowfocus", "-f").decode().strip() == window, "lost focus after grab"
             output("xdotool", "mousemove", "100", "100", "mousedown", "1",
                    "mousemove", "500", "400", "mouseup", "1")
             wait_for(b"editor-capture-prepared")
@@ -142,6 +152,7 @@ def check_capture(key, two_screens=False):
                     process.wait()
 
 
+check_capture("Return", grabbed=True)
 check_capture("Return")
 check_capture("ctrl+c")
 check_capture("Escape")
