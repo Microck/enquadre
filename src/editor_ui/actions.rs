@@ -406,7 +406,8 @@ impl EditorView {
 
     pub(super) fn current_fill(&self) -> Option<u32> {
         match self.selected_shape().map(|shape| &shape.kind) {
-            Some(Kind::Rectangle(_, fill)) => *fill,
+            Some(Kind::Rectangle(_, fill) | Kind::Text(_, _, fill)) => *fill,
+            None if self.tool == Tool::Text => self.text_background,
             _ => self.fill,
         }
     }

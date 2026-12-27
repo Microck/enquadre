@@ -416,8 +416,9 @@ impl EditorView {
         let mut row = div().flex().items_center();
         let clear = self.editing_fill && self.current_fill().is_none();
         if self.editing_fill {
+            let tip = if self.styling_text() { "No background" } else { "No fill" };
             row = row.child(
-                self.icon_button(Control::Swatch(COLORS.len() + 1), "transparency.svg", Action::ClearFill, ("No fill", None), true, cx)
+                self.icon_button(Control::Swatch(COLORS.len() + 1), "transparency.svg", Action::ClearFill, (tip, None), true, cx)
                     .size(px(28.))
                     .rounded_full()
                     .when(clear, |s| s.bg(rgb(RAISED)).border_color(rgb(TEXT))),
@@ -573,8 +574,9 @@ impl EditorView {
             .pl(px(6.))
             .pr(px(10.))
             .gap(px(10.))
-            .text_size(px(12.))
-            .child(
+            .text_size(px(12.));
+        if !self.styling_text() {
+            tray = tray.child(
                 div()
                     .px(px(8.))
                     .py(px(3.))
@@ -583,6 +585,7 @@ impl EditorView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label),
             );
+        }
         let kind = selected.map(|s| &s.kind);
         let mut items: Vec<AnyElement> = Vec::new();
         let colored = match kind {
@@ -604,10 +607,12 @@ impl EditorView {
             None => (self.tool == Tool::Redact).then_some((self.redact, self.outside)),
         };
         if colored {
-            if matches!(kind, Some(Kind::Rectangle(..))) || (kind.is_none() && self.tool == Tool::Rectangle) {
+            let rectangle = kind.map_or(self.tool == Tool::Rectangle, |k| matches!(k, Kind::Rectangle(..)));
+            if rectangle || self.styling_text() {
+                let (ink, fill) = if rectangle { ("Stroke", "Fill") } else { ("Text", "Background") };
                 items.push(div().flex()
-                    .child(self.text_button(Control::Segment(0), Action::EditFill(false), "Stroke", None, !self.editing_fill, cx))
-                    .child(self.text_button(Control::Segment(1), Action::EditFill(true), "Fill", None, self.editing_fill, cx))
+                    .child(self.text_button(Control::Segment(0), Action::EditFill(false), ink, None, !self.editing_fill, cx))
+                    .child(self.text_button(Control::Segment(1), Action::EditFill(true), fill, None, self.editing_fill, cx))
                     .into_any_element());
             } else {
                 items.push(quiet("Color").into_any_element());

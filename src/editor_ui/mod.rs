@@ -597,6 +597,7 @@ pub struct EditorView {
     /// Stroke color and size for new drawings.
     color: u32,
     fill: Option<u32>,
+    text_background: Option<u32>,
     editing_fill: bool,
     highlight: u32,
     size: f32,
@@ -681,6 +682,7 @@ impl EditorView {
             tool: Tool::Arrow,
             color: COLORS[0],
             fill: None,
+            text_background: None,
             editing_fill: false,
             highlight: COLORS[2],
             // The ShareX profile's 4 px strokes.
@@ -835,8 +837,10 @@ impl EditorView {
             "tool={tool} color={:06x} highlight={:06x} size={} redact={redact} strength={} format={format}",
             self.color, self.highlight, self.size, self.strength
         );
-        if let Some(fill) = self.fill {
-            line.push_str(&format!(" fill={fill:06x}"));
+        for (key, color) in [("fill", self.fill), ("text-bg", self.text_background)] {
+            if let Some(color) = color {
+                line.push_str(&format!(" {key}={color:06x}"));
+            }
         }
         line
     }
@@ -856,6 +860,7 @@ impl EditorView {
                 }
                 "color" => self.color = u32::from_str_radix(value, 16).unwrap_or(self.color),
                 "fill" => self.fill = u32::from_str_radix(value, 16).ok(),
+                "text-bg" => self.text_background = u32::from_str_radix(value, 16).ok(),
                 "highlight" => {
                     self.highlight = u32::from_str_radix(value, 16).unwrap_or(self.highlight)
                 }
@@ -1009,7 +1014,7 @@ impl EditorView {
         }
         self.finish_text(window);
         let len = match self.model.doc().shapes.get(index).map(|s| &s.kind) {
-            Some(Kind::Text(_, text)) => text.len(),
+            Some(Kind::Text(_, text, _)) => text.len(),
             _ => return,
         };
         self.typing = Some(TextEdit {
@@ -1036,7 +1041,7 @@ impl EditorView {
     pub(super) fn active_text(&self) -> Option<(&TextEdit, &str)> {
         let edit = self.typing.as_ref()?;
         match self.model.doc().shapes.get(edit.index).map(|s| &s.kind) {
-            Some(Kind::Text(_, text)) => Some((edit, text.as_str())),
+            Some(Kind::Text(_, text, _)) => Some((edit, text.as_str())),
             _ => None,
         }
     }
@@ -1049,7 +1054,7 @@ impl EditorView {
         if index >= self.model.doc().shapes.len() {
             return false;
         }
-        if let Kind::Text(_, text) = &mut self.model.edit().shapes[index].kind {
+        if let Kind::Text(_, text, _) = &mut self.model.edit().shapes[index].kind {
             f(edit, text)
         } else {
             false
@@ -1060,7 +1065,7 @@ impl EditorView {
         let Some(edit) = &mut self.typing else {
             return false;
         };
-        let Some(Kind::Text(_, text)) = self.model.doc().shapes.get(edit.index).map(|s| &s.kind) else {
+        let Some(Kind::Text(_, text, _)) = self.model.doc().shapes.get(edit.index).map(|s| &s.kind) else {
             return false;
         };
         f(edit, text)
@@ -1084,6 +1089,10 @@ impl EditorView {
         self.selected.and_then(|i| self.model.doc().shapes.get(i))
     }
 
+    fn styling_text(&self) -> bool {
+        self.selected_shape().map_or(self.tool == Tool::Text, |s| matches!(s.kind, Kind::Text(..)))
+    }
+
     /// Applies `f` to the selected shape as one undo step.
     fn restyle(&mut self, f: impl FnOnce(&mut Shape)) {
         if let Some(index) = self.selected
@@ -1104,7 +1113,7 @@ impl EditorView {
             Tool::Rectangle => (Kind::Rectangle(rect, self.fill), self.color),
             Tool::Highlight => (Kind::Highlight(rect), self.highlight),
             Tool::Redact => (Kind::Redact(rect, self.redact, self.strength, self.outside), 0),
-            Tool::Text => (Kind::Text(start, String::new()), self.color),
+            Tool::Text => (Kind::Text(start, String::new(), self.text_background), self.color),
             // Numbers continue from the highest marker, so deleting one never renumbers others.
             Tool::Step => {
                 let next = self
@@ -1456,7 +1465,7 @@ impl EntityInputHandler for EditorView {
             return None;
         }
         let shape = self.model.oriented(index);
-        let Kind::Text(at, text) = &shape.kind else {
+        let Kind::Text(at, text, _) = &shape.kind else {
             return None;
         };
         let range = range_from_utf16(text, &range_utf16);
@@ -1479,7 +1488,7 @@ impl EntityInputHandler for EditorView {
             return None;
         }
         let shape = self.model.oriented(index);
-        let Kind::Text(at, text) = &shape.kind else {
+        let Kind::Text(at, text, _) = &shape.kind else {
             return None;
         };
         let (bounds, _) = self.layout(window.viewport_size(), window.scale_factor());

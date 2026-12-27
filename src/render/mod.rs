@@ -233,6 +233,17 @@ struct PaintContext<'a> {
     openings: &'a [(u32, u32, u32, u32)],
 }
 
+fn fill_rect(image: &mut RgbaImage, rect: Rect, color: u32, clip: (u32, u32, u32, u32)) {
+    let [r, g, b] = rgb(color);
+    let (left, top, right, bottom) = clip;
+    let (x0, y0, x1, y1) = rect.pixels(right, bottom);
+    for y in y0.max(top)..y1 {
+        for x in x0.max(left)..x1 {
+            image[(x, y)] = Rgba([r, g, b, 255]);
+        }
+    }
+}
+
 /// Keep pasted pixels and text inside the crop so adding a frame cannot reveal cropped content.
 fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: PaintContext<'_>) {
     let (width, height) = image.dimensions();
@@ -258,13 +269,7 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Pa
         Kind::Rectangle(r, fill) => {
             if let Some(fill) = fill {
                 // Paint up to the stroke center so its antialiased inner edge blends over the fill.
-                let [r8, g8, b8] = rgb(*fill);
-                let (x0, y0, x1, y1) = r.pixels(width, height);
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        image[(x, y)] = Rgba([r8, g8, b8, 255]);
-                    }
-                }
+                fill_rect(image, *r, *fill, (0, 0, width, height));
             }
             let mut mask = Mask::around(image, shape.bounds());
             let half = shape.size / 2.;
@@ -316,9 +321,12 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Pa
         Kind::Redact(r, style, strength, outside) => {
             redact(image, *r, *style, redaction_cell(*strength, content.long_edge), *outside);
         }
-        Kind::Text(at, text) => {
+        Kind::Text(at, text, background) => {
             let font_size = shape.font_size();
             let bounds = shape.bounds();
+            if let Some(color) = background {
+                fill_rect(image, bounds, *color, clip);
+            }
             // Extra mask margin keeps tall CJK/fallback glyphs from clipping at large sizes.
             let pad = (font_size * 0.25).ceil();
             let mask_bounds = Rect {
@@ -1083,6 +1091,34 @@ mod tests {
     }
 
     #[test]
+    fn text_background_follows_multiline_text_and_respects_the_crop() {
+        let mut editor = Editor::new(solid(100, 100));
+        let at = pt(20., 15.);
+        let text = "Hi\nA".to_owned();
+        editor.edit().shapes.push(Shape {
+            kind: Kind::Text(at, text.clone(), Some(0x000000)),
+            color: [255; 3], size: 4., crop_with_source: false,
+        });
+        editor.commit();
+        let image = editor.render(false);
+        let black = Rgba([0, 0, 0, 255]);
+        assert_eq!(image[(18, 15)], black);
+        assert_eq!(image[(18, 64)], black);
+        assert_eq!(image[(18, 75)], Rgba([200, 200, 200, 255]));
+        assert!(image.pixels().any(|p| *p == Rgba([255; 4])));
+        assert_eq!(editor.hit(pt(18., 15.), 0.), Some(0));
+        assert_preview_and_png(&editor, &image);
+
+        editor.edit().shapes[0].kind = Kind::Text(at, text, None);
+        editor.commit();
+        assert_eq!(editor.render(false)[(18, 15)], Rgba([200, 200, 200, 255]));
+        editor.undo();
+        editor.set_crop(Rect::spanning(pt(19., 20.), pt(75., 55.)));
+        editor.commit();
+        assert_preview_and_png(&editor, &imageops::crop_imm(&image, 19, 20, 56, 35).to_image());
+    }
+
+    #[test]
     fn crop_can_isolate_a_layer_outside_the_screenshot() {
         let layer = RgbaImage::from_pixel(20, 20, Rgba([255, 0, 0, 255]));
         for center in [pt(160., 50.), pt(-60., -40.)] {
@@ -1173,7 +1209,7 @@ mod tests {
             background: Background::None,
         };
         editor.edit().shapes.push(Shape {
-            crop_with_source: false, kind: Kind::Text(pt(0., 0.), "HH".into()),
+            crop_with_source: false, kind: Kind::Text(pt(0., 0.), "HH".into(), None),
             color: [255, 0, 0], size: 5.,
         });
         let mut plain = Editor::new(solid(80, 80));
@@ -1419,7 +1455,7 @@ mod tests {
             &mut image,
             &Shape {
                 crop_with_source: false,
-                kind: Kind::Text(pt(4., 4.), "Hi".into()),
+                kind: Kind::Text(pt(4., 4.), "Hi".into(), None),
                 color: [255, 0, 0],
                 size: 4.,
             },
@@ -1577,7 +1613,7 @@ mod tests {
                 let mut image = RgbaImage::from_pixel(700, 160, Rgba([255; 4]));
                 draw_single(&mut image, &Shape {
                     crop_with_source: false,
-                    kind: Kind::Text(origin, text.into()),
+                    kind: Kind::Text(origin, text.into(), None),
                     color: [255, 0, 0],
                     size: sample_size / crate::edit::TEXT_SIZE_FACTOR,
                 });
@@ -1644,7 +1680,7 @@ mod tests {
             let mut image = RgbaImage::from_pixel(320, 120, Rgba([255, 255, 255, 255]));
             let shape = Shape {
                 crop_with_source: false,
-                kind: Kind::Text(pt(16., 16.), "日本語テスト".into()),
+                kind: Kind::Text(pt(16., 16.), "日本語テスト".into(), None),
                 color: [220, 30, 30],
                 size: 8.,
             };

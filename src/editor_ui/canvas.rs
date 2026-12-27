@@ -278,7 +278,7 @@ impl EditorView {
                         } else {
                             self.commit_composition(window);
                             let shape = self.model.oriented(i);
-                            if let Kind::Text(at, text) = &shape.kind {
+                            if let Kind::Text(at, text, _) = &shape.kind {
                                 let caret = render::text_index_at(
                                     text,
                                     p.x - at.x,
@@ -326,7 +326,7 @@ impl EditorView {
         match self.drag {
             Drag::None => return,
             Drag::Slider(probe) => {
-                let values = |view: &Self| (view.model.doc().frame, view.size, view.strength, view.color, view.highlight, view.fill);
+                let values = |view: &Self| (view.model.doc().frame, view.size, view.strength, view.color, view.highlight, view.current_fill());
                 let before = values(self);
                 self.slide(probe, position, false);
                 if values(self) != before {
@@ -456,10 +456,7 @@ impl EditorView {
     pub(super) fn probe_value(&self, probe: Probe) -> (f32, String) {
         let frame = self.model.doc().frame;
         let size = self.selected_shape().map_or(self.size, |s| s.size);
-        let text = self
-            .selected_shape()
-            .is_some_and(|s| matches!(s.kind, Kind::Text(..)))
-            || (self.selected.is_none() && self.tool == Tool::Text);
+        let text = self.styling_text();
         match probe {
             Probe::Size => (
                 (size - 1.) / 23.,
@@ -535,12 +532,17 @@ impl EditorView {
     }
 
     pub(super) fn set_fill(&mut self, fill: Option<u32>, commit: bool) {
-        self.fill = fill;
-        if let Some(index) = self.selected
-            && let Kind::Rectangle(_, value) = &mut self.model.edit().shapes[index].kind
-        {
-            *value = fill;
-            if commit {
+        if self.styling_text() {
+            self.text_background = fill;
+        } else {
+            self.fill = fill;
+        }
+        if let Some(index) = self.selected {
+            match &mut self.model.edit().shapes[index].kind {
+                Kind::Rectangle(_, value) | Kind::Text(_, _, value) => *value = fill,
+                _ => unreachable!(),
+            }
+            if commit && self.typing.is_none() {
                 self.model.commit();
             }
         }
@@ -659,7 +661,7 @@ impl EditorView {
                 }
             }
             if let Some(edit) = typing_edit
-                && let Kind::Text(at, text) = &shape.kind
+                && let Kind::Text(at, text, _) = &shape.kind
             {
                 let text_color = u32::from_be_bytes([0, shape.color[0], shape.color[1], shape.color[2]]);
                 if let Some(marked) = &edit.marked {
