@@ -1,4 +1,6 @@
 //! The X11 connection owns the overlay, grabs and pixmap. Dropping it releases all three.
+use std::time::{Duration, Instant};
+
 use crate::{
     chrome::{self, Action, Buttons},
     protocol::{Outcome, Rect},
@@ -100,17 +102,63 @@ struct Frame<'a> {
     window: Window,
     width: u16,
     height: u16,
-    previous_focus: Option<Window>,
 }
 
-impl Drop for Frame<'_> {
+struct TemporaryFocus<'a> {
+    c: &'a RustConnection,
+    window: Window,
+    previous: (Window, InputFocus),
+}
+
+impl Drop for TemporaryFocus<'_> {
     fn drop(&mut self) {
-        if let Some(previous) = self.previous_focus {
-            if self.c.get_input_focus().ok().and_then(|cookie| cookie.reply().ok()).is_some_and(|focus| focus.focus == self.window) {
-                let _ = self.c.set_input_focus(InputFocus::POINTER_ROOT, previous, CURRENT_TIME);
-                let _ = self.c.flush();
+        let result = (|| -> Result<(), Error> {
+            if self.c.get_input_focus()?.reply()?.focus == self.window {
+                self.c.set_input_focus(self.previous.1, self.previous.0, CURRENT_TIME)?.check()?;
             }
+            Ok(())
+        })();
+        let _ = self.c.destroy_window(self.window);
+        if let Err(error) = result {
+            eprintln!("could not restore X11 focus: {error}");
         }
+    }
+}
+
+fn acquire_pointer(c: &RustConnection, root: Window) -> Result<GrabStatus, Error> {
+    // Hold the pointer on the root until the selector is ready to be mapped.
+    let grab = || -> Result<GrabStatus, Error> {
+        Ok(c.grab_pointer(false, root, EventMask::NO_EVENT, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)?
+            .reply()?.status)
+    };
+    let status = grab()?;
+    if status != GrabStatus::ALREADY_GRABBED {
+        return Ok(status);
+    }
+
+    // A menu may release its grab after losing focus. Use an offscreen input-only
+    // window so a client that keeps the grab never causes the selector to flash.
+    let window = c.generate_id()?;
+    c.create_window(
+        0, window, root, -1, -1, 1, 1, 0, WindowClass::INPUT_ONLY, 0,
+        &CreateWindowAux::new().override_redirect(1),
+    )?.check()?;
+    c.map_window(window)?.check()?;
+    let previous = c.get_input_focus()?.reply()?;
+    c.set_input_focus(InputFocus::POINTER_ROOT, window, CURRENT_TIME)?.check()?;
+    let _focus = TemporaryFocus { c, window, previous: (previous.focus, previous.revert_to) };
+
+    const POINTER_GRAB_BUDGET: Duration = Duration::from_millis(250);
+    let deadline = Instant::now() + POINTER_GRAB_BUDGET;
+    let mut delay = Duration::from_millis(4);
+    loop {
+        let status = grab()?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if status != GrabStatus::ALREADY_GRABBED || remaining.is_zero() {
+            return Ok(status);
+        }
+        std::thread::sleep(delay.min(remaining));
+        delay = (delay * 2).min(Duration::from_millis(16));
     }
 }
 
@@ -391,10 +439,6 @@ fn freeze(
     .check()?;
     // Negotiate XKB before mapping the window so even queued events carry the layout.
     let xkb = c.xkb_use_extension(1, 0)?;
-    if !include_cursor {
-        c.map_window(win)?;
-        c.flush()?;
-    }
     let formats = c.render_query_pict_formats()?.reply()?;
     if !xkb.reply()?.supported {
         return Err("XKB 1.0 is required for capture shortcuts".into());
@@ -438,7 +482,7 @@ fn freeze(
     }
     c.render_create_picture(zoom, pixmap, format, &CreatePictureAux::new())?;
     c.render_set_picture_filter(zoom, b"nearest", &[])?;
-    let mut buffers = Frame {
+    let buffers = Frame {
         c,
         original: pixmap,
         argb,
@@ -452,7 +496,6 @@ fn freeze(
         window: win,
         width: w,
         height: h,
-        previous_focus: None,
     };
     if include_cursor {
         use x11rb::protocol::xfixes::ConnectionExt as _;
@@ -472,8 +515,6 @@ fn freeze(
             i32::from(cursor.y) - i32::from(cursor.yhot) - origin.1,
             chrome::Sprite { width: cursor.width.into(), height: cursor.height.into(), inset: 0, rgba },
         )?;
-        c.map_window(win)?;
-        c.flush()?;
     }
     c.copy_area(pixmap, dim, gc, 0, 0, 0, 0, w, h)?;
     c.render_fill_rectangles(
@@ -482,47 +523,42 @@ fn freeze(
         Color { red: 0, green: 0, blue: 0, alpha: 0x5959 },
         &[Rectangle { x: 0, y: 0, width: w, height: h }],
     )?;
-    // Display the dimmed snapshot directly while the selector prepares its first frame.
+    // Paint the first visible frame with the dimmed snapshot.
     c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(dim))?;
-    c.clear_area(false, win, 0, 0, w, h)?;
-    let keyboard = || -> Result<GrabStatus, Error> {
-        Ok(c.grab_keyboard(false, win, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?.reply()?.status)
+    let keyboard = |window| -> Result<GrabStatus, Error> {
+        Ok(c.grab_keyboard(false, window, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?.reply()?.status)
     };
     // XGrabKey on the tray connection keeps its passive grab active until the
     // shortcut key comes up. A fast capture can map while the user's key is still down.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        match keyboard()? {
+        match keyboard(screen.root)? {
             GrabStatus::SUCCESS => break,
-            GrabStatus::ALREADY_GRABBED if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(4));
+            GrabStatus::ALREADY_GRABBED if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(4));
             }
             status => return Err(format!("could not grab X11 keyboard ({status:?})").into()),
         }
     }
-    let grab_pointer = || -> Result<GrabStatus, Error> {
-        Ok(c.grab_pointer(false, win, pointer, GrabMode::ASYNC, GrabMode::ASYNC, win, NONE, CURRENT_TIME)?.reply()?.status)
-    };
-    let mut pointer_status = grab_pointer()?;
-    if pointer_status == GrabStatus::ALREADY_GRABBED {
-        // Popup menus can own the pointer until their parent loses focus. The
-        // frozen pixmap already contains the menu, so focus the overlay first
-        // and give the client a short interval to dismiss its live popup.
-        let previous = c.get_input_focus()?.reply()?.focus;
-        c.set_input_focus(InputFocus::POINTER_ROOT, win, CURRENT_TIME)?.check()?;
-        buffers.previous_focus = Some(previous);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-        while pointer_status == GrabStatus::ALREADY_GRABBED && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(4));
-            pointer_status = grab_pointer()?;
-        }
+    let status = acquire_pointer(c, screen.root)?;
+    if status != GrabStatus::SUCCESS {
+        return Err(format!("could not grab X11 pointer ({status:?})").into());
     }
-    if pointer_status != GrabStatus::SUCCESS {
-        return Err(format!("could not grab X11 pointer ({pointer_status:?})").into());
-    }
+    // The same connection can now move both grabs to the visible selector.
+    c.map_window(win)?;
+    let keyboard_grab = c.grab_keyboard(false, win, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?;
+    let pointer_grab = c.grab_pointer(false, win, pointer, GrabMode::ASYNC, GrabMode::ASYNC, win, NONE, CURRENT_TIME)?;
     // XRender converts the root visual (including 16-bit RGB) into one known readback layout.
     c.render_composite(PictOp::SRC, zoom, NONE, readback, 0, 0, 0, 0, 0, 0, w, h)?;
     c.render_free_picture(readback)?;
+    let status = keyboard_grab.reply()?.status;
+    if status != GrabStatus::SUCCESS {
+        return Err(format!("could not grab X11 keyboard ({status:?})").into());
+    }
+    let status = pointer_grab.reply()?.status;
+    if status != GrabStatus::SUCCESS {
+        return Err(format!("could not grab X11 pointer ({status:?})").into());
+    }
     Ok(buffers)
 }
 
