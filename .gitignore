@@ -12,6 +12,7 @@
 !/website/public/*.png
 !/website/public/logos/*.png
 !/website/app/*.png
+!/mobile/icons/*.png
 
 # Docs site build output.
 /website/node_modules/
