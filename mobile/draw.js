@@ -1,10 +1,10 @@
 // Draws a screenshot and its marks. Arrow and step proportions follow src/render/mod.rs.
 //
-// Every mark is { tool, color, from, to, style, text, background } in the pixels of the
-// original image. `style` is for arrows and redactions, and `background` puts text on a box of
-// its color.
+// Every mark is { tool, color, from, to, style } in the pixels of the original image. Text marks
+// also have `text`, `width` and `background`: see text.js.
 
 import { drawRedaction } from './redact.js';
+import { drawText, inkOn, layoutText } from './text.js';
 
 // Crop handles, as fractions of the crop's width and height: four corners and four sides.
 const HANDLES = [
@@ -14,7 +14,6 @@ const HANDLES = [
 
 const strokeOf = (image) => Math.max(3, Math.min(image.width, image.height) / 120);
 const stepRadius = (stroke) => stroke * 3.8;
-const textFont = (stroke) => `600 ${stroke * 5.2}px system-ui, sans-serif`;
 
 export const rectOf = ({ from, to }) => ({
   x: Math.min(from.x, to.x),
@@ -22,20 +21,6 @@ export const rectOf = ({ from, to }) => ({
   w: Math.abs(to.x - from.x),
   h: Math.abs(to.y - from.y),
 });
-
-// Black or white, whichever reads better on `color` (#rrggbb).
-function inkOn(color) {
-  const [r, g, b] = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
-  return r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#1c1c1e' : '#ffffff';
-}
-
-// The box around a text, with some padding.
-function textBox(ctx, { to, text }, stroke) {
-  ctx.font = textFont(stroke);
-  const padding = stroke * 1.5;
-  const height = stroke * 7;
-  return [to.x - padding, to.y - height / 2, ctx.measureText(text).width + padding * 2, height];
-}
 
 // Paints `area` of the image, with its marks, over the whole canvas.
 export function render(canvas, image, marks, area) {
@@ -79,20 +64,19 @@ export function drawCropFrame(canvas, image, crop, pixel) {
 // Shows where the text being written goes.
 export function drawCursor(canvas, image, mark, pixel) {
   const ctx = canvas.getContext('2d');
-  const [x, , width] = textBox(ctx, mark, strokeOf(image));
-  const height = Math.max(strokeOf(image) * 7, 24 * pixel);
-  const right = mark.text ? x + width : mark.to.x;
+  const { size, end } = layoutText(ctx, mark, strokeOf(image));
+  const height = mark.text.length ? size * 1.35 : Math.max(size * 1.35, 24 * pixel);
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(right - 2.5 * pixel, mark.to.y - height / 2 - pixel, 5 * pixel, height + 2 * pixel);
+  ctx.fillRect(end.x - pixel, end.y - height / 2 - pixel, 5 * pixel, height + 2 * pixel);
   ctx.fillStyle = '#0a84ff';
-  ctx.fillRect(right - 1.5 * pixel, mark.to.y - height / 2, 3 * pixel, height);
+  ctx.fillRect(end.x, end.y - height / 2, 3 * pixel, height);
 }
 
 // Outlines the mark that a new color or background would change.
 export function drawSelection(canvas, image, mark, pixel) {
   const ctx = canvas.getContext('2d');
   const stroke = strokeOf(image);
-  const box = mark.tool === 'text' ? textBox(ctx, mark, stroke) : arrowBox(mark, stroke);
+  const box = mark.tool === 'text' ? layoutText(ctx, mark, stroke).box : arrowBox(mark, stroke);
   ctx.strokeStyle = '#0a84ff';
   ctx.lineWidth = 1.5 * pixel;
   ctx.setLineDash([5 * pixel, 4 * pixel]);
@@ -126,7 +110,7 @@ function outlineOf(ctx, mark, stroke) {
   } else if (mark.tool === 'step') {
     outline.arc(to.x, to.y, stepRadius(stroke), 0, Math.PI * 2);
   } else if (mark.tool === 'text') {
-    outline.rect(...textBox(ctx, mark, stroke));
+    outline.rect(...layoutText(ctx, mark, stroke).box);
   } else {
     const { x, y, w, h } = rectOf(mark);
     outline.rect(x, y, w, h);
@@ -207,20 +191,6 @@ function drawHandArrow(ctx, mark, stroke) {
   ctx.quadraticCurveTo(...behindTip(0.35, size * 0.5), tip.x, tip.y);
   ctx.quadraticCurveTo(...behindTip(-0.3, size * 0.45), ...behindTip(-0.55, size * 0.9));
   ctx.stroke();
-}
-
-function drawText(ctx, mark, stroke) {
-  const { to, text, color, background } = mark;
-  const box = textBox(ctx, mark, stroke);
-  if (background && text) {
-    ctx.beginPath();
-    ctx.roundRect(...box, stroke * 1.5);
-    ctx.fill();
-    ctx.fillStyle = inkOn(color);
-  }
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, to.x, to.y);
 }
 
 function drawStep(ctx, { to, color }, stroke, number) {

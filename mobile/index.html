@@ -44,8 +44,11 @@
       <button id="cropDone" type="button" class="primary" data-translate>Done</button>
     </fieldset>
     <fieldset id="textEntry" hidden>
-      <input id="textInput" aria-label="Text" autocomplete="off" enterkeyhint="done">
+      <button type="button" data-format="bold" aria-label="Bold"><b>B</b></button>
+      <button type="button" data-format="italic" aria-label="Italic"><i>I</i></button>
+      <button type="button" data-format="underline" aria-label="Underline"><u>U</u></button>
       <button class="primary" data-translate>Add</button>
+      <div id="textInput" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Text"></div>
     </fieldset>
     <fieldset id="tools" aria-label="Tool">
       <div id="arrowStyle" class="menu" hidden>
@@ -53,7 +56,11 @@
         <label><input type="radio" name="arrowStyle" value="hand"><img src="icons/arrow-hand.svg" alt=""><span data-translate>Hand-drawn</span></label>
       </div>
       <label data-menu="arrowStyle"><input type="radio" name="tool" value="arrow" checked><img src="icons/arrow.svg" alt=""><span data-translate>Arrow</span></label>
-      <label><input type="radio" name="tool" value="text"><img src="icons/text.svg" alt=""><span data-translate>Text</span></label>
+      <div id="textStyle" class="menu" hidden>
+        <label><input type="radio" name="textStyle" value="sans" checked><img src="icons/text-sans.svg" alt=""><span data-translate>Sans serif</span></label>
+        <label><input type="radio" name="textStyle" value="serif"><img src="icons/text-serif.svg" alt=""><span data-translate>Serif</span></label>
+      </div>
+      <label data-menu="textStyle"><input type="radio" name="tool" value="text"><img src="icons/text-sans.svg" alt=""><span data-translate>Text</span></label>
       <div id="redactStyle" class="menu" hidden>
         <label><input type="radio" name="redactStyle" value="blur" checked><img src="icons/blur.svg" alt=""><span data-translate>Blur</span></label>
         <label><input type="radio" name="redactStyle" value="black"><img src="icons/black.svg" alt=""><span data-translate>Black</span></label>

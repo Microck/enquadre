@@ -1,5 +1,6 @@
 import { pickColor } from './color.js';
 import { drawCropFrame, drawCursor, drawSelection, findHandle, findMark, rectOf, render } from './draw.js';
+import { readText, writeText } from './text-entry.js';
 import { translate, translatePage } from './translate.js';
 
 const {
@@ -13,7 +14,7 @@ let versions = [];
 // What the finger is doing: { start, update, grabbed, version }. `update` turns the finger's
 // position into a new version, which is only a preview until the finger lifts.
 let gesture;
-let typing; // The text being written, before it joins the document.
+let typing; // The text being written: { mark, index }, with its position in `marks`.
 let selected; // Position in `marks` of the arrow or text that a new color or background changes.
 
 const current = () => versions.at(-1);
@@ -33,8 +34,8 @@ const pixelSize = () => canvas.width / canvas.getBoundingClientRect().width;
 function redraw() {
   if (!image) return;
   const { crop, marks } = gesture?.version ?? current();
-  const draft = typing && newestText(textInput.value);
-  render(canvas, image, draft ? [...marks, draft] : marks, shownArea());
+  const draft = typing && typedMark();
+  render(canvas, image, draft ? marks.toSpliced(typing.index, 1, draft) : marks, shownArea());
 
   const placing = draft ?? (gesture && !gesture.grabbed && marks.at(-1));
   if (isCropping()) drawCropFrame(canvas, image, crop, pixelSize());
@@ -125,7 +126,7 @@ function startMark(start) {
   }
 
   const mark = {
-    tool: options.tool.value, color: options.color.value, from: start, text: '',
+    tool: options.tool.value, color: options.color.value, from: start, text: [],
     style: options[`${options.tool.value}Style`]?.value,
   };
   selected = undefined;
@@ -148,22 +149,39 @@ function isOverTrash({ clientX, clientY }) {
   return clientX > left && clientX < right && clientY > top && clientY < bottom;
 }
 
-const newestText = (text) => ({ ...typing, text, color: options.color.value, background: options.background.checked });
-
-function startTyping(mark) {
-  typing = mark;
-  textInput.value = '';
-  showControls();
-  textInput.focus();
+// Checks the swatch of `color`, or gives the color to the last one, which holds any color.
+function setColor(color) {
+  options.color.value = color;
+  if (options.color.value === color) return;
+  customColor.value = color;
+  customColor.checked = true;
+  customColor.style.setProperty('--picked', color);
 }
 
-function finishTyping() {
-  const mark = newestText(textInput.value.trim());
-  typing = undefined;
+const typedMark = () => ({
+  ...typing.mark, text: readText(), color: options.color.value, background: options.background.checked,
+});
+
+function startTyping(mark, index) {
+  typing = { mark, index };
+  options.tool.value = 'text';
+  setColor(mark.color);
+  textInput.classList.toggle('serif', mark.style === 'serif');
   showControls();
-  if (!mark.text) return;
-  selected = current().marks.length;
-  commit({ ...current(), marks: [...current().marks, mark] });
+  writeText(mark.text);
+  redraw();
+}
+
+// Adds the text to the document, or takes it out if nothing is left of it.
+function finishTyping() {
+  const { index } = typing;
+  const mark = typedMark();
+  const { marks } = current();
+  typing = undefined;
+  selected = mark.text.length ? index : undefined;
+  showControls();
+  if (selected !== undefined) commit({ ...current(), marks: marks.toSpliced(index, 1, mark) });
+  else if (index < marks.length) commit({ ...current(), marks: marks.toSpliced(index, 1) });
 }
 
 // Changes the selected mark, if there is one.
@@ -204,16 +222,24 @@ canvas.onpointerup = (event) => {
   const deleted = grabbed && isOverTrash(event);
   const end = pointAt(event);
   const version = update(end);
+  const isTap = Math.hypot(end.x - start.x, end.y - start.y) < 6 * pixelSize();
   gesture = undefined;
 
   if (grabbed) {
-    selected = isRestylable(grabbed) && !deleted ? current().marks.indexOf(grabbed) : undefined;
+    const index = current().marks.indexOf(grabbed);
+    if (isTap && grabbed.tool === 'text' && index === selected) return startTyping(grabbed, index);
+    selected = isRestylable(grabbed) && !deleted ? index : undefined;
     if (grabbed.tool === 'text') options.background.checked = grabbed.background;
   }
   if (deleted) return commit({ ...current(), marks: current().marks.filter((mark) => mark !== grabbed) });
-  if (grabbed) return commit(end.x === start.x && end.y === start.y ? current() : version);
+  if (grabbed) return commit(isTap ? current() : version);
   if (!isBigEnough(version)) return redraw();
-  if (options.tool.value === 'text') return startTyping(version.marks.at(-1));
+  if (options.tool.value === 'text') {
+    const { x, w } = current().crop;
+    // Text wraps at the right edge, and starts far enough from it to fit some words.
+    const to = { x: Math.min(end.x, x + w * 0.7), y: end.y };
+    return startTyping({ ...version.marks.at(-1), to, width: x + w - to.x }, version.marks.length - 1);
+  }
   if (options.tool.value === 'arrow') selected = version.marks.length - 1;
   commit(version);
 };
@@ -245,17 +271,16 @@ colors.onclick = async (event) => {
   if (event.target === customColor) {
     event.preventDefault(); // Keeps the current color unless one is picked.
     const color = await pickColor();
-    if (typing) textInput.focus();
-    if (!color) return;
-    customColor.value = color;
-    customColor.checked = true;
-    customColor.style.setProperty('--picked', color);
-    restyle({ color });
+    if (color) {
+      setColor(color);
+      restyle({ color });
+    }
   } else if (event.target.name === 'color') {
     restyle({ color: event.target.value });
   } else if (event.target.name === 'background') {
     restyle({ background: event.target.checked });
   }
+  if (typing) textInput.focus();
 };
 
 textInput.oninput = redraw;
@@ -265,8 +290,10 @@ options.onsubmit = (event) => {
   finishTyping();
 };
 
-// Keeps the keyboard open while the image or the colors are touched.
-canvas.onmousedown = colors.onmousedown = (event) => event.preventDefault();
+// Keeps the keyboard open and the words selected while other controls are touched.
+canvas.onmousedown = colors.onmousedown = textEntry.onmousedown = (event) => {
+  if (!textInput.contains(event.target)) event.preventDefault();
+};
 
 // The keyboard changes the size of the image on screen, and with it the size of the cursor.
 window.onresize = redraw;
