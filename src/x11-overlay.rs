@@ -102,68 +102,71 @@ struct Frame<'a> {
     height: u16,
 }
 
-enum Device {
-    Keyboard,
-    Pointer,
-}
-
-fn grab_input(c: &RustConnection, screen: &Screen, device: Device) -> Result<bool, Error> {
+fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
     let root = screen.root;
-    let (x, y, w, h, name) = match device {
-        Device::Keyboard => (-1, -1, 1, 1, "keyboard"),
-        Device::Pointer => (0, 0, screen.width_in_pixels, screen.height_in_pixels, "pointer"),
-    };
     let grab = || -> Result<bool, Error> {
-        let status = match device {
-            Device::Keyboard => c.grab_keyboard(false, root, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?.reply()?.status,
-            Device::Pointer => c.grab_pointer(false, root, EventMask::NO_EVENT, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)?
-                .reply()?.status,
-        };
+        let status = c.grab_pointer(false, root, EventMask::NO_EVENT, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)?
+            .reply()?.status;
         match status {
             GrabStatus::SUCCESS => Ok(true),
             GrabStatus::ALREADY_GRABBED => Ok(false),
-            _ => Err(format!("could not grab X11 {name} ({status:?})").into()),
+            _ => Err(format!("could not grab X11 pointer ({status:?})").into()),
         }
     };
     if grab()? {
         return Ok(true);
     }
 
-    // Wait for a focus event after keyboard ungrab or a crossing event after
-    // pointer ungrab. Focusing this invisible window also lets a popup dismiss.
+    // Focus an invisible window so the popup can dismiss. Watch the root's
+    // children too: another window can cover ours and receive the crossing event.
     let window = c.generate_id()?;
+    c.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY))?.check()?;
     c.create_window(
-        0, window, root, x, y, w, h, 0, WindowClass::INPUT_ONLY, 0,
-        &CreateWindowAux::new().override_redirect(1).event_mask(EventMask::ENTER_WINDOW | EventMask::FOCUS_CHANGE),
+        0, window, root, 0, 0, screen.width_in_pixels, screen.height_in_pixels, 0, WindowClass::INPUT_ONLY, 0,
+        &CreateWindowAux::new().override_redirect(1).event_mask(
+            EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW | EventMask::FOCUS_CHANGE,
+        ),
     )?.check()?;
     c.map_window(window)?.check()?;
     let previous = c.get_input_focus()?.reply()?;
     c.set_input_focus(InputFocus::POINTER_ROOT, window, CURRENT_TIME)?.check()?;
 
     let result = (|| {
-        while !grab()? {
-            loop {
-                match c.wait_for_event()? {
-                    Event::EnterNotify(event) if event.event == window => break,
-                    Event::FocusIn(event) if event.event == window => break,
-                    Event::FocusOut(event) if event.event == window => return Ok(false),
-                    Event::KeyPress(event) => {
-                        let key = c.get_keyboard_mapping(event.detail, 1)?.reply()?;
-                        if key.keysyms.contains(&xkeysym::key::Escape) {
-                            return Ok(false);
+        loop {
+            if grab()? {
+                return Ok(true);
+            }
+            if !c.query_pointer(root)?.reply()?.same_screen {
+                return Ok(false);
+            }
+            match c.wait_for_event()? {
+                Event::MapNotify(_) | Event::ConfigureNotify(_) | Event::CirculateNotify(_) => {
+                    // Grab crossing events go to the window under the pointer.
+                    // A higher window can receive that event instead of ours.
+                    let stack = c.query_tree(root)?.reply()?.children;
+                    for above in stack.into_iter().rev().take_while(|id| *id != window) {
+                        if c.get_window_attributes(above)?.reply().is_ok_and(|attrs| attrs.map_state == MapState::VIEWABLE) {
+                            return Ok(grab()?);
                         }
                     }
-                    Event::Error(error) => return Err(format!("X11 {name} grab: {error:?}").into()),
-                    _ => {}
                 }
+                Event::FocusOut(event) if event.event == window => return Ok(false),
+                Event::KeyPress(event) => {
+                    let key = c.get_keyboard_mapping(event.detail, 1)?.reply()?;
+                    if key.keysyms.contains(&xkeysym::key::Escape) {
+                        return Ok(false);
+                    }
+                }
+                Event::Error(error) => return Err(format!("X11 pointer grab: {error:?}").into()),
+                _ => {}
             }
         }
-        Ok(true)
     })();
     // Leave newer focus choices alone. The former window may have closed.
     if c.get_input_focus()?.reply()?.focus == window {
         let _ = c.set_input_focus(previous.revert_to, previous.focus, CURRENT_TIME)?.check();
     }
+    c.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT))?;
     c.destroy_window(window)?;
     result
 }
@@ -531,9 +534,12 @@ fn freeze(
         Color { red: 0, green: 0, blue: 0, alpha: 0x5959 },
         &[Rectangle { x: 0, y: 0, width: w, height: h }],
     )?;
-    // Paint the first visible frame with the dimmed snapshot.
     c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(dim))?;
-    if !grab_input(c, screen, Device::Keyboard)? || !grab_input(c, screen, Device::Pointer)? {
+    let status = c.grab_keyboard(false, screen.root, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?.reply()?.status;
+    if status != GrabStatus::SUCCESS {
+        return Err(format!("could not grab X11 keyboard ({status:?})").into());
+    }
+    if !grab_pointer(c, screen)? {
         return Ok(None);
     }
     // Transfer the pointer grab once the visible selector can receive it.

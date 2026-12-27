@@ -261,7 +261,12 @@ fn activate(item: Item) {
 }
 
 fn on_hotkey(event: global_hotkey::GlobalHotKeyEvent) {
-    if event.state != global_hotkey::HotKeyState::Pressed {
+    // On X11 the passive keyboard grab remains active until the shortcut is released.
+    #[cfg(target_os = "linux")]
+    let trigger_state = global_hotkey::HotKeyState::Released;
+    #[cfg(target_os = "macos")]
+    let trigger_state = global_hotkey::HotKeyState::Pressed;
+    if event.state != trigger_state {
         return;
     }
     let ids = {
