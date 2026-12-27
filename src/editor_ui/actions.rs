@@ -6,6 +6,7 @@ use crate::settings::OcrEngine;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
     Tool(Tool),
+    Shape(ShapeTool),
     Paste,
     /// Recognize the text in the image (OCR) and copy it.
     CopyText,
@@ -69,6 +70,11 @@ impl EditorView {
         }
         match action {
             Action::Tool(tool) => return self.set_tool(tool, window, cx),
+            Action::Shape(shape) => {
+                self.shape_tool = shape;
+                self.selected = None;
+                return self.set_tool(Tool::Shapes, window, cx);
+            }
             // An image on the clipboard becomes a layer; anything else does nothing.
             Action::Paste => {
                 if let Some(image) = (self.hooks.paste)(cx) {
@@ -406,7 +412,7 @@ impl EditorView {
 
     pub(super) fn current_fill(&self) -> Option<u32> {
         match self.selected_shape().map(|shape| &shape.kind) {
-            Some(Kind::Rectangle(_, fill) | Kind::Text(_, _, fill)) => *fill,
+            Some(Kind::Rectangle(_, fill) | Kind::Circle(_, fill) | Kind::Text(_, _, fill)) => *fill,
             None if self.tool == Tool::Text => self.text_background,
             _ => self.fill,
         }

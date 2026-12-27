@@ -575,7 +575,20 @@ impl EditorView {
             .pr(px(10.))
             .gap(px(10.))
             .text_size(px(12.));
-        if !self.styling_text() {
+        if self.tool == Tool::Shapes {
+            let mut shapes = div().flex().items_center();
+            for (i, (shape, icon, name)) in SHAPES.into_iter().enumerate() {
+                let active = self.shape_tool == shape;
+                shapes = shapes.child(
+                    self.control(Control::Segment(2 + i), Action::Shape(shape), Some((name.into(), None)), cx)
+                        .size(px(28.))
+                        .when(active, raised)
+                        .when(!active, |s| s.hover(|s| s.bg(rgba(HOVER))))
+                        .child(icon_svg(icon, 16., if active { TEXT } else { SUBTLE })),
+                );
+            }
+            tray = tray.child(shapes);
+        } else if !self.styling_text() {
             tray = tray.child(
                 div()
                     .px(px(8.))
@@ -593,23 +606,22 @@ impl EditorView {
             Some(_) => true,
             None => matches!(
                 self.tool,
-                Tool::Pen | Tool::Arrow | Tool::Rectangle | Tool::Text | Tool::Highlight | Tool::Step
+                Tool::Pen | Tool::Arrow | Tool::Shapes | Tool::Text | Tool::Highlight | Tool::Step
             ),
         };
-        let sized = match kind {
-            Some(Kind::Pen(_) | Kind::Arrow(..) | Kind::Rectangle(..) | Kind::Text(..) | Kind::Step(..)) => true,
-            Some(_) => false,
-            None => matches!(self.tool, Tool::Pen | Tool::Arrow | Tool::Rectangle | Tool::Text | Tool::Step),
-        };
+        let sized = colored && !kind.map_or(self.tool == Tool::Highlight, |k| matches!(k, Kind::Highlight(_)));
         let redact = match kind {
             Some(Kind::Redact(_, style, _, outside)) => Some((*style, *outside)),
             Some(_) => None,
             None => (self.tool == Tool::Redact).then_some((self.redact, self.outside)),
         };
         if colored {
-            let rectangle = kind.map_or(self.tool == Tool::Rectangle, |k| matches!(k, Kind::Rectangle(..)));
-            if rectangle || self.styling_text() {
-                let (ink, fill) = if rectangle { ("Stroke", "Fill") } else { ("Text", "Background") };
+            let closed = kind.map_or(
+                self.tool == Tool::Shapes && self.shape_tool != ShapeTool::Line,
+                |k| matches!(k, Kind::Rectangle(..) | Kind::Circle(..)),
+            );
+            if closed || self.styling_text() {
+                let (ink, fill) = if closed { ("Stroke", "Fill") } else { ("Text", "Background") };
                 items.push(div().flex()
                     .child(self.text_button(Control::Segment(0), Action::EditFill(false), ink, None, !self.editing_fill, cx))
                     .child(self.text_button(Control::Segment(1), Action::EditFill(true), fill, None, self.editing_fill, cx))

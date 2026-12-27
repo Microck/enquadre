@@ -39,7 +39,7 @@ fn crop_drag(crop: Rect, p: Pt, handle: f32) -> Drag {
     if !crop.contains(p, handle) {
         return Drag::CropCorner { fixed: p, offset: Pt::default(), cursor: CursorStyle::Crosshair };
     }
-    let center = pt(crop.x + crop.w / 2., crop.y + crop.h / 2.);
+    let center = crop.center();
     // Keep a move target in the middle even on small crops.
     let opposite = |v: f32, lo: f32, hi: f32| {
         let reach = handle.min((hi - lo) / 3.);
@@ -146,8 +146,7 @@ impl EditorView {
         let area = self.model.layout(true).visible;
         let (w, h) = (area.w, area.h);
         let (cw, ch) = if w / h > ratio { (h * ratio, h) } else { (w, w / ratio) };
-        let current = self.crop_rect();
-        let center = pt(current.x + current.w / 2., current.y + current.h / 2.);
+        let center = self.crop_rect().center();
         let x = (center.x - cw / 2.).clamp(area.x, area.right() - cw);
         let y = (center.y - ch / 2.).clamp(area.y, area.bottom() - ch);
         self.model.set_crop(Rect { x, y, w: cw, h: ch });
@@ -189,7 +188,7 @@ impl EditorView {
     fn handle_drag(&self, p: Pt, reach: f32) -> Option<Drag> {
         let index = self.selected?;
         let shape = self.selected_shape()?;
-        if shape.rect().is_none() && !matches!(shape.kind, Kind::Arrow(..)) {
+        if shape.rect().is_none() && !matches!(shape.kind, Kind::Arrow(..) | Kind::Line(..)) {
             return None;
         }
         let handles = self.model.oriented(index).handles();
@@ -318,7 +317,7 @@ impl EditorView {
         self.changed(window, cx);
     }
 
-    pub(super) fn drag_to(&mut self, position: Point<Pixels>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn drag_to(&mut self, position: Point<Pixels>, shift: bool, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let p = self.to_work(bounds, position);
         if !matches!(self.drag, Drag::None) {
             self.input();
@@ -352,7 +351,9 @@ impl EditorView {
                             points.push(p);
                         }
                     }
-                    Kind::Arrow(_, to) => *to = p,
+                    Kind::Arrow(_, to) | Kind::Line(_, to) => *to = p,
+                    Kind::Circle(r, _) => *r = Rect::square(start, p),
+                    Kind::Rectangle(r, _) if shift => *r = Rect::square(start, p),
                     Kind::Rectangle(r, _)
                     | Kind::Highlight(r)
                     | Kind::Redact(r, ..)
@@ -539,7 +540,7 @@ impl EditorView {
         }
         if let Some(index) = self.selected {
             match &mut self.model.edit().shapes[index].kind {
-                Kind::Rectangle(_, value) | Kind::Text(_, _, value) => *value = fill,
+                Kind::Rectangle(_, value) | Kind::Circle(_, value) | Kind::Text(_, _, value) => *value = fill,
                 _ => unreachable!(),
             }
             if commit && self.typing.is_none() {

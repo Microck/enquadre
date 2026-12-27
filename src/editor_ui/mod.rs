@@ -66,7 +66,7 @@ enum Tool {
     Pen,
     Highlight,
     Arrow,
-    Rectangle,
+    Shapes,
     Text,
     Redact,
     Crop,
@@ -82,7 +82,7 @@ const TOOLS: [(Tool, &str, &str, &str, &str); 12] = [
     (Tool::Pen, "pen.svg", "Pen", "2", "P"),
     (Tool::Highlight, "highlight.svg", "Highlight", "3", "H"),
     (Tool::Arrow, "arrow.svg", "Arrow", "4", "A"),
-    (Tool::Rectangle, "rectangle.svg", "Rectangle", "5", "U"),
+    (Tool::Shapes, "rectangle.svg", "Shapes", "5", "U"),
     (Tool::Text, "text.svg", "Text", "6", "X"),
     (Tool::Redact, "redact.svg", "Redact", "7", "R"),
     (Tool::Crop, "crop.svg", "Crop", "8", "C"),
@@ -90,6 +90,19 @@ const TOOLS: [(Tool, &str, &str, &str, &str); 12] = [
     (Tool::Spotlight, "spotlight.svg", "Spotlight", "", "S"),
     (Tool::Step, "step.svg", "Numbered step", "", "N"),
     (Tool::ColorPicker, "eyedropper.svg", "Color picker", "", "I"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ShapeTool {
+    Rectangle,
+    Circle,
+    Line,
+}
+
+const SHAPES: [(ShapeTool, &str, &str); 3] = [
+    (ShapeTool::Rectangle, "rectangle.svg", "Rectangle"),
+    (ShapeTool::Circle, "circle.svg", "Circle"),
+    (ShapeTool::Line, "line.svg", "Line"),
 ];
 
 const ASPECTS: [(&str, Option<f32>); 5] = [
@@ -594,6 +607,7 @@ pub struct EditorView {
     focus: FocusHandle,
     controls: [FocusHandle; Control::COUNT],
     tool: Tool,
+    shape_tool: ShapeTool,
     /// Stroke color and size for new drawings.
     color: u32,
     fill: Option<u32>,
@@ -680,6 +694,7 @@ impl EditorView {
             focus,
             controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             tool: Tool::Arrow,
+            shape_tool: ShapeTool::Rectangle,
             color: COLORS[0],
             fill: None,
             text_background: None,
@@ -833,8 +848,9 @@ impl EditorView {
         let tool = TOOLS.iter().position(|t| t.0 == self.tool).unwrap_or(3);
         let redact = REDACT_STYLES.iter().position(|r| r.0 == self.redact).unwrap_or(0);
         let format = Format::ALL.iter().position(|&f| f == self.format).unwrap_or(0);
+        let shape = SHAPES.iter().position(|s| s.0 == self.shape_tool).unwrap();
         let mut line = format!(
-            "tool={tool} color={:06x} highlight={:06x} size={} redact={redact} strength={} format={format}",
+            "tool={tool} shape={shape} color={:06x} highlight={:06x} size={} redact={redact} strength={} format={format}",
             self.color, self.highlight, self.size, self.strength
         );
         for (key, color) in [("fill", self.fill), ("text-bg", self.text_background)] {
@@ -856,6 +872,11 @@ impl EditorView {
                         && !matches!(tool, Tool::Crop | Tool::Frame | Tool::ColorPicker)
                     {
                         self.tool = tool;
+                    }
+                }
+                "shape" => {
+                    if let Some(&(shape, ..)) = index.and_then(|i| SHAPES.get(i)) {
+                        self.shape_tool = shape;
                     }
                 }
                 "color" => self.color = u32::from_str_radix(value, 16).unwrap_or(self.color),
@@ -1110,7 +1131,14 @@ impl EditorView {
         let (kind, color) = match self.tool {
             Tool::Pen => (Kind::Pen(vec![start]), self.color),
             Tool::Arrow => (Kind::Arrow(start, start), self.color),
-            Tool::Rectangle => (Kind::Rectangle(rect, self.fill), self.color),
+            Tool::Shapes => {
+                let kind = match self.shape_tool {
+                    ShapeTool::Rectangle => Kind::Rectangle(rect, self.fill),
+                    ShapeTool::Circle => Kind::Circle(rect, self.fill),
+                    ShapeTool::Line => Kind::Line(start, start),
+                };
+                (kind, self.color)
+            }
             Tool::Highlight => (Kind::Highlight(rect), self.highlight),
             Tool::Redact => (Kind::Redact(rect, self.redact, self.strength, self.outside), 0),
             Tool::Text => (Kind::Text(start, String::new(), self.text_background), self.color),
@@ -1228,7 +1256,7 @@ impl Render for EditorView {
                 return;
             }
             if event.pressed_button == Some(MouseButton::Left) {
-                this.drag_to(event.position, bounds, window, cx);
+                this.drag_to(event.position, event.modifiers.shift, bounds, window, cx);
             } else {
                 this.release(None, window, cx);
             }
