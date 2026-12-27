@@ -5,9 +5,11 @@ import { readText, writeText } from './text-entry.js';
 import { translate, translatePage } from './translate.js';
 
 const {
-  backgroundOption, canvas, colors, cropActions, cropDone, cropReset, customColor, file, header, message, options, save, share,
-  textEntry, textInput, tools, trash, undo,
+  backgroundOption, canvas, colors, cropActions, cropDone, cropReset, customColor, file, header, message, options, paste, save,
+  share, textEntry, textInput, tools, trash, undo,
 } = Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element]));
+
+const isIos = 'standalone' in navigator; // Only Apple's browsers have this property.
 
 let image;
 // Every version of the document, { crop, marks }, oldest first. Versions never change once added.
@@ -309,6 +311,16 @@ canvas.onmousedown = colors.onmousedown = textEntry.onmousedown = (event) => {
 // The keyboard changes the size of the image on screen, and with it the size of the cursor.
 window.onresize = redraw;
 
+// iOS opens the keyboard on top of the page. This fits the page in the part left in view, which
+// is measured without the zoom so that zooming in changes nothing.
+visualViewport.onresize = () => {
+  const inView = Math.round(visualViewport.height * visualViewport.scale);
+  const isCovered = inView < document.documentElement.clientHeight - 1;
+  document.body.style.height = isCovered ? `${inView}px` : '';
+  if (isCovered) window.scrollTo(0, 0);
+  redraw();
+};
+
 cropReset.onclick = () => commit({ ...current(), crop: wholeImage() });
 
 cropDone.onclick = () => {
@@ -324,22 +336,25 @@ async function exportFile() {
   return new File([blob], `enquadre-${Date.now()}.png`, { type: 'image/png' });
 }
 
-save.onclick = async () => {
-  const png = await exportFile();
+function download(png) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(png);
   link.download = png.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-};
+}
 
 share.onclick = async () => {
-  const files = [await exportFile()];
-  if (!navigator.canShare?.({ files })) return save.click();
+  const png = await exportFile();
+  const files = [png];
+  if (!navigator.canShare?.({ files })) return download(png);
   await navigator.share({ files }).catch((error) => {
-    if (error.name !== 'AbortError') throw error; // Closing the share sheet is not a failure.
+    if (error.name !== 'AbortError') download(png); // Closing the share sheet is not a failure.
   });
 };
+
+// On iOS only the share sheet can save to the photo library.
+save.onclick = isIos ? share.onclick : async () => download(await exportFile());
 
 file.onchange = () => {
   if (file.files[0]) open(file.files[0]);
@@ -348,6 +363,15 @@ file.onchange = () => {
 // Lets the same file be chosen again. Clearing it any later can cut off a file still being read.
 file.onclick = () => {
   file.value = '';
+};
+
+paste.onclick = async () => {
+  try {
+    const [item] = await navigator.clipboard.read();
+    open(await item.getType(item.types.find((type) => type.startsWith('image/'))));
+  } catch (error) {
+    showError('There is no image to paste. Copy a screenshot and allow Enquadre to paste it.', error);
+  }
 };
 
 // sw.js leaves a shared screenshot here. Take it and delete it, so no copy stays behind.
@@ -359,6 +383,7 @@ async function openShared() {
   open(await shared.blob());
 }
 
+if (isIos) message.textContent = 'Open a screenshot, or paste one you copied.';
 translatePage();
 navigator.serviceWorker.register('sw.js');
 openShared();

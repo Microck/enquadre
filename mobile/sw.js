@@ -4,7 +4,7 @@ const APP_FILES = [
   './', 'style.css', 'manifest.webmanifest', 'icons/app-192.png',
   ...['app', 'color', 'decode', 'draw', 'hold-menu', 'redact', 'text', 'text-entry', 'translate'].map((name) => `${name}.js`),
   ...[
-    'arrow', 'arrow-hand', 'black', 'blur', 'crop', 'delete', 'download', 'image', 'redact', 'redo', 'step', 'text-sans',
+    'arrow', 'arrow-hand', 'black', 'blur', 'crop', 'delete', 'download', 'redact', 'redo', 'step', 'text-sans',
     'text-serif', 'white',
   ].map((name) => `icons/${name}.svg`),
 ];

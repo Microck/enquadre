@@ -13,7 +13,7 @@ body {
 }
 
 header, fieldset { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border: 0; }
-header label { margin-right: auto; }
+#paste { margin-right: auto; }
 fieldset { justify-content: space-evenly; }
 
 button, .button {
@@ -31,6 +31,7 @@ button, .button {
   font: inherit;
 }
 button:disabled { opacity: .4; }
+button, label, input { touch-action: manipulation; } /* No zoom on double taps. */
 .primary { background: #9b2c53; }
 img { width: 24px; height: 24px; filter: invert(1); }
 .mirrored { transform: scaleX(-1); }
@@ -63,7 +64,7 @@ label:has(:focus-visible) { outline: 2px solid #fafafa; }
 #tools { position: relative; }
 #tools img { pointer-events: none; }
 /* The corner mark says that holding the button opens a menu. */
-[data-menu] { position: relative; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+[data-menu] { position: relative; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 [data-menu]::after { content: ""; position: absolute; top: 6px; right: 6px; border: 4px solid; border-color: #ababb4 #ababb4 transparent transparent; }
 .menu { position: absolute; bottom: 100%; left: 12px; display: flex; gap: 4px; padding: 8px; border-radius: 16px; background: #27272a; box-shadow: 0 4px 16px #000; }
 .menu label { width: 88px; }
@@ -85,9 +86,9 @@ label:has(:focus-visible) { outline: 2px solid #fafafa; }
 }
 
 /* Filled when text gets a background. */
-#backgroundOption { display: grid; place-items: center; width: 32px; height: 32px; border: 2px solid #fafafa; border-radius: 8px; font-weight: 700; }
-#backgroundOption:has(:checked) { background: #fafafa; color: #18181b; }
-#backgroundOption input { position: absolute; opacity: 0; pointer-events: none; }
+#colors #backgroundOption { display: grid; place-items: center; border-color: #fafafa; border-radius: 8px; font: inherit; font-weight: 700; }
+#backgroundOption::before { content: "A"; }
+#colors #backgroundOption:checked { background: #fafafa; color: #18181b; outline: none; }
 
 #textEntry { flex-wrap: wrap; }
 #textEntry .primary { margin-left: auto; }

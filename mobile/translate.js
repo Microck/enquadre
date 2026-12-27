@@ -5,6 +5,7 @@ const LANGUAGES = ['es', 'gl', 'eu', 'ca'];
 const PHRASES = {
   // English: [Spanish, Galician, Basque, Catalan]
   'Open': ['Abrir', 'Abrir', 'Ireki', 'Obre'],
+  'Paste': ['Pegar', 'Pegar', 'Itsatsi', 'Enganxa'],
   'Undo': ['Deshacer', 'Desfacer', 'Desegin', 'Desfés'],
   'Save': ['Guardar', 'Gardar', 'Gorde', 'Desa'],
   'Share': ['Compartir', 'Compartir', 'Partekatu', 'Comparteix'],
@@ -40,6 +41,18 @@ const PHRASES = {
     'Abre unha captura ou compártea con Enquadre desde a galería.',
     'Ireki pantaila-argazki bat, edo partekatu Enquadre-rekin galeriatik.',
     'Obre una captura o comparteix-la amb Enquadre des de la galeria.',
+  ],
+  'Open a screenshot, or paste one you copied.': [
+    'Abre una captura o pega una que hayas copiado.',
+    'Abre unha captura ou pega unha que copiases.',
+    'Ireki pantaila-argazki bat, edo itsatsi kopiatu duzun bat.',
+    "Obre una captura o enganxa'n una que hagis copiat.",
+  ],
+  'There is no image to paste. Copy a screenshot and allow Enquadre to paste it.': [
+    'No hay ninguna imagen que pegar. Copia una captura y permite que Enquadre la pegue.',
+    'Non hai ningunha imaxe que pegar. Copia unha captura e permite que Enquadre a pegue.',
+    'Ez dago itsasteko irudirik. Kopiatu pantaila-argazki bat eta utzi Enquadreri itsasten.',
+    "No hi ha cap imatge per enganxar. Copia una captura i permet que Enquadre l'enganxi.",
   ],
   'Your phone did not let Enquadre read that file. Share it to Enquadre from your gallery.': [
     'El móvil no ha dejado que Enquadre lea ese archivo. Compártelo con Enquadre desde la galería.',
