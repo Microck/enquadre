@@ -279,7 +279,7 @@ fn open_editor_window(
 ) {
     crate::trace("editor-window-start");
     #[cfg(target_os = "linux")]
-    let display = if prepared.is_some() {
+    let display = if gpui::guess_compositor() == "X11" {
         // X11 coordinates belong to the DISPLAY connection's root. Other X screen
         // roots also start at (0, 0), so an anchor cannot distinguish them.
         cx.primary_display()
@@ -374,9 +374,7 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<EditorInput>, ask: boo
         #[cfg(target_os = "macos")]
         let prepare_window = true;
         #[cfg(target_os = "linux")]
-        // Mapping a hidden editor lets tiling window managers rearrange other windows.
-        // Keep the process warm, but create its window only when editing is requested.
-        let prepare_window = false;
+        let prepare_window = gpui::guess_compositor() == "X11";
         let prepared = if prepare_window {
             // Draw the editor chrome while selecting, so its fonts and render resources
             // are ready. The blank document stays hidden until the capture replaces it.

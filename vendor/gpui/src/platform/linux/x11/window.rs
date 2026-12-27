@@ -1324,25 +1324,7 @@ impl PlatformWindow for X11Window {
     }
 
     fn prepare_hidden(&mut self) -> anyhow::Result<()> {
-        let state = self.0.state.borrow();
-        // Initial IconicState and HIDDEN let the WM manage the separate editor
-        // before selection finishes, without showing it or adding task-switcher entries.
-        const INPUT_HINT: u32 = 1;
-        const STATE_HINT: u32 = 2;
-        const ICONIC_STATE: u32 = 3;
-        check_reply(|| "X11 initial hidden WM_HINTS failed.", self.0.xcb.change_property32(
-            xproto::PropMode::REPLACE, self.0.x_window,
-            xproto::AtomEnum::WM_HINTS, xproto::AtomEnum::WM_HINTS,
-            &[INPUT_HINT | STATE_HINT, 1, ICONIC_STATE, 0, 0, 0, 0, 0, 0],
-        ))?;
-        check_reply(|| "X11 initial hidden state failed.", self.0.xcb.change_property32(
-            xproto::PropMode::REPLACE, self.0.x_window,
-            state.atoms._NET_WM_STATE, xproto::AtomEnum::ATOM,
-            &[state.atoms._NET_WM_STATE_HIDDEN, state.atoms._NET_WM_STATE_SKIP_TASKBAR,
-                state.atoms._NET_WM_STATE_SKIP_PAGER],
-        ))?;
-        check_reply(|| "X11 hidden preparation map failed.", self.0.xcb.map_window(self.0.x_window))?;
-        self.0.xcb.flush()?;
+        // Keep the window unmapped until the user requests the editor.
         Ok(())
     }
 

@@ -13,7 +13,7 @@ import time
 binary = str(Path(sys.argv[1]).resolve())
 
 
-def check_capture(hook=False, edit=False):
+def check_capture(hook=False, edit=False, two_screens=False):
     with tempfile.TemporaryDirectory() as directory:
         env = os.environ.copy()
         env.update(HOME=directory, XDG_CONFIG_HOME=directory, XDG_RUNTIME_DIR=directory,
@@ -36,9 +36,11 @@ def check_capture(hook=False, edit=False):
             return subprocess.check_output(command, env=env, timeout=10)
 
         try:
-            server = start(["Xvfb", "-displayfd", "1", "-screen", "0", "1024x768x24", "-nolisten", "tcp"],
-                           stdout=subprocess.PIPE)
-            env["DISPLAY"] = ":" + server.stdout.readline().decode().strip()
+            screens = ["-screen", "0", "1024x768x24"]
+            if two_screens:
+                screens += ["-screen", "1", "1024x768x24"]
+            server = start(["Xvfb", "-displayfd", "1", *screens, "-nolisten", "tcp"], stdout=subprocess.PIPE)
+            env["DISPLAY"] = ":" + server.stdout.readline().decode().strip() + (".1" if two_screens else "")
             start(["i3", "-c", str(Path(directory, "i3config"))], stdout=subprocess.DEVNULL)
             time.sleep(1)
             assert b'"human_readable"' in output("i3-msg", "-t", "get_version")
@@ -67,7 +69,13 @@ def check_capture(hook=False, edit=False):
             assert before == during, "capture changed the tiled client geometry"
             if edit:
                 editor = output("xdotool", "search", "--onlyvisible", "--name", "Enquadre").decode().splitlines()[0]
-                subprocess.run(["xdotool", "windowactivate", "--sync", editor, "key", "2"], env=env, check=True)
+                root = output("xwininfo", "-root").decode().split("Window id:")[1].split()[0]
+                info = output("xwininfo", "-id", editor, "-tree").decode()
+                assert int(info.split("Root window id:")[1].split()[0], 16) == int(root, 16), "editor opened on wrong X screen"
+                assert output("xdotool", "getwindowfocus").decode().strip() == editor, "editor lacks natural focus"
+                if two_screens:
+                    return
+                subprocess.run(["xdotool", "key", "2"], env=env, check=True)
                 time.sleep(1)
                 original = output("xwd", "-silent", "-id", editor)
                 subprocess.run(["xdotool", "mousemove", "700", "350", "mousedown", "1", "mousemove", "800", "420", "mouseup", "1"], env=env, check=True)
@@ -95,4 +103,5 @@ def check_capture(hook=False, edit=False):
 check_capture(False)
 check_capture(True)
 check_capture(edit=True)
+check_capture(edit=True, two_screens=True)
 print("X11 i3 capture geometry, clipboard and editor checks passed")
