@@ -101,17 +101,24 @@ struct Screen {
     buffers: Vec<Buffer>,
     /// Per buffer, what was drawn over the dimmed capture when it was last committed. Only
     /// that needs dimming again before the buffer is reused, not the whole output.
-    painted: [Option<Bounds>; 2],
+    painted: [Damage; 2],
     /// The pixels underneath a stationary action bar, shared across both buffers.
     backdrop: Option<BarBackdrop>,
     /// Last frame committed to the surface, regardless of which buffer it used.
-    shown: Option<Bounds>,
+    shown: Damage,
     /// The next commit must damage everything (first frame, or a new surface size).
     full: bool,
 }
 
 /// A buffer-pixel rectangle: x0, y0, x1, y1.
 type Bounds = (i32, i32, i32, i32);
+
+/// Combining the two guide strips into one bounding box would dirty the whole output.
+#[derive(Clone, Copy, Default)]
+struct Damage {
+    content: Option<Bounds>,
+    guides: Option<[Bounds; 2]>,
+}
 
 /// The screenshot, outline and badge are immutable while the selection stays put.
 /// Save just the clipped rows behind the bar, including its translucent shadow. Each
@@ -281,7 +288,7 @@ impl App {
         let sel = &self.sel;
         let live = if index == self.active { sel.live() } else { None };
         let bar = (index == self.active && sel.selected).then(|| self.bar());
-        let loupe = (sel.loupe && index == self.active && !sel.selected && sel.cursor.0 >= 0).then_some(sel.cursor);
+        let loupe = (sel.toggles.loupe && index == self.active && !sel.selected && sel.cursor.0 >= 0).then_some(sel.cursor);
         let (hot, focus, pressed, buttons) = (sel.hot, sel.focus, sel.pressed, self.buttons);
         let screen = &mut self.screens[index];
         if screen.size.is_none() {
@@ -327,16 +334,29 @@ impl App {
         let bar_damage = cached.map(|b| b.bounds);
         if let Some(backdrop) = cached {
             backdrop.restore(canvas, w);
-            drawn = screen.painted[slot];
+            drawn = screen.painted[slot].content;
         } else if fresh {
             canvas.copy_from_slice(&screen.dimmed);
-        } else if let Some(stale) = screen.painted[slot] {
-            restore(canvas, &screen.dimmed, w, h, stale);
+        } else {
+            let stale = screen.painted[slot];
+            for bounds in stale.content.into_iter().chain(stale.guides.into_iter().flatten()) {
+                restore(canvas, &screen.dimmed, w, h, bounds);
+            }
         }
-        if let Some(r) = live.filter(|_| cached.is_none()) {
+        let accent = [0x95, 0x7a, 0xe0, 0xff];
+        let selection = live.filter(|_| cached.is_none());
+        if let Some(r) = selection {
             restore(canvas, &screen.bright, w, h, (r[0], r[1], r[2], r[3]));
+        }
+        let guides = if index == self.active { sel.guides() } else { None }
+            .map(|lines| lines.map(|[x, y, r, b]| (x, y, r, b)));
+        if let Some(lines) = guides {
+            for line in lines {
+                fill(canvas, w, h, line, accent);
+            }
+        }
+        if let Some(r) = selection {
             let line = (k.round() as i32).max(1);
-            let accent = [0x95, 0x7a, 0xe0, 0xff];
             drawn = union(drawn, Some((r[0] - line, r[1] - line, r[2] + line, r[3] + line)));
             for (x0, y0, x1, y1) in [
                 (r[0] - line, r[1] - line, r[2] + line, r[1]),
@@ -367,18 +387,23 @@ impl App {
         }
         // Buffers can be released out of order. Cover changes relative both to
         // the last displayed frame and to the last contents of this exact slot.
-        let damage = bar_damage.or_else(|| union(union(screen.shown, screen.painted[slot]), drawn));
+        let damage = bar_damage.or_else(|| union(union(screen.shown.content, screen.painted[slot].content), drawn));
         let was_full = screen.full || fresh;
         if was_full {
             screen.surface.damage_buffer(0, 0, w, h);
-        } else if let Some((x0, y0, x1, y1)) = damage {
-            let pad = 2;
-            screen.surface.damage_buffer(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+        } else {
+            if let Some((x0, y0, x1, y1)) = damage {
+                let pad = 2;
+                screen.surface.damage_buffer(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+            }
+            for (x, y, r, b) in [screen.shown.guides, screen.painted[slot].guides, guides].into_iter().flatten().flatten() {
+                screen.surface.damage_buffer(x, y, r - x, b - y);
+            }
         }
-        screen.painted[slot] = drawn;
+        screen.painted[slot] = Damage { content: drawn, guides };
         if screen.buffers[slot].attach_to(&screen.surface).is_ok() {
             screen.full = false;
-            screen.shown = drawn;
+            screen.shown = screen.painted[slot];
             screen.surface.frame(qh, screen.surface.clone());
             screen.waiting = true;
             screen.surface.commit();
@@ -580,9 +605,9 @@ pub fn run(quick: settings::QuickActions) -> Result<(), String> {
             waiting: false,
             dirty: false,
             buffers: Vec::new(),
-            painted: [None, None],
+            painted: [Damage::default(); 2],
             backdrop: None,
-            shown: None,
+            shown: Damage::default(),
             full: true,
             pool: SlotPool::new(bytes * 2, &app.shm).map_err(|e| e.to_string())?,
         });

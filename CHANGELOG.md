@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Press G on the capture screen to show or hide crosshair guides. They follow the pointer while you frame a region.
 - On X11, selecting and copying a capture no longer rearranges tiled windows while the editor is prepared.
 
 ### 0.1.22

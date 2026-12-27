@@ -670,20 +670,33 @@ fn paint(hwnd: HWND, kind: usize) {
                     return None;
                 }
                 let dc = overlay.frame.dc;
-                let saved = SaveDC(dc);
-                if saved == 0 {
-                    return None;
+                // Pointer events can coalesce. Erase the last painted crosshair, not the
+                // previous event's. Submit each strip independently to the layered window.
+                let full = to_rect(area) == [0, 0, overlay.width() as i32, overlay.height() as i32];
+                let changed = overlay.painted_guides.zip(overlay.sel.guides()).filter(|_| !full);
+                let regions = changed.into_iter()
+                    .flat_map(|(old, new)| old.into_iter().zip(new))
+                    .filter(|(old, new)| old != new)
+                    .flat_map(|(old, new)| [from_rect(old), from_rect(new)])
+                    .chain([area]);
+                for dirty in regions.clone() {
+                    let saved = SaveDC(dc);
+                    if saved == 0 {
+                        return None;
+                    }
+                    IntersectClipRect(dc, dirty.left, dirty.top, dirty.right, dirty.bottom);
+                    overlay.draw_scene(dirty);
+                    RestoreDC(dc, saved);
                 }
-                IntersectClipRect(dc, area.left, area.top, area.right, area.bottom);
-                overlay.draw_scene(area);
-                RestoreDC(dc, saved);
                 overlay.paint_stats.record_with(timer, || {
                     format!("{}x{}", area.right - area.left, area.bottom - area.top)
                 });
-                Some((dc, overlay.desktop, area))
+                Some((dc, overlay.desktop, regions))
             });
-            if let Some((dc, desktop, area)) = frame {
-                pixels::present_capture_frame(hwnd, dc, desktop, Some(&area));
+            if let Some((dc, desktop, regions)) = frame {
+                for dirty in regions {
+                    pixels::present_capture_frame(hwnd, dc, desktop, Some(&dirty));
+                }
             }
         }
         EndPaint(hwnd, &ps);

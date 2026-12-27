@@ -152,21 +152,19 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn outline(&self, rect: [i32; 4], color: u32, line: u32) -> Result<(), Error> {
-        let [x, y, right, bottom] = rect;
+    fn fill(&self, color: u32, rectangles: &[Rectangle]) -> Result<(), Error> {
         let [_, r, g, b] = color.to_be_bytes();
         let color =
             Color { red: u16::from(r) * 257, green: u16::from(g) * 257, blue: u16::from(b) * 257, alpha: u16::MAX };
+        self.c.render_fill_rectangles(PictOp::SRC, self.picture, color, rectangles)?;
+        Ok(())
+    }
+
+    fn outline(&self, [x, y, right, bottom]: Rect, color: u32, line: u32) -> Result<(), Error> {
         let rect = |x: i32, y: i32, w: u16, h: u16| Rectangle { x: x as i16, y: y as i16, width: w, height: h };
         let (w, h) = ((right - x) as u16, (bottom - y) as u16);
         let line = line as u16;
-        self.c.render_fill_rectangles(
-            PictOp::SRC,
-            self.picture,
-            color,
-            &[rect(x, y, w, line), rect(x, bottom - 1, w, line), rect(x, y, line, h), rect(right - 1, y, line, h)],
-        )?;
-        Ok(())
+        self.fill(color, &[rect(x, y, w, line), rect(x, bottom - 1, w, line), rect(x, y, line, h), rect(right - 1, y, line, h)])
     }
 
     fn draw(&self, overlay: &Overlay) -> Result<(), Error> {
@@ -175,8 +173,8 @@ impl Frame<'_> {
         let k = overlay.scale;
         let line = k.round().max(1.) as u32;
         c.copy_area(self.dim, self.frame, self.gc, 0, 0, 0, 0, self.width, self.height)?;
-        if let Some([x, y, right, bottom]) = sel.live() {
-            let (w, h) = (right - x, bottom - y);
+        let live = sel.live();
+        if let Some([x, y, right, bottom]) = live {
             c.copy_area(
                 self.original,
                 self.frame,
@@ -185,9 +183,17 @@ impl Frame<'_> {
                 y as i16,
                 x as i16,
                 y as i16,
-                w as u16,
-                h as u16,
+                (right - x) as u16,
+                (bottom - y) as u16,
             )?;
+        }
+        if let Some(guides) = sel.guides() {
+            self.fill(0xe07a95, &guides.map(|[x, y, right, bottom]| Rectangle {
+                x: x as i16, y: y as i16, width: (right - x) as u16, height: (bottom - y) as u16,
+            }))?;
+        }
+        if let Some([x, y, right, bottom]) = live {
+            let (w, h) = (right - x, bottom - y);
             self.outline([x, y, right, bottom], 0xe07a95, line)?;
             let badge = chrome::badge(k, &format!("{w} × {h}"));
             let above = y - (6. * k) as i32 - badge.height as i32;
@@ -197,7 +203,7 @@ impl Frame<'_> {
         if sel.selected {
             let (x, y) = overlay.bar().origin;
             self.sprite(self.picture, x, y, chrome::bar(k, overlay.buttons, sel.hot, sel.focus, sel.pressed))?;
-        } else if sel.loupe {
+        } else if sel.toggles.loupe {
             let (px, py) = sel.cursor;
             let cell = (8. * k).round().max(2.) as i32;
             let side = 15 * cell;
@@ -628,7 +634,7 @@ mod tests {
     use super::*;
 
     fn selector(targets: Vec<Rect>) -> Selector {
-        let sel = Selector::with((320, 240), targets, None, 3, true, false);
+        let sel = Selector::with((320, 240), targets, None, 3, selector::Toggles { snap: true, ..Default::default() });
         Overlay::new(sel, 1., QuickActions { copy: false, save: true }, Buttons::Labeled).sel
     }
 
@@ -877,7 +883,7 @@ mod tests {
         send_button(BUTTON_RELEASE_EVENT, 3, 60, 60)?;
         c.flush()?;
 
-        let sel = Selector::with((160, 120), vec![[0, 0, 160, 120]], None, 3, true, false);
+        let sel = Selector::with((160, 120), vec![[0, 0, 160, 120]], None, 3, selector::Toggles { snap: true, ..Default::default() });
         let overlay = Overlay::new(sel, 1., QuickActions { copy: true, save: false }, Buttons::Labeled);
         assert!(matches!(select(&buffers, overlay, || {}, |_, _| {})?.0, Outcome::Cancel));
         Ok(())
