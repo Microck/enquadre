@@ -1323,11 +1323,6 @@ impl PlatformWindow for X11Window {
         .log_err();
     }
 
-    fn prepare_hidden(&mut self) -> anyhow::Result<()> {
-        // Keep the window unmapped until the user requests the editor.
-        Ok(())
-    }
-
     fn map_window(&mut self) -> anyhow::Result<()> {
         check_reply(
             || "X11 MapWindow failed.",

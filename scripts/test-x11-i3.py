@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check copy does not retile i3 clients. Requires Xvfb, i3, xterm, xdotool, xclip and xwd.
+"""Check copy does not retile i3 clients. Requires Xvfb, i3, xterm, xdotool, xclip, xwd, xwininfo, xev and stdbuf.
 
 Run with a built Linux binary: python3 scripts/test-x11-i3.py target/release/Enquadre
 """
@@ -13,7 +13,7 @@ import time
 binary = str(Path(sys.argv[1]).resolve())
 
 
-def check_capture(hook=False, edit=False, two_screens=False):
+def check_capture(hook=False, edit=False, two_screens=False, cancel=False):
     with tempfile.TemporaryDirectory() as directory:
         env = os.environ.copy()
         env.update(HOME=directory, XDG_CONFIG_HOME=directory, XDG_RUNTIME_DIR=directory,
@@ -52,6 +52,11 @@ def check_capture(hook=False, edit=False, two_screens=False):
                 return output("xdotool", "getwindowgeometry", "--shell", window)
 
             before = geometry()
+            event_path = Path(directory, "events")
+            with event_path.open("wb") as events:
+                observer = start(["stdbuf", "-oL", "xev", "-id", window, "-event", "structure"], stdout=events)
+            time.sleep(0.3)
+            assert observer.poll() is None, "event observer failed to start"
             with open(Path(directory, "trace"), "wb") as trace:
                 capture = subprocess.Popen([binary, "--capture"], env=env, stdout=subprocess.DEVNULL, stderr=trace)
                 processes.append(capture)
@@ -63,11 +68,19 @@ def check_capture(hook=False, edit=False, two_screens=False):
             subprocess.run(["xdotool", "mousemove", "100", "100", "mousedown", "1", "mousemove", "500", "400", "mouseup", "1"], env=env, check=True)
             time.sleep(1)
             during = geometry()
-            subprocess.run(["xdotool", "key", "ctrl+e" if edit else ("ctrl+c" if hook else "Return")], env=env, check=True)
+            if edit:
+                assert b"editor-capture-prepared" in Path(directory, "trace").read_bytes(), "editor capture was not prepared before reveal"
+            if edit:
+                assert "ConfigureNotify" not in event_path.read_text(), "capture transiently resized the tiled client"
+            subprocess.run(["xdotool", "key", "Escape" if cancel else ("ctrl+e" if edit else ("ctrl+c" if hook else "Return"))], env=env, check=True)
             time.sleep(3)
             after = geometry()
+            if not edit:
+                assert "ConfigureNotify" not in event_path.read_text(), "capture transiently resized the tiled client"
             assert before == during, "capture changed the tiled client geometry"
-            if edit:
+            if cancel:
+                assert before == after, "cancel changed the tiled client geometry"
+            elif edit:
                 editor = output("xdotool", "search", "--onlyvisible", "--name", "Enquadre").decode().splitlines()[0]
                 root = output("xwininfo", "-root").decode().split("Window id:")[1].split()[0]
                 info = output("xwininfo", "-id", editor, "-tree").decode()
@@ -102,6 +115,7 @@ def check_capture(hook=False, edit=False, two_screens=False):
 
 check_capture(False)
 check_capture(True)
+check_capture(cancel=True)
 check_capture(edit=True)
 check_capture(edit=True, two_screens=True)
 print("X11 i3 capture geometry, clipboard and editor checks passed")
