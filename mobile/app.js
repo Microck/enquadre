@@ -50,13 +50,22 @@ function commit(version) {
   redraw();
 }
 
+function showError(text, error) {
+  message.textContent = `${translate(text)} (${error.name})`;
+  message.hidden = false;
+}
+
 async function open(blob) {
+  let bytes;
   try {
-    image = await createImageBitmap(blob);
-  } catch {
-    message.textContent = translate('That file could not be opened. Choose a PNG, JPEG or WebP image.');
-    message.hidden = false;
-    return;
+    bytes = await blob.arrayBuffer(); // A copy, because Android can take back access to the file.
+  } catch (error) {
+    return showError('Your phone did not let Enquadre read that file. Share it to Enquadre from your gallery.', error);
+  }
+  try {
+    image = await createImageBitmap(new Blob([bytes]));
+  } catch (error) {
+    return showError('That file could not be opened. Choose a PNG, JPEG or WebP image.', error);
   }
   versions = [{ crop: wholeImage(), marks: [] }];
   selected = undefined;
@@ -201,6 +210,7 @@ function showControls() {
 
 canvas.onpointerdown = (event) => {
   if (!event.isPrimary) return;
+  message.hidden = true;
   if (typing) return finishTyping();
   canvas.setPointerCapture(event.pointerId);
   const start = pointAt(event);
@@ -332,7 +342,11 @@ share.onclick = async () => {
 
 file.onchange = () => {
   if (file.files[0]) open(file.files[0]);
-  file.value = ''; // Lets the same file be chosen again.
+};
+
+// Lets the same file be chosen again. Clearing it any later can cut off a file still being read.
+file.onclick = () => {
+  file.value = '';
 };
 
 // sw.js leaves a shared screenshot here. Take it and delete it, so no copy stays behind.

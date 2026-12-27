@@ -41,6 +41,12 @@ const PHRASES = {
     'Ireki pantaila-argazki bat, edo partekatu Enquadre-rekin galeriatik.',
     'Obre una captura o comparteix-la amb Enquadre des de la galeria.',
   ],
+  'Your phone did not let Enquadre read that file. Share it to Enquadre from your gallery.': [
+    'El móvil no ha dejado que Enquadre lea ese archivo. Compártelo con Enquadre desde la galería.',
+    'O móbil non deixou que Enquadre lese ese ficheiro. Compárteo con Enquadre desde a galería.',
+    'Telefonoak ez dio Enquadreri fitxategi hori irakurtzen utzi. Partekatu Enquadre-rekin galeriatik.',
+    'El mòbil no ha deixat que Enquadre llegeixi aquest fitxer. Comparteix-lo amb Enquadre des de la galeria.',
+  ],
   'That file could not be opened. Choose a PNG, JPEG or WebP image.': [
     'No se ha podido abrir ese archivo. Elige una imagen PNG, JPEG o WebP.',
     'Non se puido abrir ese ficheiro. Escolle unha imaxe PNG, JPEG ou WebP.',
