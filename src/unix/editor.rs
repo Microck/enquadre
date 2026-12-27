@@ -374,7 +374,9 @@ pub(super) fn run_editor(handoff: async_channel::Receiver<EditorInput>, ask: boo
         #[cfg(target_os = "macos")]
         let prepare_window = true;
         #[cfg(target_os = "linux")]
-        let prepare_window = gpui::guess_compositor() == "X11";
+        // Mapping a hidden editor lets tiling window managers rearrange other windows.
+        // Keep the process warm, but create its window only when editing is requested.
+        let prepare_window = false;
         let prepared = if prepare_window {
             // Draw the editor chrome while selecting, so its fonts and render resources
             // are ready. The blank document stays hidden until the capture replaces it.

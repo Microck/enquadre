@@ -1,5 +1,9 @@
 # Changelog
 
+### Unreleased
+
+- On X11, selecting and copying a capture no longer rearranges tiled windows while the editor is prepared.
+
 ### 0.1.22
 
 - On X11, shortcuts on the capture screen follow the active keyboard layout, even if you switch layouts during a capture.
