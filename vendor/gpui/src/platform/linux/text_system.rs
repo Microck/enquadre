@@ -10,6 +10,7 @@ use cosmic_text::{
     FontSystem, ShapeBuffer, ShapeLine, SwashCache,
 };
 
+use icu_properties::{CodePointSetData, props::EmojiPresentation};
 use itertools::Itertools;
 use parking_lot::RwLock;
 use pathfinder_geometry::{
@@ -371,6 +372,48 @@ impl CosmicTextSystemState {
         }
     }
 
+    // Weight-based fallback can prefer a semibold outline over a regular color emoji.
+    fn apply_emoji_font(&mut self, text: &str, attrs: &mut AttrsList) {
+        let presentation = CodePointSetData::new::<EmojiPresentation>();
+        let mut emoji = text
+            .char_indices()
+            .filter(|&(ix, ch)| {
+                let next = text[ix + ch.len_utf8()..].chars().next();
+                match next {
+                    Some('\u{fe0e}') => false,
+                    Some('\u{fe0f}') => true,
+                    _ => presentation.contains(ch),
+                }
+            })
+            .peekable();
+        if emoji.peek().is_none() {
+            return;
+        }
+
+        let Some(id) = self
+            .font_system
+            .db()
+            .faces()
+            .find(|f| check_is_known_emoji_font(&f.post_script_name))
+            .map(|face| face.id)
+        else {
+            return;
+        };
+        let Some(font) = self.font_system.get_font(id) else {
+            return;
+        };
+        let face = self.font_system.db().face(id).unwrap();
+        let style = Attrs::new()
+            .family(Family::Name(&face.families[0].0))
+            .weight(face.weight);
+        let charmap = font.as_swash().charmap();
+        for (ix, ch) in emoji {
+            if charmap.map(ch) != 0 {
+                attrs.add_span(ix..ix + ch.len_utf8(), &style);
+            }
+        }
+    }
+
     #[profiling::function]
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
         let mut attrs_list = AttrsList::new(&Attrs::new());
@@ -392,29 +435,8 @@ impl CosmicTextSystemState {
             offs += run.len;
         }
 
-        // Request the color emoji font for emoji. Fallback alone can pick a font that only has their
-        // outlines, such as DejaVu Sans Bold for semibold text.
-        let mut emoji = text
-            .char_indices()
-            .filter(|&(ix, ch)| starts_emoji(ch, text[ix + ch.len_utf8()..].chars().next()))
-            .peekable();
-        let emoji_font = emoji
-            .peek()
-            .and_then(|_| {
-                let mut faces = self.font_system.db().faces();
-                Some(faces.find(|face| check_is_known_emoji_font(&face.post_script_name))?.id)
-            })
-            .and_then(|id| self.font_system.get_font(id));
-        if let Some(font) = emoji_font {
-            let face = self.font_system.db().face(font.id()).unwrap();
-            let attrs = Attrs::new()
-                .family(Family::Name(&face.families.first().unwrap().0))
-                .weight(face.weight);
-            for (ix, ch) in emoji {
-                if font.as_swash().charmap().map(ch) != 0 {
-                    attrs_list.add_span(ix..ix + ch.len_utf8(), &attrs);
-                }
-            }
+        if !text.is_ascii() {
+            self.apply_emoji_font(text, &mut attrs_list);
         }
 
         let line = ShapeLine::new(
@@ -603,25 +625,4 @@ fn face_info_into_properties(
 fn check_is_known_emoji_font(postscript_name: &str) -> bool {
     // TODO: Include other common emoji fonts
     postscript_name == "NotoColorEmoji"
-}
-
-/// Whether `ch` is shown as an emoji: by default, or because a variation selector follows it. The
-/// last range is broader than Unicode's list; `layout_line` skips what the emoji font lacks.
-fn starts_emoji(ch: char, next: Option<char>) -> bool {
-    match next {
-        Some('\u{fe0f}') => true,
-        Some('\u{fe0e}') => false,
-        _ => matches!(
-            ch,
-            '\u{231a}'..='\u{231b}' | '\u{23e9}'..='\u{23ec}' | '\u{23f0}' | '\u{23f3}'
-                | '\u{25fd}'..='\u{25fe}' | '\u{2614}'..='\u{2615}' | '\u{2648}'..='\u{2653}'
-                | '\u{267f}' | '\u{2693}' | '\u{26a1}' | '\u{26aa}'..='\u{26ab}'
-                | '\u{26bd}'..='\u{26be}' | '\u{26c4}'..='\u{26c5}' | '\u{26ce}' | '\u{26d4}'
-                | '\u{26ea}' | '\u{26f2}'..='\u{26f3}' | '\u{26f5}' | '\u{26fa}' | '\u{26fd}'
-                | '\u{2705}' | '\u{270a}'..='\u{270b}' | '\u{2728}' | '\u{274c}' | '\u{274e}'
-                | '\u{2753}'..='\u{2755}' | '\u{2757}' | '\u{2795}'..='\u{2797}' | '\u{27b0}'
-                | '\u{27bf}' | '\u{2b1b}'..='\u{2b1c}' | '\u{2b50}' | '\u{2b55}'
-                | '\u{1f000}'..='\u{1faff}'
-        ),
-    }
 }

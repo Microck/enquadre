@@ -375,6 +375,9 @@ features = ["source-fontconfig-dlopen"]
 optional = true
 package = "zed-font-kit"
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.icu_properties]
+version = "2"
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.oo7]
 version = "0.5.0"
 features = [

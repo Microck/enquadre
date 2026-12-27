@@ -51,11 +51,15 @@ fn bundled_covers(line: &str) -> bool {
     line.chars().all(|ch| TEXT_FONT.glyph_id(ch).0 != 0)
 }
 
-/// The size at which the OS text system draws letters as large as `ab_glyph` does at `font_size`.
-/// `ab_glyph` scales the font's ascent + descent to the size, GPUI scales its em square.
-fn fallback_size(font_size: f32) -> gpui::Pixels {
+/// ab_glyph scales ascent + descent to the requested size, while GPUI scales the em square.
+fn fallback_layout(line: &str, font_size: f32) -> Option<(&'static gpui::TextSystem, gpui::LineLayout)> {
+    if bundled_covers(line) {
+        return None;
+    }
+    let (system, font_id) = fallback_text_system()?;
     let units_per_em = TEXT_FONT.units_per_em().expect("bundled font has an em size");
-    gpui::px(font_size * units_per_em / TEXT_FONT.height_unscaled())
+    let em_size = gpui::px(font_size * units_per_em / TEXT_FONT.height_unscaled());
+    Some((system, system.layout_line(line, em_size, font_id)))
 }
 
 pub const LINE_HEIGHT: f32 = 1.25;
@@ -559,10 +563,8 @@ fn line_closest_offset_ab(
 }
 
 fn line_width(font: &ab_glyph::PxScaleFont<&FontRef<'_>>, line: &str, font_size: f32) -> f32 {
-    if !bundled_covers(line)
-        && let Some((system, font_id)) = fallback_text_system()
-    {
-        return f32::from(system.layout_line(line, fallback_size(font_size), font_id).width);
+    if let Some((_, layout)) = fallback_layout(line, font_size) {
+        return f32::from(layout.width);
     }
     line_width_ab(font, line)
 }
@@ -574,10 +576,7 @@ fn line_x_for_offset(
     font_size: f32,
 ) -> f32 {
     let offset = clamp_char_boundary(line, offset);
-    if !bundled_covers(line)
-        && let Some((system, font_id)) = fallback_text_system()
-    {
-        let layout = system.layout_line(line, fallback_size(font_size), font_id);
+    if let Some((_, layout)) = fallback_layout(line, font_size) {
         return f32::from(layout.x_for_index(offset));
     }
     line_x_for_offset_ab(font, line, offset)
@@ -589,10 +588,7 @@ fn line_closest_offset(
     target_x: f32,
     font_size: f32,
 ) -> usize {
-    if !bundled_covers(line)
-        && let Some((system, font_id)) = fallback_text_system()
-    {
-        let layout = system.layout_line(line, fallback_size(font_size), font_id);
+    if let Some((_, layout)) = fallback_layout(line, font_size) {
         return layout.closest_index_for_x(gpui::px(target_x.max(0.)));
     }
     line_closest_offset_ab(font, line, target_x)
@@ -691,16 +687,13 @@ fn text_mask(mask: &mut Mask, at: Pt, text: &str, font_size: f32) -> Vec<ColorGl
     for (row, line) in text.split('\n').enumerate() {
         // Every line keeps Inter's baseline, so letters stay put when a fallback glyph joins them.
         let baseline = at.y + row as f32 * line_height + leading + font.ascent();
-        if !bundled_covers(line)
-            && let Some((system, font_id)) = fallback_text_system()
-        {
-            let layout = system.layout_line(line, fallback_size(font_size), font_id);
+        if let Some((system, layout)) = fallback_layout(line, font_size) {
             for run in &layout.runs {
                 for glyph in &run.glyphs {
                     let Ok((bounds, size, bytes)) = system.rasterize_glyph_bitmap(
                         run.font_id,
                         glyph.id,
-                        fallback_size(font_size),
+                        layout.font_size,
                         glyph.is_emoji,
                     ) else {
                         continue;
@@ -1537,18 +1530,23 @@ mod tests {
             let text = "Hello 日本語\nテスト";
             let font_size = 32.;
 
-            // A character outside Inter must not resize or move the letters beside it.
-            let measure = |text: &str| {
+            let sample_size = 100.;
+            let origin = pt(16., 16.);
+            let render = |text: &str| {
                 let mut image = RgbaImage::from_pixel(700, 160, Rgba([255; 4]));
                 draw_single(&mut image, &Shape {
                     crop_with_source: false,
-                    kind: Kind::Text(pt(16., 16.), text.into()),
-                    color: [0; 3],
-                    size: 100. / crate::edit::TEXT_SIZE_FACTOR,
+                    kind: Kind::Text(origin, text.into()),
+                    color: [255, 0, 0],
+                    size: sample_size / crate::edit::TEXT_SIZE_FACTOR,
                 });
-                let (width, _) = text_offset(text, "Hello".len(), 100.);
-                let inked = |&y: &u32| (0..16 + width as u32).any(|x| image.get_pixel(x, y)[0] < 128);
-                (width, (0..160).rev().find(inked).unwrap())
+                image
+            };
+            let measure = |text: &str| {
+                let image = render(text);
+                let (width, _) = text_offset(text, "Hello".len(), sample_size);
+                let inked = |&y: &u32| (0..(origin.x + width) as u32).any(|x| image.get_pixel(x, y)[1] < 128);
+                (width, (0..image.height()).rev().find(inked).unwrap())
             };
             let (width, baseline) = measure("Hello");
             for text in ["Hello 日本語", "Hello 😀"] {
@@ -1558,16 +1556,20 @@ mod tests {
             }
 
             // Fonts such as DejaVu Sans Bold have outline versions of some of these emoji.
-            let (system, font_id) = fallback_text_system().unwrap();
+            let (system, _) = fallback_text_system().unwrap();
             if system.all_font_names().iter().any(|name| name == "Noto Color Emoji") {
-                let color = |text| {
-                    let layout = system.layout_line(text, gpui::px(font_size), font_id);
-                    layout.runs.iter().flat_map(|run| &run.glyphs).all(|glyph| glyph.is_emoji)
-                };
-                for emoji in ["😀", "❤\u{fe0f}", "👍🏽", "🇪🇸", "👨\u{200d}👩\u{200d}👧"] {
-                    assert!(color(emoji), "{emoji} is not drawn in color");
+                // Red ink on white keeps R at 255. Even grayscale emoji artwork can lower it.
+                let uses_emoji_ink = |text: &str| render(text).pixels().any(|p| p[0] < 255);
+                for emoji in ["😀", "❤️", "👍🏽", "🇪🇸", "👨‍👩‍👧", "🖥️", "🅰️"] {
+                    assert!(uses_emoji_ink(emoji), "{emoji} is not drawn in color");
                 }
-                assert!(!color("❤\u{fe0e}") && !color("A"));
+                // A bare text-default symbol should get the same fallback as explicit text.
+                for symbol in ["A 🖥", "A 🅰"] {
+                    assert_eq!(uses_emoji_ink(symbol), uses_emoji_ink(&format!("{symbol}\u{fe0e}")), "{symbol}");
+                }
+                for symbol in ["☀", "❤", "❤\u{fe0e}", "A"] {
+                    assert!(!uses_emoji_ink(symbol), "{symbol} should keep the annotation color");
+                }
             }
 
             let (w, h) = text_size(text, font_size);
@@ -1607,14 +1609,13 @@ mod tests {
             };
             draw_single(&mut image, &shape);
 
-            let has_cjk_glyph = fallback_text_system().is_some_and(|(sys, fid)| {
-                let layout = sys.layout_line("日本語", gpui::px(font_size), fid);
+            let has_cjk_glyph = fallback_layout("日本語", font_size).is_some_and(|(sys, layout)| {
                 layout.runs.iter().any(|run| {
                     run.glyphs.iter().any(|g| {
                         sys.rasterize_glyph_bitmap(
                             run.font_id,
                             g.id,
-                            gpui::px(font_size),
+                            layout.font_size,
                             g.is_emoji,
                         )
                         .is_ok()
