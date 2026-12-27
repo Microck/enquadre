@@ -1,4 +1,5 @@
 import { pickColor } from './color.js';
+import { decodeImage } from './decode.js';
 import { drawCropFrame, drawCursor, drawSelection, findHandle, findMark, rectOf, render } from './draw.js';
 import { readText, writeText } from './text-entry.js';
 import { translate, translatePage } from './translate.js';
@@ -63,7 +64,7 @@ async function open(blob) {
     return showError('Your phone did not let Enquadre read that file. Share it to Enquadre from your gallery.', error);
   }
   try {
-    image = await createImageBitmap(new Blob([bytes]));
+    image = await decodeImage(new Blob([bytes]));
   } catch (error) {
     return showError('That file could not be opened. Choose a PNG, JPEG or WebP image.', error);
   }

@@ -10,6 +10,7 @@ screenshots never leave the phone. the content security policy in `index.html` o
 | file | what it does |
 | --- | --- |
 | `app.js` | touch input, buttons, opening and exporting |
+| `decode.js` | reading images, even when the phone cuts off their end |
 | `draw.js` | draws the screenshot and its marks |
 | `text.js`, `text-entry.js` | drawing text, and writing it with bold, italic and underline |
 | `translate.js` | spanish, galician, basque and catalan, chosen from the phone language |

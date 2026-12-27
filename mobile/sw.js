@@ -2,7 +2,7 @@
 
 const APP_FILES = [
   './', 'style.css', 'manifest.webmanifest', 'icons/app-192.png',
-  ...['app', 'color', 'draw', 'hold-menu', 'redact', 'text', 'text-entry', 'translate'].map((name) => `${name}.js`),
+  ...['app', 'color', 'decode', 'draw', 'hold-menu', 'redact', 'text', 'text-entry', 'translate'].map((name) => `${name}.js`),
   ...[
     'arrow', 'arrow-hand', 'black', 'blur', 'crop', 'delete', 'download', 'image', 'redact', 'redo', 'step', 'text-sans',
     'text-serif', 'white',
