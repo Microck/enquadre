@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Check copy does not retile i3 clients. Requires Xvfb, i3, xterm, xdotool, xclip, xwd, xwininfo, xev and stdbuf.
+"""Check copy does not retile i3 clients. Requires Xvfb, i3, xterm, xdotool, xclip, xwininfo, xev and stdbuf.
 
 Run with a built Linux binary: python3 scripts/test-x11-i3.py target/release/Enquadre
 """
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+
+if not __debug__:
+    sys.exit("Run this regression test without Python optimization so assertions are active.")
 
 binary = str(Path(sys.argv[1]).resolve())
 
@@ -17,25 +21,36 @@ def check_capture(key, two_screens=False):
     edit = key == "ctrl+e"
     hook = key == "ctrl+c"
     with tempfile.TemporaryDirectory() as directory:
-        env = os.environ.copy()
-        env.update(HOME=directory, XDG_CONFIG_HOME=directory, XDG_RUNTIME_DIR=directory,
-                   XDG_SESSION_TYPE="x11", ENQUADRE_SETTINGS_DIR=directory, ENQUADRE_TRACE="1")
-        for name in ("WAYLAND_DISPLAY", "I3SOCK", "DBUS_SESSION_BUS_ADDRESS"):
-            env.pop(name, None)
+        env = dict(PATH=os.environ["PATH"], HOME=directory, XDG_CONFIG_HOME=directory,
+                   XDG_RUNTIME_DIR=directory, XDG_SESSION_TYPE="x11",
+                   ENQUADRE_SETTINGS_DIR=directory, ENQUADRE_TRACE="1")
         Path(directory, "i3config").write_text("font pango:monospace 10\n")
         Path(directory, "settings.txt").write_text(
-            "notifications off\nsound off\ncheck-updates off\n"
+            f"folder {directory}\nask-save off\nnotifications off\nsound off\ncheck-updates off\n"
             + ("after echo https://example.test/result\n" if hook else "")
         )
         processes = []
 
-        def start(command, **kwargs):
-            process = subprocess.Popen(command, env=env, stderr=subprocess.DEVNULL, **kwargs)
+        def start(command, stderr=subprocess.DEVNULL, **kwargs):
+            process = subprocess.Popen(command, env=env, stderr=stderr, start_new_session=True, **kwargs)
             processes.append(process)
             return process
 
         def output(*command):
             return subprocess.check_output(command, env=env, stderr=subprocess.DEVNULL, timeout=10)
+
+        def save_image():
+            output("xdotool", "key", "ctrl+s")
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                for path in Path(directory).glob("*.png"):
+                    image = path.read_bytes()
+                    # The file becomes visible before the encoder writes the final PNG chunk.
+                    if image.endswith(b"IEND\xae\x42\x60\x82"):
+                        path.unlink()
+                        return image
+                time.sleep(0.05)
+            raise AssertionError("editor did not save a complete PNG")
 
         try:
             screens = ["-screen", "0", "1024x768x24"]
@@ -47,8 +62,7 @@ def check_capture(key, two_screens=False):
             time.sleep(1)
             assert b'"human_readable"' in output("i3-msg", "-t", "get_version")
             start(["xterm", "-title", "baseline"], stdout=subprocess.DEVNULL)
-            time.sleep(1)
-            window = output("xdotool", "search", "--name", "baseline").decode().splitlines()[0]
+            window = output("xdotool", "search", "--sync", "--onlyvisible", "--name", "^baseline$").decode().splitlines()[0]
 
             def geometry():
                 return output("xdotool", "getwindowgeometry", "--shell", window)
@@ -60,15 +74,15 @@ def check_capture(key, two_screens=False):
             time.sleep(0.3)
             assert observer.poll() is None, "event observer failed to start"
             with open(Path(directory, "trace"), "wb") as trace:
-                capture = subprocess.Popen([binary, "--capture"], env=env, stdout=subprocess.DEVNULL, stderr=trace)
-                processes.append(capture)
+                capture = start([binary, "--capture"], stdout=subprocess.DEVNULL, stderr=trace)
 
             def wait_for(stage):
                 deadline = time.monotonic() + 20
                 while stage not in Path(directory, "trace").read_bytes():
                     if stage == b"editor-capture-prepared":
                         check_layout()
-                    assert time.monotonic() < deadline, f"timed out waiting for {stage!r}"
+                    if time.monotonic() >= deadline:
+                        raise AssertionError(f"missing {stage!r}: {Path(directory, 'trace').read_text(errors='replace')}")
                     time.sleep(0.05)
 
             def check_layout():
@@ -94,21 +108,18 @@ def check_capture(key, two_screens=False):
                 assert output("xdotool", "getwindowfocus").decode().strip() == editor, "editor lacks natural focus"
                 if two_screens:
                     return
-                subprocess.run(["xdotool", "key", "2"], env=env, check=True)
-                time.sleep(1)
-                original = output("xwd", "-silent", "-id", editor)
-                subprocess.run(["xdotool", "mousemove", "700", "350", "mousedown", "1", "mousemove", "800", "420", "mouseup", "1"], env=env, check=True)
-                time.sleep(1)
-                annotated = output("xwd", "-silent", "-id", editor)
-                assert original != annotated, "drawing did not change the editor window"
+                original = save_image()
+                output("xdotool", "key", "2", "mousemove", "700", "350", "mousedown", "1",
+                       "mousemove", "800", "420", "mouseup", "1")
+                assert save_image() != original, "pen stroke missing from exported image"
             else:
                 target = "UTF8_STRING" if hook else "image/png"
                 expected = b"https://example.test/result" if hook else b"\x89PNG\r\n\x1a\n"
                 deadline = time.monotonic() + 5
                 while True:
                     try:
-                        data = output("xclip", "-selection", "clipboard", "-t", target, "-o")
-                        assert data.startswith(expected), "unexpected clipboard data"
+                        content = output("xclip", "-selection", "clipboard", "-t", target, "-o")
+                        assert content.startswith(expected), "unexpected clipboard data"
                         break
                     except subprocess.CalledProcessError:
                         if time.monotonic() >= deadline:
@@ -118,8 +129,11 @@ def check_capture(key, two_screens=False):
                 check_layout()
         finally:
             for process in reversed(processes):
-                if process.poll() is None:
-                    process.terminate()
+                # The capture parent exits while its editor is still running.
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
             for process in reversed(processes):
                 try:
                     process.wait(timeout=2)

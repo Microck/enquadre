@@ -702,10 +702,6 @@ impl Drop for X11Window {
     }
 }
 
-enum WmHintPropertyState {
-    Toggle = 2,
-}
-
 impl X11Window {
     fn activate_at(&self, input_time: u32) -> anyhow::Result<()> {
         let data = [1, input_time, 0, 0, 0];
@@ -768,19 +764,19 @@ impl X11Window {
         Ok(Self(ptr))
     }
 
-    fn set_wm_hints<C: Display + Send + Sync + 'static, F: FnOnce() -> C>(
+    fn toggle_wm_state<C: Display + Send + Sync + 'static, F: FnOnce() -> C>(
         &self,
         failure_context: F,
-        wm_hint_property_state: WmHintPropertyState,
         prop1: u32,
         prop2: u32,
     ) -> anyhow::Result<()> {
         let state = self.0.state.borrow();
+        const NET_WM_STATE_TOGGLE: u32 = 2;
         let message = ClientMessageEvent::new(
             32,
             self.0.x_window,
             state.atoms._NET_WM_STATE,
-            [wm_hint_property_state as u32, prop1, prop2, 1, 0],
+            [NET_WM_STATE_TOGGLE, prop1, prop2, 1, 0],
         );
         check_reply(
             failure_context,
@@ -1390,9 +1386,8 @@ impl PlatformWindow for X11Window {
 
     fn zoom(&self) {
         let state = self.0.state.borrow();
-        self.set_wm_hints(
+        self.toggle_wm_state(
             || "X11 SendEvent to maximize a window failed.",
-            WmHintPropertyState::Toggle,
             state.atoms._NET_WM_STATE_MAXIMIZED_VERT,
             state.atoms._NET_WM_STATE_MAXIMIZED_HORZ,
         )
@@ -1401,9 +1396,8 @@ impl PlatformWindow for X11Window {
 
     fn toggle_fullscreen(&self) {
         let state = self.0.state.borrow();
-        self.set_wm_hints(
+        self.toggle_wm_state(
             || "X11 SendEvent to fullscreen a window failed.",
-            WmHintPropertyState::Toggle,
             state.atoms._NET_WM_STATE_FULLSCREEN,
             xproto::AtomEnum::NONE.into(),
         )

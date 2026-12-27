@@ -280,7 +280,7 @@ fn open_editor_window(
 ) {
     crate::trace("editor-window-start");
     #[cfg(target_os = "linux")]
-    let display = if gpui::guess_compositor() == "X11" {
+    let display = if prepared.is_some() {
         // X11 coordinates belong to the DISPLAY connection's root. Other X screen
         // roots also start at (0, 0), so an anchor cannot distinguish them.
         cx.primary_display()
