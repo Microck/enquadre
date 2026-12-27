@@ -129,7 +129,7 @@ pub enum Kind {
     /// Translucent box that keeps text readable (the ShareX highlight).
     Highlight(Rect),
     /// Text with its top-left corner at the point. Text stays upright when the image rotates.
-    Text(Pt, String),
+    Text(Pt, String, Option<u32>),
     /// Redaction box, style, strength (0..1), and whether to redact outside the box.
     Redact(Rect, RedactStyle, f32, bool),
     /// Dims everything outside the box.
@@ -192,7 +192,7 @@ impl Shape {
             Kind::Arrow(a, b) => Kind::Arrow(f(*a), f(*b)),
             Kind::Rectangle(r, fill) => Kind::Rectangle(rect(r), *fill),
             Kind::Highlight(r) => Kind::Highlight(rect(r)),
-            Kind::Text(at, text) => Kind::Text(f(*at), text.clone()),
+            Kind::Text(at, text, bg) => Kind::Text(f(*at), text.clone(), *bg),
             Kind::Redact(r, style, strength, outside) => Kind::Redact(rect(r), *style, *strength, *outside),
             Kind::Spotlight(r) => Kind::Spotlight(rect(r)),
             Kind::Step(at, n) => Kind::Step(f(*at), *n),
@@ -249,12 +249,14 @@ impl Shape {
                     h: r.h + 2. * head,
                 }
             }
-            Kind::Text(at, text) => {
+            Kind::Text(at, text, bg) => {
                 let (w, h) = render::text_size(text, self.font_size());
+                // The line box already includes vertical leading. Pad the sides without moving the caret.
+                let pad = if bg.is_some() { self.font_size() * 0.2 } else { 0. };
                 Rect {
-                    x: at.x,
+                    x: at.x - pad,
                     y: at.y,
-                    w: w.max(self.font_size() * 0.3),
+                    w: w.max(self.font_size() * 0.3) + 2. * pad,
                     h,
                 }
             }
@@ -294,7 +296,7 @@ impl Shape {
         match &self.kind {
             Kind::Pen(_) => true,
             Kind::Arrow(a, b) => (*a - *b).x.hypot((*a - *b).y) >= 2.,
-            Kind::Text(_, text) => !text.trim().is_empty(),
+            Kind::Text(_, text, _) => !text.trim().is_empty(),
             Kind::Step(..) => true,
             _ => self.rect().is_some_and(|r| r.w >= 2. && r.h >= 2.),
         }
@@ -692,7 +694,7 @@ impl Editor {
                 return false;
             }
             let local = match &shape.kind {
-                Kind::Text(at, _) => p - orient.fwd(*at) + *at,
+                Kind::Text(at, ..) => p - orient.fwd(*at) + *at,
                 _ => source,
             };
             shape.hit(local, tolerance)
