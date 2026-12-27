@@ -13,7 +13,9 @@ import time
 binary = str(Path(sys.argv[1]).resolve())
 
 
-def check_capture(hook=False, edit=False, two_screens=False, cancel=False):
+def check_capture(key, two_screens=False):
+    edit = key == "ctrl+e"
+    hook = key == "ctrl+c"
     with tempfile.TemporaryDirectory() as directory:
         env = os.environ.copy()
         env.update(HOME=directory, XDG_CONFIG_HOME=directory, XDG_RUNTIME_DIR=directory,
@@ -33,7 +35,7 @@ def check_capture(hook=False, edit=False, two_screens=False, cancel=False):
             return process
 
         def output(*command):
-            return subprocess.check_output(command, env=env, timeout=10)
+            return subprocess.check_output(command, env=env, stderr=subprocess.DEVNULL, timeout=10)
 
         try:
             screens = ["-screen", "0", "1024x768x24"]
@@ -60,28 +62,32 @@ def check_capture(hook=False, edit=False, two_screens=False, cancel=False):
             with open(Path(directory, "trace"), "wb") as trace:
                 capture = subprocess.Popen([binary, "--capture"], env=env, stdout=subprocess.DEVNULL, stderr=trace)
                 processes.append(capture)
-            deadline = time.monotonic() + 20
-            while b"x11-selector-ready" not in Path(directory, "trace").read_bytes():
-                assert capture.poll() is None and time.monotonic() < deadline, "capture screen did not open"
-                time.sleep(0.05)
-            time.sleep(2)
-            subprocess.run(["xdotool", "mousemove", "100", "100", "mousedown", "1", "mousemove", "500", "400", "mouseup", "1"], env=env, check=True)
-            time.sleep(1)
-            during = geometry()
-            if edit:
-                assert b"editor-capture-prepared" in Path(directory, "trace").read_bytes(), "editor capture was not prepared before reveal"
-            if edit:
-                assert "ConfigureNotify" not in event_path.read_text(), "capture transiently resized the tiled client"
-            subprocess.run(["xdotool", "key", "Escape" if cancel else ("ctrl+e" if edit else ("ctrl+c" if hook else "Return"))], env=env, check=True)
-            time.sleep(3)
-            after = geometry()
-            if not edit:
-                assert "ConfigureNotify" not in event_path.read_text(), "capture transiently resized the tiled client"
-            assert before == during, "capture changed the tiled client geometry"
-            if cancel:
-                assert before == after, "cancel changed the tiled client geometry"
+
+            def wait_for(stage):
+                deadline = time.monotonic() + 20
+                while stage not in Path(directory, "trace").read_bytes():
+                    if stage == b"editor-capture-prepared":
+                        check_layout()
+                    assert time.monotonic() < deadline, f"timed out waiting for {stage!r}"
+                    time.sleep(0.05)
+
+            def check_layout():
+                assert observer.poll() is None, "lost the X11 event observer"
+                assert "ConfigureNotify" not in event_path.read_text(), "capture reconfigured the tiled client"
+                assert geometry() == before, "capture changed the tiled client geometry"
+
+            wait_for(b"x11-selector-ready")
+            output("xdotool", "mousemove", "100", "100", "mousedown", "1",
+                   "mousemove", "500", "400", "mouseup", "1")
+            wait_for(b"editor-capture-prepared")
+            check_layout()
+            output("xdotool", "key", key)
+            wait_for(b"overlay-closed")
+            if key == "Escape":
+                capture.wait(timeout=5)
             elif edit:
-                editor = output("xdotool", "search", "--onlyvisible", "--name", "Enquadre").decode().splitlines()[0]
+                wait_for(b"editor-window-open")
+                editor = output("xdotool", "search", "--sync", "--onlyvisible", "--name", "Enquadre").decode().splitlines()[0]
                 root = output("xwininfo", "-root").decode().split("Window id:")[1].split()[0]
                 info = output("xwininfo", "-id", editor, "-tree").decode()
                 assert int(info.split("Root window id:")[1].split()[0], 16) == int(root, 16), "editor opened on wrong X screen"
@@ -95,12 +101,21 @@ def check_capture(hook=False, edit=False, two_screens=False, cancel=False):
                 time.sleep(1)
                 annotated = output("xwd", "-silent", "-id", editor)
                 assert original != annotated, "drawing did not change the editor window"
-            elif hook:
-                assert before == after, "copy changed the tiled client geometry"
-                assert output("xclip", "-selection", "clipboard", "-o").strip() == b"https://example.test/result"
             else:
-                assert before == after, "copy changed the tiled client geometry"
-                assert output("xclip", "-selection", "clipboard", "-t", "image/png", "-o").startswith(b"\x89PNG\r\n\x1a\n")
+                target = "UTF8_STRING" if hook else "image/png"
+                expected = b"https://example.test/result" if hook else b"\x89PNG\r\n\x1a\n"
+                deadline = time.monotonic() + 5
+                while True:
+                    try:
+                        data = output("xclip", "-selection", "clipboard", "-t", target, "-o")
+                        assert data.startswith(expected), "unexpected clipboard data"
+                        break
+                    except subprocess.CalledProcessError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.05)
+            if not edit:
+                check_layout()
         finally:
             for process in reversed(processes):
                 if process.poll() is None:
@@ -113,9 +128,9 @@ def check_capture(hook=False, edit=False, two_screens=False, cancel=False):
                     process.wait()
 
 
-check_capture(False)
-check_capture(True)
-check_capture(cancel=True)
-check_capture(edit=True)
-check_capture(edit=True, two_screens=True)
+check_capture("Return")
+check_capture("ctrl+c")
+check_capture("Escape")
+check_capture("ctrl+e")
+check_capture("ctrl+e", two_screens=True)
 print("X11 i3 capture geometry, clipboard and editor checks passed")

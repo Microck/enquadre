@@ -65,8 +65,6 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_HIDDEN,
-        _NET_WM_STATE_SKIP_TASKBAR,
-        _NET_WM_STATE_SKIP_PAGER,
         _NET_WM_STATE_FOCUSED,
         _NET_ACTIVE_WINDOW,
         _NET_WM_SYNC_REQUEST,
@@ -705,7 +703,7 @@ impl Drop for X11Window {
 }
 
 enum WmHintPropertyState {
-    Remove = 0,
+    // Remove = 0,
     // Add = 1,
     Toggle = 2,
 }
@@ -1349,16 +1347,8 @@ impl PlatformWindow for X11Window {
         let configure = self.0.xcb.configure_window(self.0.x_window, &xproto::ConfigureWindowAux::new()
             .x(bounds.origin.x.0).y(bounds.origin.y.0)
             .width(bounds.size.width.0 as u32).height(bounds.size.height.0 as u32));
-        let state = self.0.state.borrow();
-        let visibility = ClientMessageEvent::new(32, self.0.x_window, state.atoms._NET_WM_STATE,
-            [WmHintPropertyState::Remove as u32, state.atoms._NET_WM_STATE_SKIP_TASKBAR,
-                state.atoms._NET_WM_STATE_SKIP_PAGER, 1, 0]);
-        let task_switcher = self.0.xcb.send_event(false, state.x_root_window,
-            xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY, visibility);
-        drop(state);
         let map = self.0.xcb.map_window(self.0.x_window);
         self.activate_at(input_time)?;
-        check_reply(|| "X11 reveal task-switcher state failed.", task_switcher)?;
         if let Some(user_time) = user_time {
             check_reply(|| "X11 user time before reveal failed.", user_time)?;
         }
