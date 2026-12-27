@@ -247,6 +247,7 @@ fn paint_prepared_capture(
         // Paint while hidden so the compositor reveals the capture, not the blank scene.
         window.draw(cx).clear();
         window.present();
+        crate::trace("editor-capture-prepared");
     })
 }
 
