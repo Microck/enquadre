@@ -100,6 +100,18 @@ struct Frame<'a> {
     window: Window,
     width: u16,
     height: u16,
+    previous_focus: Option<Window>,
+}
+
+impl Drop for Frame<'_> {
+    fn drop(&mut self) {
+        if let Some(previous) = self.previous_focus {
+            if self.c.get_input_focus().ok().and_then(|cookie| cookie.reply().ok()).is_some_and(|focus| focus.focus == self.window) {
+                let _ = self.c.set_input_focus(InputFocus::POINTER_ROOT, previous, CURRENT_TIME);
+                let _ = self.c.flush();
+            }
+        }
+    }
 }
 
 /// Keep the full screenshot on the X server. Reading it into each short-lived capture
@@ -426,7 +438,7 @@ fn freeze(
     }
     c.render_create_picture(zoom, pixmap, format, &CreatePictureAux::new())?;
     c.render_set_picture_filter(zoom, b"nearest", &[])?;
-    let buffers = Frame {
+    let mut buffers = Frame {
         c,
         original: pixmap,
         argb,
@@ -440,6 +452,7 @@ fn freeze(
         window: win,
         width: w,
         height: h,
+        previous_focus: None,
     };
     if include_cursor {
         use x11rb::protocol::xfixes::ConnectionExt as _;
@@ -487,8 +500,23 @@ fn freeze(
             status => return Err(format!("could not grab X11 keyboard ({status:?})").into()),
         }
     }
-    let pointer_status =
-        c.grab_pointer(false, win, pointer, GrabMode::ASYNC, GrabMode::ASYNC, win, NONE, CURRENT_TIME)?.reply()?.status;
+    let grab_pointer = || -> Result<GrabStatus, Error> {
+        Ok(c.grab_pointer(false, win, pointer, GrabMode::ASYNC, GrabMode::ASYNC, win, NONE, CURRENT_TIME)?.reply()?.status)
+    };
+    let mut pointer_status = grab_pointer()?;
+    if pointer_status == GrabStatus::ALREADY_GRABBED {
+        // Popup menus can own the pointer until their parent loses focus. The
+        // frozen pixmap already contains the menu, so focus the overlay first
+        // and give the client a short interval to dismiss its live popup.
+        let previous = c.get_input_focus()?.reply()?.focus;
+        c.set_input_focus(InputFocus::POINTER_ROOT, win, CURRENT_TIME)?.check()?;
+        buffers.previous_focus = Some(previous);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while pointer_status == GrabStatus::ALREADY_GRABBED && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            pointer_status = grab_pointer()?;
+        }
+    }
     if pointer_status != GrabStatus::SUCCESS {
         return Err(format!("could not grab X11 pointer ({pointer_status:?})").into());
     }
