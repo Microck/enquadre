@@ -12,7 +12,8 @@ screenshots never leave the phone. the content security policy in `index.html` o
 | `app.js` | touch input, buttons, opening and exporting |
 | `draw.js` | draws the screenshot and its marks |
 | `translate.js` | spanish, galician, basque and catalan, chosen from the phone language |
-| `arrow-menu.js` | choosing the arrow style by holding its button |
+| `hold-menu.js` | choosing an arrow or redaction style by holding its button |
+| `redact.js` | black, white and blurred redactions |
 | `color.js` | the color wheel |
 | `sw.js` | receives shared screenshots and works offline |
 

@@ -15,6 +15,7 @@ const PHRASES = {
   'Hand-drawn': ['A mano', 'Á man', 'Eskuz', 'A mà'],
   'Text': ['Texto', 'Texto', 'Testua', 'Text'],
   'Redact': ['Tapar', 'Tapar', 'Estali', 'Tapa'],
+  'Blur': ['Desenfoque', 'Desenfoque', 'Lausotu', 'Desenfoca'],
   'Step': ['Paso', 'Paso', 'Urratsa', 'Pas'],
   'Crop': ['Recortar', 'Recortar', 'Moztu', 'Retalla'],
   'Reset': ['Restablecer', 'Restablecer', 'Berrezarri', 'Restableix'],

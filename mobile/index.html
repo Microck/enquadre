@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icons/app-192.png">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
-  <script type="module" src="arrow-menu.js"></script>
+  <script type="module" src="hold-menu.js"></script>
 </head>
 <body>
   <header id="header">
@@ -48,13 +48,18 @@
       <button class="primary" data-translate>Add</button>
     </fieldset>
     <fieldset id="tools" aria-label="Tool">
-      <div id="arrowStyles" hidden>
+      <div id="arrowStyle" class="menu" hidden>
         <label><input type="radio" name="arrowStyle" value="straight" checked><img src="icons/arrow.svg" alt=""><span data-translate>Straight</span></label>
         <label><input type="radio" name="arrowStyle" value="hand"><img src="icons/arrow-hand.svg" alt=""><span data-translate>Hand-drawn</span></label>
       </div>
-      <label id="arrowButton"><input type="radio" name="tool" value="arrow" checked><img src="icons/arrow.svg" alt=""><span data-translate>Arrow</span></label>
+      <label data-menu="arrowStyle"><input type="radio" name="tool" value="arrow" checked><img src="icons/arrow.svg" alt=""><span data-translate>Arrow</span></label>
       <label><input type="radio" name="tool" value="text"><img src="icons/text.svg" alt=""><span data-translate>Text</span></label>
-      <label><input type="radio" name="tool" value="redact"><img src="icons/redact.svg" alt=""><span data-translate>Redact</span></label>
+      <div id="redactStyle" class="menu" hidden>
+        <label><input type="radio" name="redactStyle" value="blur" checked><img src="icons/blur.svg" alt=""><span data-translate>Blur</span></label>
+        <label><input type="radio" name="redactStyle" value="black"><img src="icons/black.svg" alt=""><span data-translate>Black</span></label>
+        <label><input type="radio" name="redactStyle" value="white"><img src="icons/white.svg" alt=""><span data-translate>White</span></label>
+      </div>
+      <label data-menu="redactStyle"><input type="radio" name="tool" value="redact"><img src="icons/redact.svg" alt=""><span data-translate>Redact</span></label>
       <label><input type="radio" name="tool" value="step"><img src="icons/step.svg" alt=""><span data-translate>Step</span></label>
       <label><input type="radio" name="tool" value="crop"><img src="icons/crop.svg" alt=""><span data-translate>Crop</span></label>
     </fieldset>

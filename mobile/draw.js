@@ -1,7 +1,10 @@
 // Draws a screenshot and its marks. Arrow and step proportions follow src/render/mod.rs.
 //
 // Every mark is { tool, color, from, to, style, text, background } in the pixels of the
-// original image. `style` is for arrows, and `background` puts text on a box of its color.
+// original image. `style` is for arrows and redactions, and `background` puts text on a box of
+// its color.
+
+import { drawRedaction } from './redact.js';
 
 // Crop handles, as fractions of the crop's width and height: four corners and four sides.
 const HANDLES = [
@@ -49,7 +52,7 @@ export function render(canvas, image, marks, area) {
     ctx.fillStyle = ctx.strokeStyle = mark.color;
     if (mark.tool === 'arrow') (mark.style === 'hand' ? drawHandArrow : drawArrow)(ctx, mark, stroke);
     if (mark.tool === 'text') drawText(ctx, mark, stroke);
-    if (mark.tool === 'redact') drawRedaction(ctx, mark);
+    if (mark.tool === 'redact') drawRedaction(ctx, image, rectOf(mark), mark.style);
     if (mark.tool === 'step') drawStep(ctx, mark, stroke, ++step);
   }
 }
@@ -218,13 +221,6 @@ function drawText(ctx, mark, stroke) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, to.x, to.y);
-}
-
-// Solid on purpose: blurred or pixelated text can sometimes be recovered.
-function drawRedaction(ctx, mark) {
-  const { x, y, w, h } = rectOf(mark);
-  ctx.fillStyle = '#0e0e10';
-  ctx.fillRect(x, y, w, h);
 }
 
 function drawStep(ctx, { to, color }, stroke, number) {

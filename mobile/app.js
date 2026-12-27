@@ -125,7 +125,8 @@ function startMark(start) {
   }
 
   const mark = {
-    tool: options.tool.value, color: options.color.value, style: options.arrowStyle.value, from: start, text: '',
+    tool: options.tool.value, color: options.color.value, from: start, text: '',
+    style: options[`${options.tool.value}Style`]?.value,
   };
   selected = undefined;
   return { update: (point) => withMarks([...marks, { ...mark, to: point }]) };
