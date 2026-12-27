@@ -108,7 +108,7 @@ fn standalone_after_capture(
 fn hooks() -> editor_ui::Hooks {
     editor_ui::Hooks {
         output: Rc::new(|image, output, _, cx| match output {
-            editor_ui::Output::Copy => copy_from_child(Clip::Image(image), cx),
+            editor_ui::Output::Copy => gpui::Task::ready(copy_from_child(Clip::Image(image), cx)),
             editor_ui::Output::Save { format, ask: true } => {
                 save_with_dialog(image, format, cx, |saved, cx| {
                     if let Some(path) = saved
@@ -120,10 +120,9 @@ fn hooks() -> editor_ui::Hooks {
                             });
                         });
                     }
-                });
-                true
+                })
             }
-            editor_ui::Output::Save { format, ask: false } => match save_to_folder(&image, format) {
+            editor_ui::Output::Save { format, ask: false } => gpui::Task::ready(match save_to_folder(&image, format) {
                 Ok(path) => {
                     report_saved(&path);
                     if !reports_to_tray() {
@@ -137,7 +136,7 @@ fn hooks() -> editor_ui::Hooks {
                     notify(&format!("Could not save the image. {error}"));
                     false
                 }
-            },
+            }),
         }),
         // Unix clipboard failures are announced by the tray (or by `deliver_copy`) themselves.
         copy_text: Rc::new(|text, cx| copy_from_child(Clip::Text(text), cx)),
@@ -185,14 +184,12 @@ fn copy_from_child(clip: Clip, cx: &mut gpui::App) -> bool {
     true
 }
 
-/// Asks where to save (a timestamped name in the last folder), saves, then calls `done` with
-/// whether it worked.
 fn save_with_dialog(
     image: RgbaImage,
     format: Format,
     cx: &mut gpui::App,
     done: impl FnOnce(Option<PathBuf>, &mut gpui::AsyncApp) + 'static,
-) {
+) -> gpui::Task<bool> {
     let folder = settings::load().save_folder();
     let now = chrono_name();
     let name = format!("Enquadre {now}.{}", format.extension());
@@ -212,9 +209,10 @@ fn save_with_dialog(
             },
             _ => None,
         };
+        let success = saved.is_some();
         done(saved, cx);
+        success
     })
-    .detach();
 }
 
 /// Local time as "2026-11-27 13.42.15", from `date` to avoid a time-zone dependency.
@@ -521,7 +519,7 @@ pub(super) fn run_save() {
             crate::sound::flush();
             crate::debug::shutdown();
             std::process::exit(0)
-        });
+        }).detach();
     });
 }
 

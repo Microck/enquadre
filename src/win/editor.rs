@@ -102,6 +102,7 @@ pub(super) enum EditorCommand {
         owner: HWND,
         image: RgbaImage,
         output: editor_ui::Output,
+        completed: async_channel::Sender<bool>,
     },
     Alert {
         owner: HWND,
@@ -213,10 +214,10 @@ fn editor_hooks(
     owner: HWND,
     reusable: Option<gpui::WindowHandle<editor_ui::EditorView>>,
 ) -> editor_ui::Hooks {
-    let on_output: editor_ui::OutputHandler = std::rc::Rc::new(|image, output, window, _| {
+    let on_output: editor_ui::OutputHandler = std::rc::Rc::new(|image, output, window, cx| {
         let owner = editor_hwnd(window);
         if let editor_ui::Output::Save { format, ask: false } = output {
-            return match save_to_folder_result(&image, format) {
+            return gpui::Task::ready(match save_to_folder_result(&image, format) {
                 Ok(path) => {
                     crate::sound::play(crate::sound::Cue::Done);
                     after_capture(image, Some(path));
@@ -226,13 +227,14 @@ fn editor_hooks(
                     let _ = queue_editor(EditorCommand::Alert { owner, message });
                     false
                 }
-            };
+            });
         }
-        let queued = queue_editor(EditorCommand::Output { owner, image, output });
-        if !queued {
+        let (completed, result) = async_channel::bounded(1);
+        if !queue_editor(EditorCommand::Output { owner, image, output, completed }) {
             alert(owner, "Could not export the image.");
+            return gpui::Task::ready(false);
         }
-        queued
+        cx.spawn(async move |_| result.recv().await.unwrap_or(false))
     });
     let close = reusable.map(|window| {
         let queued = std::cell::Cell::new(false);
@@ -434,7 +436,7 @@ pub(super) fn run_editor(input: async_channel::Receiver<EditorInput>, reusable: 
         cx.spawn(async move |cx| {
             while let Ok(command) = receiver.recv().await {
                 match command {
-                    EditorCommand::Output { owner, image, output } => {
+                    EditorCommand::Output { owner, image, output, completed } => {
                         if unsafe { IsWindow(owner) } != 0 {
                             let done = match output {
                                 editor_ui::Output::Save { format, ask: true } => {
@@ -445,6 +447,7 @@ pub(super) fn run_editor(input: async_channel::Receiver<EditorInput>, reusable: 
                                 }
                                 editor_ui::Output::Copy => copy(owner, &image).then_some(None),
                             };
+                            let _ = completed.try_send(done.is_some());
                             if let Some(saved) = done {
                                 crate::sound::play(crate::sound::Cue::Done);
                                 after_capture(image, saved);

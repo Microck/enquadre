@@ -99,14 +99,25 @@ impl EditorView {
                     },
                     _ => unreachable!(),
                 };
-                if (self.hooks.output)(image, output, window, cx) {
-                    match output {
-                        Output::Copy => self.confirm("Copied", cx),
-                        Output::Save { ask: false, .. } => self.confirm("Saved", cx),
-                        Output::Save { ask: true, .. } => {}
+                // Edits can continue while a file dialog is open. Remember exactly what was rendered.
+                let snapshot = matches!(output, Output::Save { .. }).then(|| self.model.doc().clone());
+                let exported = (self.hooks.output)(image, output, window, cx);
+                let request = self.copy_request;
+                cx.spawn(async move |this, cx| {
+                    if exported.await {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(snapshot) = snapshot {
+                                this.model.mark_saved(snapshot);
+                            }
+                            match output {
+                                Output::Copy if this.copy_request == request => this.confirm("Copied", cx),
+                                Output::Save { ask: false, .. } => this.confirm("Saved", cx),
+                                _ => {}
+                            }
+                            this.exported(cx);
+                        });
                     }
-                    self.exported(cx);
-                }
+                }).detach();
             }
             Action::CopyText => {
                 if self.ocr_status.is_some() { return; }
@@ -401,12 +412,36 @@ impl EditorView {
         }
     }
 
+    pub(super) fn answer_discard(&mut self, choice: DiscardChoice, window: &mut Window, cx: &mut Context<Self>) {
+        match choice {
+            DiscardChoice::Cancel => {
+                self.discard_choice = None;
+                cx.notify();
+            }
+            DiscardChoice::Discard => self.close(window),
+        }
+    }
+
     pub(super) fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.input();
         let stroke = &event.keystroke;
         let key = stroke.key.as_str();
         let (ctrl, shift) = (stroke.modifiers.control || stroke.modifiers.platform, stroke.modifiers.shift);
 
+        if let Some(choice) = self.discard_choice {
+            cx.stop_propagation();
+            match key {
+                "escape" => return self.answer_discard(DiscardChoice::Cancel, window, cx),
+                "enter" | "space" => return self.answer_discard(choice, window, cx),
+                "tab" | "left" | "right" => self.discard_choice = Some(match choice {
+                    DiscardChoice::Cancel => DiscardChoice::Discard,
+                    DiscardChoice::Discard => DiscardChoice::Cancel,
+                }),
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
         if let Some(prompt) = &mut self.ocr_prompt {
             let choice = prompt.choice;
             match key {
@@ -533,6 +568,11 @@ impl EditorView {
                 self.model.cancel();
             } else if self.selected.is_some() {
                 self.selected = None;
+            } else if self.model.has_unsaved_edits() && crate::settings::load().confirm_discard {
+                self.discard_choice = Some(DiscardChoice::Cancel);
+                self.focus.focus(window);
+                cx.notify();
+                return;
             } else {
                 self.close(window);
                 return;
