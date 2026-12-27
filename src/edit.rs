@@ -124,7 +124,8 @@ pub enum RedactStyle {
 pub enum Kind {
     Pen(Vec<Pt>),
     Arrow(Pt, Pt),
-    Rectangle(Rect),
+    /// An outline with an optional solid RGB fill.
+    Rectangle(Rect, Option<u32>),
     /// Translucent box that keeps text readable (the ShareX highlight).
     Highlight(Rect),
     /// Text with its top-left corner at the point. Text stays upright when the image rotates.
@@ -189,7 +190,7 @@ impl Shape {
         let kind = match &self.kind {
             Kind::Pen(points) => Kind::Pen(points.iter().map(|&p| f(p)).collect()),
             Kind::Arrow(a, b) => Kind::Arrow(f(*a), f(*b)),
-            Kind::Rectangle(r) => Kind::Rectangle(rect(r)),
+            Kind::Rectangle(r, fill) => Kind::Rectangle(rect(r), *fill),
             Kind::Highlight(r) => Kind::Highlight(rect(r)),
             Kind::Text(at, text) => Kind::Text(f(*at), text.clone()),
             Kind::Redact(r, style, strength, outside) => Kind::Redact(rect(r), *style, *strength, *outside),
@@ -212,7 +213,7 @@ impl Shape {
     /// The box this shape resizes by: rect shapes and image layers. Arrows resize by their ends.
     pub fn rect(&self) -> Option<Rect> {
         match &self.kind {
-            Kind::Rectangle(r)
+            Kind::Rectangle(r, _)
             | Kind::Highlight(r)
             | Kind::Redact(r, ..)
             | Kind::Spotlight(r)
@@ -257,7 +258,7 @@ impl Shape {
                     h,
                 }
             }
-            Kind::Rectangle(r) => grow(*r),
+            Kind::Rectangle(r, _) => grow(*r),
             Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) | Kind::Image(r, _) => *r,
             Kind::Step(at, _) => {
                 let r = self.step_radius(1.);
@@ -277,7 +278,9 @@ impl Shape {
             Kind::Arrow(a, b) => {
                 distance(p, *a, *b) <= reach || render::hit_arrow_head(p, *a, *b, self.size, tolerance)
             }
-            Kind::Rectangle(r) => r.contains(p, reach) && !inset(*r, reach).contains(p, 0.),
+            Kind::Rectangle(r, fill) => {
+                r.contains(p, reach) && (fill.is_some() || !inset(*r, reach).contains(p, 0.))
+            }
             Kind::Text(..) => self.bounds().contains(p, tolerance),
             Kind::Step(at, _) => distance(p, *at, *at) <= self.step_radius(1.) + tolerance,
             Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) | Kind::Image(r, _) => {
@@ -311,7 +314,7 @@ impl Shape {
     pub fn drag_handle(&mut self, index: usize, fixed: Pt, from: Pt, p: Pt, orient: Orient) {
         match &mut self.kind {
             Kind::Arrow(a, b) => *(if index == 0 { a } else { b }) = p,
-            Kind::Rectangle(r) | Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) => {
+            Kind::Rectangle(r, _) | Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) => {
                 *r = Rect::spanning(fixed, p);
             }
             Kind::Image(r, layer) => {
@@ -1096,7 +1099,7 @@ mod tests {
     fn box_handle_keeps_its_anchor_across_successive_moves() {
         let mut shape = Shape {
             crop_with_source: false,
-            kind: Kind::Rectangle(Rect::spanning(pt(20., 20.), pt(100., 100.))),
+            kind: Kind::Rectangle(Rect::spanning(pt(20., 20.), pt(100., 100.)), None),
             color: [255, 0, 0],
             size: 4.,
         };
