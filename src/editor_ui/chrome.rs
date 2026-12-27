@@ -414,10 +414,19 @@ impl EditorView {
         let current = self.current_color();
         // 28 px targets that touch: the 18 px dots keep their 10 px spacing.
         let mut row = div().flex().items_center();
-        for (i, color) in COLORS.into_iter().enumerate() {
-            row = row.child(self.swatch(Control::Swatch(i), Action::Color(color), color, color == current, cx));
+        let clear = self.editing_fill && self.current_fill().is_none();
+        if self.editing_fill {
+            row = row.child(
+                self.icon_button(Control::Swatch(COLORS.len() + 1), "transparency.svg", Action::ClearFill, ("No fill", None), true, cx)
+                    .size(px(28.))
+                    .rounded_full()
+                    .when(clear, |s| s.bg(rgb(RAISED)).border_color(rgb(TEXT))),
+            );
         }
-        let custom = !COLORS.contains(&current);
+        for (i, color) in COLORS.into_iter().enumerate() {
+            row = row.child(self.swatch(Control::Swatch(i), Action::Color(color), color, !clear && color == current, cx));
+        }
+        let custom = !clear && !COLORS.contains(&current);
         row.child(
             self.control(Control::Swatch(COLORS.len()), Action::Picker, Some(("Custom color".into(), None)), cx)
                 .size(px(28.))
@@ -585,7 +594,7 @@ impl EditorView {
             ),
         };
         let sized = match kind {
-            Some(Kind::Pen(_) | Kind::Arrow(..) | Kind::Rectangle(_) | Kind::Text(..) | Kind::Step(..)) => true,
+            Some(Kind::Pen(_) | Kind::Arrow(..) | Kind::Rectangle(..) | Kind::Text(..) | Kind::Step(..)) => true,
             Some(_) => false,
             None => matches!(self.tool, Tool::Pen | Tool::Arrow | Tool::Rectangle | Tool::Text | Tool::Step),
         };
@@ -595,7 +604,14 @@ impl EditorView {
             None => (self.tool == Tool::Redact).then_some((self.redact, self.outside)),
         };
         if colored {
-            items.push(quiet("Color").into_any_element());
+            if matches!(kind, Some(Kind::Rectangle(..))) || (kind.is_none() && self.tool == Tool::Rectangle) {
+                items.push(div().flex()
+                    .child(self.text_button(Control::Segment(0), Action::EditFill(false), "Stroke", None, !self.editing_fill, cx))
+                    .child(self.text_button(Control::Segment(1), Action::EditFill(true), "Fill", None, self.editing_fill, cx))
+                    .into_any_element());
+            } else {
+                items.push(quiet("Color").into_any_element());
+            }
             items.push(self.swatches(cx).into_any_element());
         }
         if sized {

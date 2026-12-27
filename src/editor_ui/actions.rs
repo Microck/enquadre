@@ -33,6 +33,8 @@ pub(super) enum Action {
     Flip,
     Reset,
     Color(u32),
+    EditFill(bool),
+    ClearFill,
     Picker,
     /// Copies `#RRGGBB` for the given color to the clipboard.
     CopyColor(u32),
@@ -59,6 +61,11 @@ impl EditorView {
         self.input();
         if !matches!(action, Action::FormatMenu | Action::SetFormat(_) | Action::Quality(_)) {
             self.format_menu = false;
+        }
+        // The picker belongs to the selected annotation, never the tool revealed by deleting it.
+        if self.selected.is_some() && matches!(action, Action::Delete | Action::Undo | Action::Redo) {
+            self.picker = None;
+            self.editing_fill = false;
         }
         match action {
             Action::Tool(tool) => return self.set_tool(tool, window, cx),
@@ -235,6 +242,17 @@ impl EditorView {
                 }
                 self.model.commit();
             }
+            Action::EditFill(fill) => {
+                self.editing_fill = fill;
+                self.picker = None;
+                self.refocus_typing(window);
+                cx.notify();
+                return;
+            }
+            Action::ClearFill => {
+                self.picker = None;
+                self.set_fill(None, true);
+            }
             Action::Color(color) => {
                 self.picker = None;
                 self.pick(color, true);
@@ -386,7 +404,17 @@ impl EditorView {
         self.hex_select_all = false;
     }
 
+    pub(super) fn current_fill(&self) -> Option<u32> {
+        match self.selected_shape().map(|shape| &shape.kind) {
+            Some(Kind::Rectangle(_, fill)) => *fill,
+            _ => self.fill,
+        }
+    }
+
     pub(super) fn current_color(&self) -> u32 {
+        if self.editing_fill && let Some(fill) = self.current_fill() {
+            return fill;
+        }
         if self.tool == Tool::Frame {
             return match self.model.doc().frame.background {
                 Background::Gradient(colors, _) => colors[self.gradient_stop],

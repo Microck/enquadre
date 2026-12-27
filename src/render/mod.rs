@@ -255,7 +255,17 @@ fn draw(image: &mut RgbaImage, shape: &Shape, turns: u8, flip: bool, content: Pa
             arrow(&mut mask, *from, *to, shape.size, content.scale);
             mask.paint(image, color);
         }
-        Kind::Rectangle(r) => {
+        Kind::Rectangle(r, fill) => {
+            if let Some(fill) = fill {
+                // Paint up to the stroke center so its antialiased inner edge blends over the fill.
+                let [r8, g8, b8] = rgb(*fill);
+                let (x0, y0, x1, y1) = r.pixels(width, height);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        image[(x, y)] = Rgba([r8, g8, b8, 255]);
+                    }
+                }
+            }
             let mut mask = Mask::around(image, shape.bounds());
             let half = shape.size / 2.;
             let outer = Rect {
@@ -1039,6 +1049,37 @@ mod tests {
         let mut png = Vec::new();
         write_png(&editor.render(false), &mut png).unwrap();
         assert_eq!(&image::load_from_memory(&png).unwrap().into_rgba8(), expected);
+    }
+
+    #[test]
+    fn rectangle_fill_is_selectable_and_undoable_without_changing_the_stroke() {
+        let mut editor = Editor::new(solid(40, 30));
+        let rect = Rect::spanning(pt(5., 5.), pt(25., 25.));
+        editor.edit().shapes.push(Shape {
+            kind: Kind::Rectangle(rect, None),
+            color: [255, 0, 0], size: 2., crop_with_source: false,
+        });
+        editor.commit();
+        let outline = editor.render(false);
+        let center = pt(15., 15.);
+        assert_eq!(editor.hit(center, 0.), None);
+        assert_eq!(outline[(15, 15)], Rgba([200, 200, 200, 255]));
+
+        editor.edit().shapes[0].kind = Kind::Rectangle(rect, Some(0x003366));
+        editor.commit();
+        assert_eq!(editor.hit(center, 0.), Some(0));
+        let mut filled = outline.clone();
+        for y in 6..24 {
+            for x in 6..24 {
+                filled[(x, y)] = Rgba([0, 51, 102, 255]);
+            }
+        }
+        assert_eq!(filled[(5, 15)], Rgba([255, 0, 0, 255]));
+        assert_preview_and_png(&editor, &filled);
+        editor.undo();
+        assert_preview_and_png(&editor, &outline);
+        editor.redo();
+        assert_preview_and_png(&editor, &filled);
     }
 
     #[test]

@@ -262,6 +262,7 @@ impl EditorView {
                 let is_text = |i: usize| matches!(self.model.doc().shapes[i].kind, Kind::Text(..));
                 match (self.tool, hit) {
                     (Tool::Select, Some(i)) => {
+                        self.editing_fill = false;
                         self.selected = Some(i);
                         if event.click_count == 2 && is_text(i) {
                             self.begin_typing(i, window);
@@ -325,7 +326,7 @@ impl EditorView {
         match self.drag {
             Drag::None => return,
             Drag::Slider(probe) => {
-                let values = |view: &Self| (view.model.doc().frame, view.size, view.strength, view.color, view.highlight);
+                let values = |view: &Self| (view.model.doc().frame, view.size, view.strength, view.color, view.highlight, view.fill);
                 let before = values(self);
                 self.slide(probe, position, false);
                 if values(self) != before {
@@ -352,7 +353,7 @@ impl EditorView {
                         }
                     }
                     Kind::Arrow(_, to) => *to = p,
-                    Kind::Rectangle(r)
+                    Kind::Rectangle(r, _)
                     | Kind::Highlight(r)
                     | Kind::Redact(r, ..)
                     | Kind::Spotlight(r) => *r = Rect::spanning(start, p),
@@ -533,9 +534,23 @@ impl EditorView {
         }
     }
 
-    /// Sets the drawing color, and the selected shape's color while `commit` is false keeps the
-    /// change live for a picker drag.
+    pub(super) fn set_fill(&mut self, fill: Option<u32>, commit: bool) {
+        self.fill = fill;
+        if let Some(index) = self.selected
+            && let Kind::Rectangle(_, value) = &mut self.model.edit().shapes[index].kind
+        {
+            *value = fill;
+            if commit {
+                self.model.commit();
+            }
+        }
+    }
+
+    /// Keep a picker drag live until release so it produces a single undo step.
     pub(super) fn pick(&mut self, color: u32, commit: bool) {
+        if self.editing_fill {
+            return self.set_fill(Some(color), commit);
+        }
         if self.tool == Tool::Frame {
             let frame = &mut self.model.edit().frame;
             frame.enabled = true;

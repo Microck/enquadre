@@ -596,6 +596,8 @@ pub struct EditorView {
     tool: Tool,
     /// Stroke color and size for new drawings.
     color: u32,
+    fill: Option<u32>,
+    editing_fill: bool,
     highlight: u32,
     size: f32,
     redact: RedactStyle,
@@ -678,6 +680,8 @@ impl EditorView {
             controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             tool: Tool::Arrow,
             color: COLORS[0],
+            fill: None,
+            editing_fill: false,
             highlight: COLORS[2],
             // The ShareX profile's 4 px strokes.
             size: 4.,
@@ -827,10 +831,14 @@ impl EditorView {
         let tool = TOOLS.iter().position(|t| t.0 == self.tool).unwrap_or(3);
         let redact = REDACT_STYLES.iter().position(|r| r.0 == self.redact).unwrap_or(0);
         let format = Format::ALL.iter().position(|&f| f == self.format).unwrap_or(0);
-        format!(
+        let mut line = format!(
             "tool={tool} color={:06x} highlight={:06x} size={} redact={redact} strength={} format={format}",
             self.color, self.highlight, self.size, self.strength
-        )
+        );
+        if let Some(fill) = self.fill {
+            line.push_str(&format!(" fill={fill:06x}"));
+        }
+        line
     }
 
     /// Applies a line from `prefs_line`; unknown or invalid pairs keep their defaults. Crop and
@@ -847,6 +855,7 @@ impl EditorView {
                     }
                 }
                 "color" => self.color = u32::from_str_radix(value, 16).unwrap_or(self.color),
+                "fill" => self.fill = u32::from_str_radix(value, 16).ok(),
                 "highlight" => {
                     self.highlight = u32::from_str_radix(value, 16).unwrap_or(self.highlight)
                 }
@@ -1064,6 +1073,8 @@ impl EditorView {
             if self.model.doc().shapes.get(edit.index).is_some_and(|s| !s.is_visible()) {
                 self.model.edit().shapes.remove(edit.index);
                 self.selected = None;
+                self.picker = None;
+                self.editing_fill = false;
             }
             self.model.commit();
         }
@@ -1090,7 +1101,7 @@ impl EditorView {
         let (kind, color) = match self.tool {
             Tool::Pen => (Kind::Pen(vec![start]), self.color),
             Tool::Arrow => (Kind::Arrow(start, start), self.color),
-            Tool::Rectangle => (Kind::Rectangle(rect), self.color),
+            Tool::Rectangle => (Kind::Rectangle(rect, self.fill), self.color),
             Tool::Highlight => (Kind::Highlight(rect), self.highlight),
             Tool::Redact => (Kind::Redact(rect, self.redact, self.strength, self.outside), 0),
             Tool::Text => (Kind::Text(start, String::new()), self.color),
@@ -1134,6 +1145,7 @@ impl EditorView {
         self.hover_sample = None;
         self.picker = None;
         self.tool = tool;
+        self.editing_fill = false;
         self.store_prefs();
         self.changed(window, cx);
     }
