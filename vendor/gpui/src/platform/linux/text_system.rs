@@ -10,6 +10,7 @@ use cosmic_text::{
     FontSystem, ShapeBuffer, ShapeLine, SwashCache,
 };
 
+use icu_properties::{CodePointSetData, props::EmojiPresentation};
 use itertools::Itertools;
 use parking_lot::RwLock;
 use pathfinder_geometry::{
@@ -371,6 +372,48 @@ impl CosmicTextSystemState {
         }
     }
 
+    // Weight-based fallback can prefer a semibold outline over a regular color emoji.
+    fn apply_emoji_font(&mut self, text: &str, attrs: &mut AttrsList) {
+        let presentation = CodePointSetData::new::<EmojiPresentation>();
+        let mut emoji = text
+            .char_indices()
+            .filter(|&(ix, ch)| {
+                let next = text[ix + ch.len_utf8()..].chars().next();
+                match next {
+                    Some('\u{fe0e}') => false,
+                    Some('\u{fe0f}') => true,
+                    _ => presentation.contains(ch),
+                }
+            })
+            .peekable();
+        if emoji.peek().is_none() {
+            return;
+        }
+
+        let Some(id) = self
+            .font_system
+            .db()
+            .faces()
+            .find(|f| check_is_known_emoji_font(&f.post_script_name))
+            .map(|face| face.id)
+        else {
+            return;
+        };
+        let Some(font) = self.font_system.get_font(id) else {
+            return;
+        };
+        let face = self.font_system.db().face(id).unwrap();
+        let style = Attrs::new()
+            .family(Family::Name(&face.families[0].0))
+            .weight(face.weight);
+        let charmap = font.as_swash().charmap();
+        for (ix, ch) in emoji {
+            if charmap.map(ch) != 0 {
+                attrs.add_span(ix..ix + ch.len_utf8(), &style);
+            }
+        }
+    }
+
     #[profiling::function]
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
         let mut attrs_list = AttrsList::new(&Attrs::new());
@@ -390,6 +433,10 @@ impl CosmicTextSystemState {
                     .font_features(loaded_font.features.clone()),
             );
             offs += run.len;
+        }
+
+        if !text.is_ascii() {
+            self.apply_emoji_font(text, &mut attrs_list);
         }
 
         let line = ShapeLine::new(

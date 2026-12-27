@@ -2655,6 +2655,7 @@ dependencies = [
  "gpui_sum_tree",
  "gpui_util",
  "gpui_util_macros",
+ "icu_properties",
  "image",
  "inventory",
  "itertools 0.14.0",
