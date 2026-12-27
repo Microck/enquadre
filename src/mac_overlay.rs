@@ -352,6 +352,7 @@ struct Surface {
 }
 
 struct Layers {
+    guides: [Retained<CALayer>; 2],
     outline: Retained<CALayer>,
     badge: Retained<CALayer>,
     bar: Retained<CALayer>,
@@ -362,8 +363,8 @@ struct Layers {
 
 impl Layers {
     /// Everything drawn over the screenshot and its darkening.
-    fn chrome(&self) -> [&CALayer; 5] {
-        [&self.outline, &self.badge, &self.bar, &self.loupe, &self.loupe_label]
+    fn chrome(&self) -> [&CALayer; 7] {
+        [&self.guides[0], &self.guides[1], &self.outline, &self.badge, &self.bar, &self.loupe, &self.loupe_label]
     }
 }
 
@@ -511,6 +512,7 @@ impl Surface {
             band
         });
         let layers = Layers {
+            guides: [CALayer::new(), CALayer::new()],
             outline: CALayer::new(),
             badge: CALayer::new(),
             bar: CALayer::new(),
@@ -520,6 +522,9 @@ impl Surface {
         };
         let [r, g, b] = chrome_accent();
         let accent = CGColor::new_generic_rgb(r, g, b, 1.);
+        for guide in &layers.guides {
+            guide.setBackgroundColor(Some(&accent));
+        }
         layers.outline.setBorderColor(Some(&accent));
         layers.outline.setBorderWidth(1.);
         layers.loupe.setBorderColor(Some(&accent));
@@ -778,11 +783,18 @@ impl Open {
         } else {
             l.bar.setHidden(true);
         }
+        let guides = self.sel.guides();
+        for (index, layer) in l.guides.iter().enumerate() {
+            if let Some(lines) = guides {
+                layer.setFrame(self.frame_px(lines[index]));
+            }
+            layer.setHidden(guides.is_none());
+        }
         self.render_loupe();
         CATransaction::commit();
         if crate::debug::enabled() {
             self.render_stats.borrow_mut().record_with(timer, || {
-                format!("selected={} loupe={}", self.sel.selected, self.sel.loupe)
+                format!("selected={} loupe={}", self.sel.selected, self.sel.toggles.loupe)
             });
         }
     }
@@ -793,7 +805,7 @@ impl Open {
         let l = &self.surface.layers;
         let (cx, cy) = self.sel.cursor;
         let (w, h) = (CGImage::width(Some(&self.screenshot)) as i32, CGImage::height(Some(&self.screenshot)) as i32);
-        if self.sel.selected || !self.sel.loupe || cx < 0 || cy < 0 || cx >= w || cy >= h {
+        if self.sel.selected || !self.sel.toggles.loupe || cx < 0 || cy < 0 || cx >= w || cy >= h {
             l.loupe.setHidden(true);
             l.loupe_label.setHidden(true);
             return;
@@ -885,37 +897,47 @@ fn capture_key(event: &NSEvent) -> Option<Key> {
     if let Some(key) = action_shortcut(event) {
         return Some(key);
     }
-    let flags = event.modifierFlags();
+    use NSEventModifierFlags as Flags;
+    let plain = !event.modifierFlags().intersects(Flags::Command | Flags::Option | Flags::Control);
     Some(match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
-        8 if !flags.contains(NSEventModifierFlags::Command)
-            && !flags.contains(NSEventModifierFlags::Option)
-            && !flags.contains(NSEventModifierFlags::Control) => Key::PickColor,
         KEY_SPACE => Key::Space,
         48 => Key::Tab,
         123 => Key::Left,
         124 => Key::Right,
         125 => Key::Down,
         126 => Key::Up,
-        46 => Key::Magnifier, // M
-        13 => Key::Snap,      // W
-        15 => Key::Repeat,    // R
+        _ if plain => match event.charactersIgnoringModifiers()?.to_string().as_str() {
+            "c" | "C" => Key::PickColor,
+            "g" | "G" => Key::Guides,
+            "m" | "M" => Key::Magnifier,
+            "w" | "W" => Key::Snap,
+            "r" | "R" => Key::Repeat,
+            _ => return None,
+        },
         _ => return None,
     })
 }
 
 #[test]
-fn command_shortcuts_follow_the_keyboard_layout() {
+fn capture_shortcuts_follow_the_keyboard_layout() {
     use objc2_app_kit::NSEventType;
     use objc2_foundation::NSString;
-    let command = |code, text: &str| {
+    use NSEventModifierFlags as Flags;
+    let key = |code, text: &str, flags| {
         let chars = NSString::from_str(text);
         let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-            NSEventType::KeyDown, CGPoint::default(), NSEventModifierFlags::Command, 0., 0, None, &chars, &chars, false, code,
+            NSEventType::KeyDown, CGPoint::default(), flags, 0., 0, None, &chars, &chars, false, code,
         ).unwrap();
         capture_key(&event)
     };
+    assert_eq!(key(5, "i", Flags::empty()), None);
+    assert_eq!(key(32, "g", Flags::empty()), Some(Key::Guides));
+    assert_eq!(key(32, "G", Flags::Shift), Some(Key::Guides));
+    assert_eq!(key(32, "g", Flags::Option), None);
+    assert_eq!(key(34, "c", Flags::empty()), Some(Key::PickColor));
+    let command = |code, text: &str| key(code, text, Flags::Command);
     // Dvorak puts O, J and period on the US S, C and E keys.
     assert_eq!(command(1, "o"), None);
     assert_eq!(command(8, "j"), None);

@@ -20,6 +20,7 @@ pub(super) struct Overlay {
     pub(super) quick: settings::QuickActions,
     pub(super) paint_stats: crate::debug::FrameStats,
     focus_prompt: Option<(Point, chrome::Sprite)>,
+    pub(super) painted_guides: Option<[Rect; 2]>,
 }
 
 /// Size-optimized builds do not vectorize this full-screen loop. SSE2 is baseline on x64.
@@ -112,23 +113,30 @@ impl Overlay {
             desktop,
             original,
             frame,
-            sel: Selector::with(size, targets.into_iter().map(to_rect).collect(), last.map(to_rect), slop, saved.snap, saved.magnifier),
+            sel: Selector::with(size, targets.into_iter().map(to_rect).collect(), last.map(to_rect), slop, saved.into()),
             actions: RECT::default(),
             bar_scale: 1.,
             buttons,
             quick: settings::QuickActions::default(),
             paint_stats: crate::debug::FrameStats::new("win.paint"),
             focus_prompt: None,
+            painted_guides: None,
         })
     }
 
     pub(super) fn draw_scene(&mut self, area: RECT) {
         let live = self.sel.live().map(from_rect);
         self.draw_background(area, live);
+        self.painted_guides = self.sel.guides();
+        if let Some(lines) = self.painted_guides {
+            for line in lines {
+                fill(self.frame.dc, from_rect(line), ACCENT);
+            }
+        }
         if let Some(live) = live {
             paint_selection(self.frame.dc, self, live);
         }
-        if !self.sel.selected && self.sel.loupe {
+        if !self.sel.selected && self.sel.toggles.loupe {
             paint_loupe(self.frame.dc, self);
         }
         if let Some((at, prompt)) = &self.focus_prompt {
@@ -820,20 +828,21 @@ pub(super) fn pointer(hwnd: HWND, phase: u32, p: Point) {
     }
 }
 
-/// Acts on what the selector says an event did. `before` is where the pointer was, for
-/// repainting only the magnifier when nothing else changed: a full-screen repaint per mouse
-/// move is wasted work on large desktops.
+/// Invalidate both magnifier positions. The paint handler tracks guide strips separately
+/// because Windows combines invalidated rectangles into a single bounding box.
 pub(super) fn respond(hwnd: HWND, response: Response, before: Point) {
     match response {
         Response::Ignored => {}
         Response::Cursor => APP.with(|app| {
             let app = app.borrow();
-            let Some(overlay) = app.overlay.as_ref().filter(|o| o.sel.loupe) else {
-                return;
-            };
-            for at in [before, Point(overlay.sel.cursor.0, overlay.sel.cursor.1)] {
-                let r = loupe_rect(overlay, at);
-                unsafe { InvalidateRect(hwnd, &r, 0) };
+            let Some(overlay) = app.overlay.as_ref() else { return };
+            let (x, y) = overlay.sel.cursor;
+            if overlay.sel.toggles.loupe {
+                for at in [before, Point(x, y)] {
+                    unsafe { InvalidateRect(hwnd, &loupe_rect(overlay, at), 0) };
+                }
+            } else if overlay.sel.toggles.guides {
+                unsafe { InvalidateRect(hwnd, &rect(x, y, 1, 1), 0) };
             }
         }),
         Response::Redraw => {
@@ -894,14 +903,15 @@ pub(super) fn respond(hwnd: HWND, response: Response, before: Point) {
 /// A key pressed on the capture screen, mapped to the selector's keys.
 pub(super) fn overlay_key(hwnd: HWND, key: u32) {
     let ctrl_only = || held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU) && !held(VK_LWIN) && !held(VK_RWIN);
+    let plain = || !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_LWIN) && !held(VK_RWIN);
     let key = match key as u16 {
         VK_ESCAPE => Key::Escape,
         VK_RETURN => Key::Enter,
         VK_C if ctrl_only() => Key::Action(Action::Copy),
         VK_S if ctrl_only() => Key::Action(Action::Save),
         VK_E if ctrl_only() => Key::Action(Action::Edit),
-        VK_C if !held(VK_CONTROL) && !held(VK_MENU)
-            && !held(VK_LWIN) && !held(VK_RWIN) => Key::PickColor,
+        VK_C if plain() => Key::PickColor,
+        VK_G if plain() => Key::Guides,
         VK_SPACE => Key::Space,
         VK_TAB => Key::Tab,
         VK_LEFT => Key::Left,
@@ -921,7 +931,7 @@ pub(super) fn overlay_key(hwnd: HWND, key: u32) {
         Some((overlay.sel.key(key, mods), before))
     });
     if let Some((response, before)) = event {
-        if response == Response::Redraw && matches!(key, Key::Magnifier | Key::Snap) {
+        if response == Response::Redraw && matches!(key, Key::Magnifier | Key::Snap | Key::Guides) {
             refresh_capture_settings();
         }
         respond(hwnd, response, before);

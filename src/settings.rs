@@ -17,6 +17,7 @@ pub struct Settings {
     pub snap: bool,
     /// Show the magnifier next to the pointer on the capture screen.
     pub magnifier: bool,
+    pub guides: bool,
     /// Draw the mouse pointer into captures.
     pub cursor: bool,
     /// Capture-bar buttons show only their icons, without labels.
@@ -180,6 +181,7 @@ impl Default for Settings {
             hotkey: None,
             snap: true,
             magnifier: true,
+            guides: false,
             cursor: false,
             icon_only: false,
             quality: 92,
@@ -296,6 +298,7 @@ fn parse(text: &str) -> Settings {
             }
             "hotkey" if !value.is_empty() => settings.hotkey = Some(value.to_owned()),
             "snap" => settings.snap = value == "on",
+            "guides" => settings.guides = value == "on",
             "magnifier" => settings.magnifier = value == "on",
             "cursor" => settings.cursor = value == "on",
             "icon-only" => settings.icon_only = value == "on",
@@ -377,6 +380,7 @@ fn format(settings: &Settings) -> String {
         text += &format!("hotkey {hotkey}\n");
     }
     text += &format!("snap {}\n", if settings.snap { "on" } else { "off" });
+    text += &format!("guides {}\n", if settings.guides { "on" } else { "off" });
     text += &format!("magnifier {}\n", if settings.magnifier { "on" } else { "off" });
     text += &format!("cursor {}\n", if settings.cursor { "on" } else { "off" });
     text += &format!("icon-only {}\n", if settings.icon_only { "on" } else { "off" });
@@ -489,6 +493,7 @@ mod tests {
             hotkey: Some("shift+super+KeyS".into()),
             snap: false,
             magnifier: false,
+            guides: true,
             cursor: true,
             icon_only: true,
             quality: 80,

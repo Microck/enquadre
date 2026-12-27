@@ -605,6 +605,7 @@ impl Render for SettingsView {
         let capture = Self::section("Capture screen")
             .child(self.toggle("snap", "Snap to windows", s.snap, |s| s.snap = !s.snap, cx))
             .child(self.toggle("magnifier", "Magnifier", s.magnifier, |s| s.magnifier = !s.magnifier, cx))
+            .child(self.toggle("guides", "Crosshair guides", s.guides, |s| s.guides = !s.guides, cx))
             .child(self.toggle("cursor", "Include cursor", s.cursor, |s| s.cursor = !s.cursor, cx))
             .child(self.toggle("icon-only", "Icon-only buttons", s.icon_only, |s| s.icon_only = !s.icon_only, cx));
 
