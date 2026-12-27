@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <!-- Nothing may leave the phone: only this site's own files load, and no request can carry an image out. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="theme-color" content="#18181b">
@@ -14,7 +14,7 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <header>
+  <header id="header">
     <label class="button"><img src="icons/image.svg" alt=""><span data-translate>Open</span><input id="file" type="file" accept="image/*"></label>
     <button id="undo" aria-label="Undo" disabled><img class="mirrored" src="icons/redo.svg" alt=""></button>
     <button id="save" aria-label="Save" disabled><img src="icons/download.svg" alt=""></button>
@@ -29,16 +29,22 @@
 
   <form id="options">
     <fieldset id="colors" aria-label="Color">
+      <label id="backgroundOption" hidden><input type="checkbox" name="background" aria-label="Text background">A</label>
       <input type="radio" name="color" value="#ff3b30" aria-label="Red" checked>
       <input type="radio" name="color" value="#ffcc00" aria-label="Yellow">
       <input type="radio" name="color" value="#34c759" aria-label="Green">
       <input type="radio" name="color" value="#0a84ff" aria-label="Blue">
       <input type="radio" name="color" value="#ffffff" aria-label="White">
       <input type="radio" name="color" value="#1c1c1e" aria-label="Black">
+      <input id="customColor" type="radio" name="color" value="" aria-label="More colors">
     </fieldset>
     <fieldset id="cropActions" hidden>
       <button id="cropReset" type="button" data-translate>Reset</button>
       <button id="cropDone" type="button" class="primary" data-translate>Done</button>
+    </fieldset>
+    <fieldset id="textEntry" hidden>
+      <input id="textInput" aria-label="Text" autocomplete="off" enterkeyhint="done">
+      <button class="primary" data-translate>Add</button>
     </fieldset>
     <fieldset id="tools" aria-label="Tool">
       <label><input type="radio" name="tool" value="arrow" checked><img src="icons/arrow.svg" alt=""><span data-translate>Arrow</span></label>
@@ -49,10 +55,11 @@
     </fieldset>
   </form>
 
-  <dialog id="textDialog">
+  <dialog id="colorDialog">
     <form method="dialog">
-      <input id="textInput" aria-label="Text" autocomplete="off" enterkeyhint="done">
-      <button class="primary" value="add" data-translate>Add</button>
+      <div id="wheel"><div id="wheelDot"></div></div>
+      <input id="brightness" type="range" min="0" max="1" step="0.01" value="1" aria-label="Brightness">
+      <button class="primary" value="done" data-translate>Done</button>
     </form>
   </dialog>
 </body>

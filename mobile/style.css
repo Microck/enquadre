@@ -59,7 +59,7 @@ canvas { max-width: 100%; max-height: 100%; min-height: 0; touch-action: pinch-z
 label:has(:focus-visible) { outline: 2px solid #fafafa; }
 
 #colors, #cropActions { height: 64px; }
-#colors input { appearance: none; width: 32px; height: 32px; margin: 4px; border: 2px solid #52525b; border-radius: 50%; }
+#colors input { appearance: none; flex: none; width: 32px; height: 32px; margin: 0; border: 2px solid #52525b; border-radius: 50%; }
 #colors input:checked { outline: 3px solid #fafafa; outline-offset: 2px; }
 #colors [value="#ff3b30"] { background: #ff3b30; }
 #colors [value="#ffcc00"] { background: #ffcc00; }
@@ -68,9 +68,31 @@ label:has(:focus-visible) { outline: 2px solid #fafafa; }
 #colors [value="#ffffff"] { background: #ffffff; }
 #colors [value="#1c1c1e"] { background: #1c1c1e; }
 
-dialog { width: min(90vw, 400px); margin-top: 20vh; padding: 12px; border: 0; border-radius: 16px; background: #27272a; }
-dialog form { display: flex; gap: 8px; }
+#customColor {
+  background:
+    radial-gradient(circle, var(--picked, transparent) 45%, transparent 50%),
+    conic-gradient(red, yellow, lime, aqua, blue, magenta, red);
+}
+
+/* Filled when text gets a background. */
+#backgroundOption { display: grid; place-items: center; width: 32px; height: 32px; border: 2px solid #fafafa; border-radius: 8px; font-weight: 700; }
+#backgroundOption:has(:checked) { background: #fafafa; color: #18181b; }
+#backgroundOption input { position: absolute; opacity: 0; pointer-events: none; }
+
 /* 16px stops iOS from zooming in when the field gets focus. */
-#textInput { flex: 1; min-width: 0; padding: 0 12px; border: 1px solid #52525b; border-radius: 12px; background: #18181b; color: inherit; font-size: 16px; }
+#textInput { flex: 1; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid #52525b; border-radius: 12px; background: #18181b; color: inherit; font-size: 16px; }
+
+dialog { margin-bottom: 24px; padding: 20px; border: 0; border-radius: 16px; background: #27272a; color: inherit; }
+dialog::backdrop { background: none; }
+dialog form { display: grid; gap: 20px; }
+#wheel {
+  position: relative;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #fff, transparent), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red);
+  touch-action: none;
+}
+#wheelDot { position: absolute; width: 32px; height: 32px; margin: -16px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 4px #000; pointer-events: none; }
 
 [hidden] { display: none !important; }

@@ -1,8 +1,10 @@
-import { drawCropFrame, findHandle, findMark, rectOf, render } from './draw.js';
+import { pickColor } from './color.js';
+import { drawCropFrame, drawCursor, drawSelection, findHandle, findMark, rectOf, render } from './draw.js';
 import { translate, translatePage } from './translate.js';
 
 const {
-  canvas, colors, cropActions, cropDone, cropReset, file, message, options, save, share, textDialog, textInput, trash, undo,
+  backgroundOption, canvas, colors, cropActions, cropDone, cropReset, customColor, file, header, message, options, save, share,
+  textEntry, textInput, tools, trash, undo,
 } = Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element]));
 
 let image;
@@ -11,6 +13,8 @@ let versions = [];
 // What the finger is doing: { start, update, grabbed, version }. `update` turns the finger's
 // position into a new version, which is only a preview until the finger lifts.
 let gesture;
+let typing; // The text being written, before it joins the document.
+let selected; // Position in `marks` of the text that a new color or background changes.
 
 const current = () => versions.at(-1);
 const isCropping = () => options.tool.value === 'crop';
@@ -29,8 +33,13 @@ const pixelSize = () => canvas.width / canvas.getBoundingClientRect().width;
 function redraw() {
   if (!image) return;
   const { crop, marks } = gesture?.version ?? current();
-  render(canvas, image, marks, shownArea());
+  const draft = typing && newestText(textInput.value);
+  render(canvas, image, draft ? [...marks, draft] : marks, shownArea());
+
+  const placing = draft ?? (gesture && !gesture.grabbed && marks.at(-1));
   if (isCropping()) drawCropFrame(canvas, image, crop, pixelSize());
+  else if (placing?.tool === 'text') drawCursor(canvas, image, placing, pixelSize());
+  else if (marks[selected]) drawSelection(canvas, image, marks[selected], pixelSize());
   trash.hidden = !gesture?.grabbed;
   undo.disabled = versions.length < 2;
 }
@@ -49,6 +58,7 @@ async function open(blob) {
     return;
   }
   versions = [{ crop: wholeImage(), marks: [] }];
+  selected = undefined;
   message.hidden = true;
   canvas.hidden = save.disabled = share.disabled = false;
   redraw();
@@ -115,6 +125,7 @@ function startMark(start) {
   }
 
   const mark = { tool: options.tool.value, color: options.color.value, from: start, text: '' };
+  selected = undefined;
   return { update: (point) => withMarks([...marks, { ...mark, to: point }]) };
 }
 
@@ -132,19 +143,46 @@ function isOverTrash({ clientX, clientY }) {
   return clientX > left && clientX < right && clientY > top && clientY < bottom;
 }
 
-function askForText() {
-  textInput.value = textDialog.returnValue = '';
-  textDialog.showModal();
-  return new Promise((resolve) => {
-    textDialog.onclose = () => resolve(textDialog.returnValue && textInput.value.trim());
-  });
+const newestText = (text) => ({ ...typing, text, color: options.color.value, background: options.background.checked });
+
+function startTyping(mark) {
+  typing = mark;
+  textInput.value = '';
+  showControls();
+  textInput.focus();
+}
+
+function finishTyping() {
+  const mark = newestText(textInput.value.trim());
+  typing = undefined;
+  showControls();
+  if (!mark.text) return;
+  selected = current().marks.length;
+  commit({ ...current(), marks: [...current().marks, mark] });
+}
+
+// Changes the selected text, if there is one.
+function restyle(change) {
+  if (selected === undefined) return redraw();
+  commit({ ...current(), marks: current().marks.map((mark, i) => (i === selected ? { ...mark, ...change } : mark)) });
+}
+
+function showControls() {
+  colors.hidden = isCropping();
+  cropActions.hidden = !isCropping();
+  backgroundOption.hidden = options.tool.value !== 'text';
+  header.hidden = tools.hidden = Boolean(typing);
+  textEntry.hidden = !typing;
+  redraw();
 }
 
 canvas.onpointerdown = (event) => {
   if (!event.isPrimary) return;
+  if (typing) return finishTyping();
   canvas.setPointerCapture(event.pointerId);
   const start = pointAt(event);
   gesture = { start, ...(isCropping() ? startCrop(start) : startMark(start)) };
+  gesture.version = gesture.update(start);
   redraw();
 };
 
@@ -155,7 +193,7 @@ canvas.onpointermove = (event) => {
   redraw();
 };
 
-canvas.onpointerup = async (event) => {
+canvas.onpointerup = (event) => {
   if (!gesture || !event.isPrimary) return;
   const { start, update, grabbed } = gesture;
   const deleted = grabbed && isOverTrash(event);
@@ -163,14 +201,12 @@ canvas.onpointerup = async (event) => {
   const version = update(end);
   gesture = undefined;
 
+  if (grabbed) selected = grabbed.tool === 'text' && !deleted ? current().marks.indexOf(grabbed) : undefined;
+  if (selected !== undefined) options.background.checked = grabbed.background;
   if (deleted) return commit({ ...current(), marks: current().marks.filter((mark) => mark !== grabbed) });
   if (grabbed) return commit(end.x === start.x && end.y === start.y ? current() : version);
   if (!isBigEnough(version)) return redraw();
-  if (options.tool.value === 'text') {
-    const mark = version.marks.at(-1);
-    mark.text = await askForText();
-    if (!mark.text) return redraw();
-  }
+  if (options.tool.value === 'text') return startTyping(version.marks.at(-1));
   commit(version);
 };
 
@@ -187,20 +223,51 @@ canvas.ontouchmove = (event) => {
 
 undo.onclick = () => {
   versions.pop();
+  selected = undefined;
   redraw();
 };
 
-options.onchange = () => {
-  colors.hidden = isCropping();
-  cropActions.hidden = !isCropping();
-  redraw();
+// Choosing a tool, even the same one again, lets go of the selected text.
+tools.onclick = () => {
+  selected = undefined;
+  showControls();
 };
+
+colors.onclick = async (event) => {
+  if (event.target === customColor) {
+    event.preventDefault(); // Keeps the current color unless one is picked.
+    const color = await pickColor();
+    if (typing) textInput.focus();
+    if (!color) return;
+    customColor.value = color;
+    customColor.checked = true;
+    customColor.style.setProperty('--picked', color);
+    restyle({ color });
+  } else if (event.target.name === 'color') {
+    restyle({ color: event.target.value });
+  } else if (event.target.name === 'background') {
+    restyle({ background: event.target.checked });
+  }
+};
+
+textInput.oninput = redraw;
+
+options.onsubmit = (event) => {
+  event.preventDefault();
+  finishTyping();
+};
+
+// Keeps the keyboard open while the image or the colors are touched.
+canvas.onmousedown = colors.onmousedown = (event) => event.preventDefault();
+
+// The keyboard changes the size of the image on screen, and with it the size of the cursor.
+window.onresize = redraw;
 
 cropReset.onclick = () => commit({ ...current(), crop: wholeImage() });
 
 cropDone.onclick = () => {
   options.tool.value = 'arrow';
-  options.onchange();
+  showControls();
 };
 
 async function exportFile() {

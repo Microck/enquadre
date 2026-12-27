@@ -12,6 +12,7 @@ screenshots never leave the phone. the content security policy in `index.html` o
 | `app.js` | touch input, buttons, opening and exporting |
 | `draw.js` | draws the screenshot and its marks |
 | `translate.js` | spanish, galician, basque and catalan, chosen from the phone language |
+| `color.js` | the color wheel |
 | `sw.js` | receives shared screenshots and works offline |
 
 to try it locally, run `python3 -m http.server` in this folder and open `http://localhost:8000`.

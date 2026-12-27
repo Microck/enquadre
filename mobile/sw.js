@@ -1,7 +1,7 @@
 // Receives screenshots from the phone's share menu and keeps the app working offline.
 
 const APP_FILES = [
-  './', 'app.js', 'draw.js', 'translate.js', 'style.css', 'manifest.webmanifest', 'icons/app-192.png',
+  './', 'app.js', 'color.js', 'draw.js', 'translate.js', 'style.css', 'manifest.webmanifest', 'icons/app-192.png',
   ...['arrow', 'crop', 'delete', 'download', 'image', 'redact', 'redo', 'step', 'text'].map((name) => `icons/${name}.svg`),
 ];
 
