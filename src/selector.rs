@@ -27,6 +27,9 @@ pub enum Key {
     Guides,
     /// W: snapping on or off.
     Snap,
+    /// P: whole windows, or the panes inside them again.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Panes,
     /// R: the last region again.
     Repeat,
     /// C: copy the hovered pixel's hex color and close.
@@ -101,6 +104,9 @@ impl From<&settings::Settings> for Toggles {
     }
 }
 
+/// Finds the panes of a window in the captured image.
+type PaneFinder = Box<dyn Fn(Rect) -> Vec<Rect>>;
+
 pub struct Selector {
     size: (i32, i32),
     /// Windows and monitors a click selects, front to back.
@@ -118,6 +124,12 @@ pub struct Selector {
     /// X11 confines the pointer to the last pixel, so a drag cannot reach the screen edge as an
     /// exclusive coordinate. When set, a drag corner on the last row or column extends to the edge.
     pub last_pixel_is_edge: bool,
+    /// Runs once per window, and only while panes are on.
+    pane_finder: Option<PaneFinder>,
+    /// Snap to panes instead of whole windows. P changes it for this capture only.
+    panes_on: bool,
+    /// The panes found so far, by window.
+    panes: Vec<(Rect, Vec<Rect>)>,
     start: (i32, i32),
     end: (i32, i32),
     press: (i32, i32),
@@ -158,6 +170,9 @@ impl Selector {
             toggles,
             instant: false,
             last_pixel_is_edge: false,
+            pane_finder: None,
+            panes_on: false,
+            panes: Vec::new(),
             start: (0, 0),
             end: (0, 0),
             press: (0, 0),
@@ -171,6 +186,17 @@ impl Selector {
             focus: None,
             pressed: None,
             right_pressed: false,
+        }
+    }
+
+    /// Snaps to the panes `find` returns, starting with the window under the pointer. P goes
+    /// back to whole windows. The last target must be the screen.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn snap_to_panes(&mut self, find: PaneFinder) {
+        self.pane_finder = Some(find);
+        self.panes_on = true;
+        if self.toggles.snap && !self.selected && !self.dragging {
+            self.hover = self.target_at(self.cursor);
         }
     }
 
@@ -232,8 +258,22 @@ impl Selector {
         (edge(x, self.size.0), edge(y, self.size.1))
     }
 
-    fn target_at(&self, (x, y): (i32, i32)) -> Option<Rect> {
-        self.targets.iter().copied().find(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
+    fn target_at(&mut self, (x, y): (i32, i32)) -> Option<Rect> {
+        let index = self.targets.iter().position(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])?;
+        let window = self.targets[index];
+        // The last target is the screen, behind every window. There are no panes on the desktop.
+        if !self.panes_on || index + 1 == self.targets.len() {
+            return Some(window);
+        }
+        let find = self.pane_finder.as_ref()?;
+        let known = self.panes.iter().position(|(of, _)| *of == window).unwrap_or_else(|| {
+            self.panes.push((window, find(window)));
+            self.panes.len() - 1
+        });
+        // Crossing a divider goes straight to the next pane. Away from every pane, take the window.
+        let distance = |r: &Rect| (r[0] - x).max(x + 1 - r[2]).max(r[1] - y).max(y + 1 - r[3]).max(0);
+        let nearest = self.panes[known].1.iter().copied().min_by_key(distance);
+        Some(nearest.filter(|r| distance(r) <= self.slop).unwrap_or(window))
     }
 
     fn corner_offset(&self) -> (Option<i32>, Option<i32>) {
@@ -395,6 +435,10 @@ impl Selector {
                     self.hover = if self.toggles.snap { self.target_at(self.cursor) } else { None };
                 }
             }
+            Key::Panes if self.pane_finder.is_some() && self.toggles.snap && !self.selected && !self.dragging => {
+                self.panes_on = !self.panes_on;
+                self.hover = self.target_at(self.cursor);
+            }
             Key::Repeat if !self.selected && !self.dragging => match self.last {
                 Some(last @ [x0, y0, x1, y1])
                     if x0 >= 0 && y0 >= 0 && x0 < x1 && y0 < y1
@@ -525,6 +569,79 @@ mod tests {
         s.pointer_down((70, 60), None);
         s.pointer_up((70, 60), None);
         assert_eq!(s.live(), Some([0, 0, 100, 80]));
+    }
+
+    /// A small window in front of a two-pane window, over the desktop. Counts pane searches.
+    fn with_panes() -> (Selector, std::rc::Rc<std::cell::Cell<usize>>) {
+        let targets = vec![[40, 10, 60, 30], [0, 0, 100, 60], [0, 0, 100, 80]];
+        let mut s = Selector::with((100, 80), targets, None, 3, Toggles { snap: true, ..Default::default() });
+        let searches = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = searches.clone();
+        s.snap_to_panes(Box::new(move |window| {
+            count.set(count.get() + 1);
+            if window == [0, 0, 100, 60] { vec![[0, 0, 30, 60], [32, 0, 100, 40]] } else { Vec::new() }
+        }));
+        (s, searches)
+    }
+
+    #[test]
+    fn panes_snap_at_once_and_p_switches_to_whole_windows_and_back() {
+        let (mut s, searches) = with_panes();
+        assert_eq!(searches.get(), 0);
+        s.pointer_move((10, 10), None);
+        assert_eq!(s.hover, Some([0, 0, 30, 60]));
+        assert_eq!(s.key(Key::Panes, Mods::default()), Response::Redraw);
+        assert_eq!(s.hover, Some([0, 0, 100, 60]));
+        assert_eq!(s.key(Key::Panes, Mods::default()), Response::Redraw);
+        assert_eq!(s.hover, Some([0, 0, 30, 60]));
+        s.pointer_move((80, 10), None);
+        assert_eq!(s.hover, Some([32, 0, 100, 40]));
+        s.pointer_move((30, 40), None);
+        assert_eq!(s.hover, Some([0, 0, 30, 60]));
+        s.pointer_move((80, 55), None);
+        assert_eq!(s.hover, Some([0, 0, 100, 60]));
+        // The desktop is taken whole without looking at its pixels.
+        s.pointer_move((10, 70), None);
+        assert_eq!(s.hover, Some([0, 0, 100, 80]));
+        assert_eq!(searches.get(), 1);
+        // Windows in front keep priority, and one without panes is highlighted whole.
+        s.pointer_move((50, 20), None);
+        assert_eq!(s.hover, Some([40, 10, 60, 30]));
+        s.key(Key::Panes, Mods::default());
+        s.pointer_move((80, 10), None);
+        assert_eq!((s.hover, searches.get()), (Some([0, 0, 100, 60]), 2));
+    }
+
+    #[test]
+    fn a_click_takes_the_pane_and_a_drag_still_takes_the_region() {
+        // No hover event comes before either click.
+        for (whole_windows, expected) in [(false, [32, 0, 100, 40]), (true, [0, 0, 100, 60])] {
+            let (mut s, _) = with_panes();
+            s.instant = true;
+            if whole_windows {
+                s.key(Key::Panes, Mods::default());
+            }
+            s.pointer_down((80, 30), None);
+            assert_eq!(s.pointer_up((81, 30), None), Response::Quick);
+            assert_eq!(s.rect(), expected);
+        }
+
+        let (mut s, _) = with_panes();
+        s.pointer_down((10, 10), None);
+        assert_eq!(s.key(Key::Panes, Mods::default()), Response::Ignored);
+        s.pointer_up((70, 50), None);
+        assert_eq!(s.rect(), [10, 10, 70, 50]);
+    }
+
+    #[test]
+    fn panes_need_snapping_and_a_finder() {
+        let mut s = selector();
+        assert_eq!(s.key(Key::Panes, Mods::default()), Response::Ignored);
+        let (mut s, searches) = with_panes();
+        s.toggles.snap = false;
+        assert_eq!(s.key(Key::Panes, Mods::default()), Response::Ignored);
+        s.pointer_move((10, 10), None);
+        assert_eq!((s.hover, searches.get()), (None, 0));
     }
 
     #[test]

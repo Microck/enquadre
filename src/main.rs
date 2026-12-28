@@ -14,6 +14,8 @@ mod mac_overlay;
 // Windows uses only the editor handoff; the capture-screen messages are for macOS and Linux.
 mod ocr;
 mod paddle;
+#[cfg(any(target_os = "macos", test))]
+mod panes;
 #[cfg_attr(windows, allow(dead_code))]
 mod protocol;
 mod render;
