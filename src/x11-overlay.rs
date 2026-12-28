@@ -15,6 +15,7 @@ use x11rb::{
         xproto::*,
     },
     rust_connection::RustConnection,
+    wrapper::GrabServer,
 };
 
 type Error = Box<dyn std::error::Error>;
@@ -100,6 +101,118 @@ struct Frame<'a> {
     window: Window,
     width: u16,
     height: u16,
+}
+
+fn grab_keyboard(c: &RustConnection, root: Window) -> Result<(), Error> {
+    let grab = || c.grab_keyboard(false, root, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
+    let mut status = grab()?.reply()?.status;
+    if status == GrabStatus::ALREADY_GRABBED {
+        // Releasing a shortcut grab sends focus events to the focused window.
+        // Subscribe before retrying so we can't miss the release.
+        let focus = c.get_input_focus()?.reply()?.focus;
+        let target = if focus == NONE || focus == u32::from(InputFocus::POINTER_ROOT) { root } else { focus };
+        c.change_window_attributes(target, &ChangeWindowAttributesAux::new().event_mask(EventMask::FOCUS_CHANGE))?.check()?;
+        let keys = c.query_keymap()?.reply()?.keys;
+        status = grab()?.reply()?.status;
+        if status == GrabStatus::ALREADY_GRABBED && keys != [0; 32] && c.get_input_focus()?.reply()?.focus == focus {
+            match c.wait_for_event()? {
+                Event::FocusIn(e) | Event::FocusOut(e) if e.mode == NotifyMode::UNGRAB => status = grab()?.reply()?.status,
+                Event::Error(error) => return Err(format!("X11 keyboard grab: {error:?}").into()),
+                _ => {}
+            }
+        }
+        c.change_window_attributes(target, &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT))?.ignore_error();
+    }
+    if status != GrabStatus::SUCCESS {
+        return Err(format!("could not grab X11 keyboard ({status:?})").into());
+    }
+    Ok(())
+}
+
+fn grab_pointer(c: &RustConnection, screen: &Screen, selector: Window, pointer: EventMask) -> Result<bool, Error> {
+    let root = screen.root;
+    let grab = || -> Result<bool, Error> {
+        let status = c
+            .grab_pointer(false, selector, pointer, GrabMode::ASYNC, GrabMode::ASYNC, selector, NONE, CURRENT_TIME)?
+            .reply()?.status;
+        match status {
+            GrabStatus::SUCCESS => Ok(true),
+            GrabStatus::ALREADY_GRABBED => Ok(false),
+            _ => Err(format!("could not grab X11 pointer ({status:?})").into()),
+        }
+    };
+    if grab()? {
+        return Ok(true);
+    }
+
+    // Listen for the ungrab across the whole screen, even outside the captured monitor.
+    let window = c.generate_id()?;
+    c.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY))?.check()?;
+    c.create_window(
+        0, window, root, 0, 0, screen.width_in_pixels, screen.height_in_pixels, 0, WindowClass::INPUT_ONLY, 0,
+        &CreateWindowAux::new().override_redirect(1).event_mask(
+            EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW | EventMask::FOCUS_CHANGE | EventMask::PROPERTY_CHANGE,
+        ),
+    )?.check()?;
+    let name = Atom::from(AtomEnum::WM_NAME);
+    c.change_property(PropMode::APPEND, window, name, AtomEnum::STRING, 8, 0, &[])?.check()?;
+    c.map_window(window)?.check()?;
+    let mut started = None;
+    let mut restore = None;
+    let result = (|| {
+        while !grab()? {
+            if !c.query_pointer(root)?.reply()?.same_screen {
+                return Ok(false);
+            }
+            match c.wait_for_event()? {
+                Event::PropertyNotify(e) if e.window == selector && e.atom == name => started = Some(e.time),
+                Event::PropertyNotify(e) if e.window == window && e.atom == name && restore.is_none() => {
+                    // X11 rejects older focus requests but accepts ties. Only serialize
+                    // the read and write if both events landed in the same server tick.
+                    let Some(time) = started.filter(|&t| t != CURRENT_TIME) else { return Ok(false) };
+                    let tied = time == e.time;
+                    let guard = tied.then(|| GrabServer::grab(c)).transpose()?;
+                    let previous = c.get_input_focus()?;
+                    let focus = c.set_input_focus(InputFocus::PARENT, window, time)?;
+                    drop(guard);
+                    let current = c.get_input_focus()?.reply()?;
+                    focus.check()?;
+                    if current.focus != window {
+                        return Ok(false);
+                    }
+                    restore = Some((previous.reply()?, time, tied));
+                    crate::trace("x11-waiting-for-pointer");
+                }
+                // TopIf raises the listener only when another mapped window overlaps it.
+                // If it was covered we may have missed the ungrab, so try once more.
+                Event::ConfigureNotify(e) if e.window == window => return grab(),
+                Event::MapNotify(_) | Event::ConfigureNotify(_) | Event::CirculateNotify(_) => {
+                    c.configure_window(window, &ConfigureWindowAux::new().stack_mode(StackMode::TOP_IF))?;
+                }
+                Event::FocusOut(event) if event.event == window => return Ok(false),
+                Event::KeyPress(event) => {
+                    let key = c.get_keyboard_mapping(event.detail, 1)?.reply()?;
+                    if key.keysyms.contains(&xkeysym::key::Escape) {
+                        return Ok(false);
+                    }
+                }
+                Event::Error(error) => return Err(format!("X11 pointer grab: {error:?}").into()),
+                _ => {}
+            }
+        }
+        Ok(true)
+    })();
+    // Leave newer focus choices alone. The former window may have closed.
+    if let Some((previous, time, tied)) = restore {
+        let _guard = tied.then(|| GrabServer::grab(c)).transpose()?;
+        if c.get_input_focus()?.reply()?.focus == window {
+            c.set_input_focus(previous.revert_to, previous.focus, time)?.ignore_error();
+        }
+    }
+    c.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT))?;
+    // Finish restoring focus before cancellation drops the X11 connection.
+    c.destroy_window(window)?.check()?;
+    result
 }
 
 /// Keep the full screenshot on the X server. Reading it into each short-lived capture
@@ -280,7 +393,9 @@ pub fn capture(
     let origin = (i32::from(monitor.x), i32::from(monitor.y));
     let size = (u32::from(monitor.width), u32::from(monitor.height));
     let freeze_span = crate::debug::span("x11.freeze");
-    let buffers = freeze(&c, index, origin, size, include_cursor)?;
+    let Some(buffers) = freeze(&c, index, origin, size, include_cursor)? else {
+        return Ok((Outcome::Cancel, origin, String::new(), 0));
+    };
     freeze_span.finish_with(|| format!("{}x{} cursor={include_cursor}", size.0, size.1));
     let name = String::from_utf8_lossy(&c.get_atom_name(monitor.name)?.reply()?.name).into_owned();
     let resources = c.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, u32::MAX)?.reply()?;
@@ -345,7 +460,7 @@ fn freeze(
     origin: (i32, i32),
     size: (u32, u32),
     include_cursor: bool,
-) -> Result<Frame<'_>, Error> {
+) -> Result<Option<Frame<'_>>, Error> {
     let screen = &c.setup().roots[index];
     let (w, h) = (u16::try_from(size.0)?, u16::try_from(size.1)?);
     let depth = screen.root_depth;
@@ -374,15 +489,11 @@ fn freeze(
         0,
         WindowClass::INPUT_OUTPUT,
         screen.root_visual,
-        &CreateWindowAux::new().background_pixmap(pixmap).override_redirect(1).event_mask(mask),
+        &CreateWindowAux::new().background_pixmap(pixmap).override_redirect(1).event_mask(mask | EventMask::PROPERTY_CHANGE),
     )?
     .check()?;
     // Negotiate XKB before mapping the window so even queued events carry the layout.
     let xkb = c.xkb_use_extension(1, 0)?;
-    if !include_cursor {
-        c.map_window(win)?;
-        c.flush()?;
-    }
     let formats = c.render_query_pict_formats()?.reply()?;
     if !xkb.reply()?.supported {
         return Err("XKB 1.0 is required for capture shortcuts".into());
@@ -459,9 +570,10 @@ fn freeze(
             i32::from(cursor.y) - i32::from(cursor.yhot) - origin.1,
             chrome::Sprite { width: cursor.width.into(), height: cursor.height.into(), inset: 0, rgba },
         )?;
-        c.map_window(win)?;
-        c.flush()?;
     }
+    grab_keyboard(c, screen.root)?;
+    // Timestamp the start of dimming for a possible focus transfer in grab_pointer.
+    c.change_property(PropMode::APPEND, win, AtomEnum::WM_NAME, AtomEnum::STRING, 8, 0, &[])?;
     c.copy_area(pixmap, dim, gc, 0, 0, 0, 0, w, h)?;
     c.render_fill_rectangles(
         PictOp::OVER,
@@ -469,33 +581,15 @@ fn freeze(
         Color { red: 0, green: 0, blue: 0, alpha: 0x5959 },
         &[Rectangle { x: 0, y: 0, width: w, height: h }],
     )?;
-    // Display the dimmed snapshot directly while the selector prepares its first frame.
-    c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(dim))?;
-    c.clear_area(false, win, 0, 0, w, h)?;
-    let keyboard = || -> Result<GrabStatus, Error> {
-        Ok(c.grab_keyboard(false, win, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?.reply()?.status)
-    };
-    // XGrabKey on the tray connection keeps its passive grab active until the
-    // shortcut key comes up. A fast capture can map while the user's key is still down.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    loop {
-        match keyboard()? {
-            GrabStatus::SUCCESS => break,
-            GrabStatus::ALREADY_GRABBED if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(4));
-            }
-            status => return Err(format!("could not grab X11 keyboard ({status:?})").into()),
-        }
-    }
-    let pointer_status =
-        c.grab_pointer(false, win, pointer, GrabMode::ASYNC, GrabMode::ASYNC, win, NONE, CURRENT_TIME)?.reply()?.status;
-    if pointer_status != GrabStatus::SUCCESS {
-        return Err(format!("could not grab X11 pointer ({pointer_status:?})").into());
+    // Cover the live menu with its original pixels before focus loss can dismiss it.
+    c.map_window(win)?;
+    if !grab_pointer(c, screen, win, pointer)? {
+        return Ok(None);
     }
     // XRender converts the root visual (including 16-bit RGB) into one known readback layout.
     c.render_composite(PictOp::SRC, zoom, NONE, readback, 0, 0, 0, 0, 0, 0, w, h)?;
     c.render_free_picture(readback)?;
-    Ok(buffers)
+    Ok(Some(buffers))
 }
 
 fn select(
@@ -846,7 +940,7 @@ mod tests {
     fn right_click_cancels_the_x11_overlay_on_release() -> Result<(), Error> {
         let (c, screen) = x11rb::connect(None)?;
         let root = c.setup().roots[screen].root;
-        let buffers = freeze(&c, screen, (0, 0), (160, 120), false)?;
+        let buffers = freeze(&c, screen, (0, 0), (160, 120), false)?.expect("capture was canceled before mapping");
         let send_button = |response_type: u8, detail: u8, x: i16, y: i16| -> Result<(), Error> {
             let mask = if response_type == BUTTON_PRESS_EVENT {
                 EventMask::BUTTON_PRESS
