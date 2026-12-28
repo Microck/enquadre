@@ -85,6 +85,17 @@ fn monitor_at((x, y): (i32, i32)) -> Option<xcap::Monitor> {
         .ok()
 }
 
+/// Where `monitor` is and its size, in global screen points.
+#[cfg(target_os = "macos")]
+fn display_bounds(monitor: &xcap::Monitor) -> (i32, i32, i32, i32) {
+    (
+        monitor.x().unwrap_or(0),
+        monitor.y().unwrap_or(0),
+        monitor.width().unwrap_or(0) as i32,
+        monitor.height().unwrap_or(0) as i32,
+    )
+}
+
 /// Everything a capture screen over `monitor` needs besides the screenshot (`width` pixels
 /// wide): where it is, its scale, snap targets, the last region there and the quick actions.
 #[cfg(target_os = "macos")]
@@ -99,16 +110,18 @@ struct Layout {
 }
 
 #[cfg(target_os = "macos")]
-fn layout(monitor: &xcap::Monitor, width: u32, trigger: settings::Trigger) -> Layout {
+fn layout(
+    monitor: &xcap::Monitor,
+    windows: Vec<(i32, i32, i32, i32)>,
+    width: u32,
+    trigger: settings::Trigger,
+) -> Layout {
     let (mx, my) = (monitor.x().unwrap_or(0), monitor.y().unwrap_or(0));
     let mw = monitor.width().unwrap_or(width);
     // CoreGraphics images use pixels, while AppKit monitor sizes use points.
     let scale = width as f32 / mw.max(1) as f32;
     let name = monitor.name().unwrap_or_default();
-    let targets_span = crate::debug::span("mac.snap_targets");
-    let targets = snap_targets(monitor, scale);
-    targets_span.finish_with(|| format!("targets={}", targets.len()));
-    crate::trace("snap-targets-done");
+    let targets = snap_targets(windows, display_bounds(monitor), scale);
     let last = state().lock().unwrap().last.get(&name).copied();
     let origin = (mx, my);
     Layout { origin, scale, targets, last, quick: settings::load().quick_actions(trigger), name }
@@ -156,6 +169,38 @@ pub(super) fn capture(trigger: settings::Trigger, guard: StartingGuard) {
     native_outcome(outcome, anchor, editor, input_time);
 }
 
+/// `image` if no notification was `shown` before or after it was taken, else what `redraw` makes
+/// of it. `None`, for no capture, if either is unknown or the notification can't be left out.
+#[cfg(any(target_os = "macos", test))]
+fn without_notifications<T>(image: T, shown: [Option<bool>; 2], redraw: impl FnOnce(T) -> Option<T>) -> Option<T> {
+    let [before, after] = shown;
+    if before? | after? { redraw(image) } else { Some(image) }
+}
+
+#[test]
+fn a_notification_never_reaches_the_capture() {
+    let clean = |shown, redrawn: Option<&'static str>| without_notifications("original", shown, |_| redrawn);
+    assert_eq!(clean([Some(false), Some(false)], None), Some("original"));
+    // It may leave or arrive while the screenshot is taken.
+    for shown in [[Some(true), Some(false)], [Some(false), Some(true)], [Some(true), Some(true)]] {
+        assert_eq!(clean(shown, Some("redrawn")), Some("redrawn"));
+        assert_eq!(clean(shown, None), None);
+    }
+    for shown in [[None, Some(false)], [Some(false), None], [None, Some(true)], [Some(true), None], [None, None]] {
+        assert_eq!(clean(shown, Some("redrawn")), None);
+    }
+}
+
+/// Puts the prepared capture screen away. The slot stays taken until then, so the next capture
+/// can't prepare the same screen first and lose it.
+#[cfg(target_os = "macos")]
+fn cancel_prepared(guard: StartingGuard) {
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        crate::mac_overlay::cancel_preparation();
+        drop(guard);
+    });
+}
+
 /// Takes a screenshot (on this thread) and opens the native capture screen on it (on the main
 /// thread). `guard` holds the capture slot until the capture screen closes. The outcome is then
 /// handled on a worker thread, because copies and saves can run a blocking after-capture command
@@ -164,25 +209,45 @@ pub(super) fn capture(trigger: settings::Trigger, guard: StartingGuard) {
 #[cfg(target_os = "macos")]
 pub(super) fn capture_native(trigger: settings::Trigger, position: (i32, i32), guard: StartingGuard, after: fn()) {
     use crate::mac_overlay::{self, Shot};
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     let Some(monitor) = monitor_at(position) else {
         drop(guard);
         return dispatch2::DispatchQueue::main().exec_async(after);
     };
     let origin = (monitor.x().unwrap_or(0), monitor.y().unwrap_or(0));
     dispatch2::DispatchQueue::main().exec_async(move || mac_overlay::prepare(origin));
+    let display = display_bounds(&monitor);
+    let notifiers = platform::notifiers();
+    // Windows are listed on both sides of the screenshot, so a notification that leaves or
+    // arrives while it is taken is found too.
+    let shown_before = platform::notification_shown(display, &notifiers);
     let shot_span = crate::debug::span("mac.screenshot");
     let Some(image) = monitor.id().ok().and_then(mac_overlay::screenshot) else {
         shot_span.finish_with(|| "failed".into());
         eprintln!("Could not capture the screen.");
-        drop(guard);
-        return dispatch2::DispatchQueue::main().exec_async(move || {
-            mac_overlay::cancel_preparation();
-            after();
-        });
+        cancel_prepared(guard);
+        return dispatch2::DispatchQueue::main().exec_async(after);
     };
     shot_span.finish_with(|| format!("w={}", image.width()));
     crate::trace("capture-done");
-    let l = layout(&monitor, image.width(), trigger);
+    let targets_span = crate::debug::span("mac.snap_targets");
+    let windows = platform::windows(display, &notifiers);
+    targets_span.finish_with(|| format!("targets={:?}", windows.as_ref().map(|w| w.targets.len())));
+    crate::trace("snap-targets-done");
+    let shown_after = windows.as_ref().map(|w| w.notification);
+    let clean = without_notifications(image, [shown_before, shown_after], |image| {
+        let _span = crate::debug::span("mac.without_notifications");
+        let (x, y, w, h) = display;
+        let bounds = CGRect::new(CGPoint::new(x.into(), y.into()), CGSize::new(w.into(), h.into()));
+        image.redrawn_from(&windows.as_ref()?.ids, bounds)
+    });
+    let Some((image, windows)) = clean.zip(windows) else {
+        cancel_prepared(guard);
+        // This can wait for the notification daemon, so it stays off the main thread.
+        notify("Could not keep notifications out of the capture. Dismiss them and capture again.");
+        return dispatch2::DispatchQueue::main().exec_async(after);
+    };
+    let l = layout(&monitor, windows.targets, image.width(), trigger);
     let cursor = settings::load().cursor;
     let shot = Shot { image, origin: l.origin, scale: l.scale, targets: l.targets, last: l.last, quick: l.quick, cursor };
     let name = l.name;
@@ -243,12 +308,10 @@ fn native_outcome(outcome: crate::protocol::Outcome, anchor: (i32, i32), mut edi
     }
 }
 
-/// Visible windows on `monitor`, front to back, in image pixels relative to it.
+/// The parts of `windows` on a display, front to back, in image pixels relative to it.
 #[cfg(target_os = "macos")]
-fn snap_targets(monitor: &xcap::Monitor, k: f32) -> Vec<Rect> {
-    let (mx, my) = (monitor.x().unwrap_or(0), monitor.y().unwrap_or(0));
-    let (mw, mh) = (monitor.width().unwrap_or(0) as i32, monitor.height().unwrap_or(0) as i32);
-    let mut targets: Vec<Rect> = platform::windows((mx, my, mw, mh))
+fn snap_targets(windows: Vec<(i32, i32, i32, i32)>, (mx, my, mw, mh): (i32, i32, i32, i32), k: f32) -> Vec<Rect> {
+    let mut targets: Vec<Rect> = windows
         .into_iter()
         .filter_map(|(x, y, ww, wh)| {
             let (x, y) = (x - mx, y - my);

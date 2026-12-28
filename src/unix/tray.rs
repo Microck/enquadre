@@ -952,9 +952,10 @@ pub(super) mod platform {
 
 #[cfg(target_os = "macos")]
 pub(super) mod platform {
-    use objc2_app_kit::{NSEvent, NSScreen};
+    use objc2_app_kit::{NSEvent, NSRunningApplication, NSScreen};
     use objc2::MainThreadMarker;
     use objc2::runtime::AnyObject;
+    use objc2_core_graphics::{CGWindowID, CGWindowListCopyWindowInfo, CGWindowListOption};
     use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, ns_string};
 
     pub fn notify(message: &str) {
@@ -1001,35 +1002,122 @@ pub(super) mod platform {
     /// (x, y, width, height) in global screen points with a top-left origin.
     type WindowBounds = (i32, i32, i32, i32);
 
-    /// Visible windows of other processes, front to back. One window-list call: `xcap`'s windows
-    /// look the whole list up again for every property, which took about 100 ms per capture.
-    pub fn windows(display: WindowBounds) -> Vec<WindowBounds> {
-        use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
-        let options = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
-        let Some(list) = CGWindowListCopyWindowInfo(options, 0) else {
-            return Vec::new();
-        };
-        // CFArray and CFDictionary are toll-free bridged to their Foundation counterparts.
-        let list: &NSArray<NSDictionary<NSString, AnyObject>> =
-            unsafe { &*(objc2_core_foundation::CFRetained::as_ptr(&list).as_ptr() as *const _) };
-        snap_window_bounds(list, display)
+    /// CFArray and CFDictionary are toll-free bridged to their Foundation counterparts.
+    type WindowList = NSArray<NSDictionary<NSString, AnyObject>>;
+
+    /// What one window list says about a display, front to back.
+    pub struct Windows {
+        /// What a click can select: visible windows of other processes.
+        pub targets: Vec<WindowBounds>,
+        /// Everything that draws the display but notifications, desktop included.
+        pub ids: Vec<CGWindowID>,
+        /// Whether a notification is over it.
+        pub notification: bool,
     }
 
-    fn snap_window_bounds(list: &NSArray<NSDictionary<NSString, AnyObject>>, display: WindowBounds) -> Vec<WindowBounds> {
+    /// Runs `read` on the windows now on screen, front to back. `None` if macOS gives no list.
+    fn with_window_list<T>(read: impl FnOnce(&WindowList) -> T) -> Option<T> {
+        let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
+        Some(read(unsafe { &*(objc2_core_foundation::CFRetained::as_ptr(&list).as_ptr() as *const _) }))
+    }
+
+    /// The windows over `display`. One window-list call: `xcap`'s windows look the whole list up
+    /// again for every property, which took about 100 ms per capture.
+    pub fn windows(display: WindowBounds, notifiers: &[f64]) -> Option<Windows> {
+        with_window_list(|list| read_windows(list, display, notifiers))
+    }
+
+    fn read_windows(list: &WindowList, display: WindowBounds, notifiers: &[f64]) -> Windows {
+        Windows {
+            targets: snap_window_bounds(list, display, notifiers),
+            ids: ids_without_notifications(list, display, notifiers),
+            notification: has_notification(list, display, notifiers),
+        }
+    }
+
+    /// Whether a notification is over `display` now.
+    pub fn notification_shown(display: WindowBounds, notifiers: &[f64]) -> Option<bool> {
+        with_window_list(|list| has_notification(list, display, notifiers))
+    }
+
+    /// The processes that show notifications. Look them up once per capture, so that a
+    /// notification found in one window list is also left out of the next.
+    pub fn notifiers() -> Vec<f64> {
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!("com.apple.notificationcenterui"))
+            .iter()
+            .map(|app| f64::from(app.processIdentifier()))
+            .collect()
+    }
+
+    fn number(d: &NSDictionary<NSString, AnyObject>, key: &NSString) -> Option<f64> {
+        d.objectForKey(key).and_then(|v| v.downcast::<NSNumber>().ok()).map(|n| n.doubleValue())
+    }
+
+    fn window_bounds(w: &NSDictionary<NSString, AnyObject>) -> Option<WindowBounds> {
+        let bounds = w.objectForKey(ns_string!("kCGWindowBounds"))?.downcast::<NSDictionary>().ok()?;
+        let bounds: &NSDictionary<NSString, AnyObject> = unsafe { &*(&*bounds as *const NSDictionary as *const _) };
+        Some((
+            number(bounds, ns_string!("X"))? as i32,
+            number(bounds, ns_string!("Y"))? as i32,
+            number(bounds, ns_string!("Width"))? as i32,
+            number(bounds, ns_string!("Height"))? as i32,
+        ))
+    }
+
+    fn is_transparent(w: &NSDictionary<NSString, AnyObject>) -> bool {
+        number(w, ns_string!("kCGWindowAlpha")) == Some(0.)
+    }
+
+    /// Notifications and the open Notification Center are above normal windows. The same process
+    /// draws the desktop's widgets, below them.
+    fn is_notification(w: &NSDictionary<NSString, AnyObject>, notifiers: &[f64]) -> bool {
+        number(w, ns_string!("kCGWindowOwnerPID")).is_some_and(|pid| notifiers.contains(&pid))
+            && number(w, ns_string!("kCGWindowLayer")).is_some_and(|layer| layer > 0.)
+    }
+
+    /// Whether two areas share any pixels. An empty area shares none.
+    fn overlap((ax, ay, aw, ah): WindowBounds, (bx, by, bw, bh): WindowBounds) -> bool {
+        aw.min(ah).min(bw).min(bh) > 0 && ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+    }
+
+    fn has_notification(list: &WindowList, display: WindowBounds, notifiers: &[f64]) -> bool {
+        list.iter()
+            .filter(|w| is_notification(w, notifiers) && !is_transparent(w))
+            .any(|w| window_bounds(&w).is_none_or(|bounds| overlap(bounds, display)))
+    }
+
+    fn ids_without_notifications(list: &WindowList, display: WindowBounds, notifiers: &[f64]) -> Vec<CGWindowID> {
+        list.iter()
+            .filter(|w| {
+                !is_notification(w, notifiers)
+                    && !is_transparent(w)
+                    && number(w, ns_string!("kCGWindowSharingState")) != Some(0.)
+                    && window_bounds(w).is_some_and(|bounds| overlap(bounds, display))
+            })
+            .filter_map(|w| number(&w, ns_string!("kCGWindowNumber")).map(|id| id as CGWindowID))
+            .collect()
+    }
+
+    fn snap_window_bounds(list: &WindowList, display: WindowBounds, notifiers: &[f64]) -> Vec<WindowBounds> {
         use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 
-        let number = |d: &NSDictionary<NSString, AnyObject>, key: &NSString| {
-            d.objectForKey(key).and_then(|v| v.downcast::<NSNumber>().ok()).map(|n| n.doubleValue())
-        };
         let own = f64::from(std::process::id());
         let dock_level = f64::from(CGWindowLevelForKey(CGWindowLevelKey::DockWindowLevelKey));
+        let icon_level = f64::from(CGWindowLevelForKey(CGWindowLevelKey::DesktopIconWindowLevelKey));
         list.iter()
             .filter_map(|w| {
-                // Windows hidden from capture (sharing state 0) and the menu bar's status
-                // indicator are not what the pointer is over.
+                // Windows hidden from capture (sharing state 0), notifications and the menu bar's
+                // status indicator are not what the pointer is over.
                 if number(&w, ns_string!("kCGWindowOwnerPID"))? == own
                     || number(&w, ns_string!("kCGWindowSharingState"))? == 0.
-                    || number(&w, ns_string!("kCGWindowAlpha")).unwrap_or(1.) == 0.
+                    || is_transparent(&w)
+                    || is_notification(&w, notifiers)
+                {
+                    return None;
+                }
+                // The wallpaper and the desktop's icons are the screen itself, but widgets are not.
+                if number(&w, ns_string!("kCGWindowLayer")).is_some_and(|layer| layer <= icon_level)
+                    && !number(&w, ns_string!("kCGWindowOwnerPID")).is_some_and(|pid| notifiers.contains(&pid))
                 {
                     return None;
                 }
@@ -1037,14 +1125,7 @@ pub(super) mod platform {
                 if name.is_some_and(|n| n.to_string() == "StatusIndicator") {
                     return None;
                 }
-                let bounds = w.objectForKey(ns_string!("kCGWindowBounds"))?.downcast::<NSDictionary>().ok()?;
-                let bounds: &NSDictionary<NSString, AnyObject> = unsafe { &*(&*bounds as *const NSDictionary as *const _) };
-                let rect = (
-                    number(bounds, ns_string!("X"))? as i32,
-                    number(bounds, ns_string!("Y"))? as i32,
-                    number(bounds, ns_string!("Width"))? as i32,
-                    number(bounds, ns_string!("Height"))? as i32,
-                );
+                let rect = window_bounds(&w)?;
                 // The visible Dock covers the display with a transparent window above normal
                 // apps. Smaller panels can use the same level and should still be selectable.
                 if rect == display && number(&w, ns_string!("kCGWindowLayer")) == Some(dock_level) {
@@ -1083,7 +1164,79 @@ pub(super) mod platform {
             window(kCGNormalWindowLevel, editor),
             window(kCGNormalWindowLevel, screen),
         ]);
-        assert_eq!(snap_window_bounds(&list, screen), [overlay, panel, editor, screen]);
+        assert_eq!(snap_window_bounds(&list, screen, &[]), [overlay, panel, editor, screen]);
+    }
+
+    #[test]
+    fn one_window_list_gives_the_targets_and_the_redrawn_windows() {
+        use objc2::rc::Retained;
+        use objc2_core_graphics::{kCGDesktopIconWindowLevel, kCGDesktopWindowLevel};
+
+        let notifier = std::process::id() + 1;
+        let app = notifier + 1;
+        type Window = Retained<NSDictionary<NSString, AnyObject>>;
+        let window = |id: u32, pid, layer, (sharing, alpha), (x, y, width, height)| -> Window {
+            let bounds = NSDictionary::<NSString, NSNumber>::from_slices(
+                &[ns_string!("X"), ns_string!("Y"), ns_string!("Width"), ns_string!("Height")],
+                &[&NSNumber::new_i32(x), &NSNumber::new_i32(y), &NSNumber::new_i32(width), &NSNumber::new_i32(height)],
+            );
+            NSDictionary::from_slices(
+                &[
+                    ns_string!("kCGWindowNumber"), ns_string!("kCGWindowOwnerPID"), ns_string!("kCGWindowSharingState"),
+                    ns_string!("kCGWindowLayer"), ns_string!("kCGWindowAlpha"), ns_string!("kCGWindowBounds"),
+                ],
+                &[
+                    &NSNumber::new_u32(id), &NSNumber::new_u32(pid), &NSNumber::new_i32(sharing),
+                    &NSNumber::new_i32(layer), &NSNumber::new_f64(alpha), &bounds,
+                ],
+            )
+        };
+        let read = |windows: &[Window], display| {
+            read_windows(&NSArray::from_retained_slice(windows), display, &[f64::from(notifier)])
+        };
+        let shown = (1, 1.);
+        let (left, right) = ((-1920, 0, 1920, 1080), (0, 0, 1512, 982));
+        let (panel, across, editor) = ((1100, 20, 380, 90), (-200, 300, 400, 300), (0, 30, 1512, 875));
+        let (widget, icon_widget) = ((40, 60, 170, 170), (40, 260, 170, 170));
+        let desktop = || vec![
+            // Another app on the same layer, over the place notifications use.
+            window(1, app, 23, shown, panel),
+            window(2, app, 0, shown, across),
+            window(3, app, 0, (0, 1.), editor),
+            window(4, app, 0, shown, editor),
+            window(5, app, 0, shown, (10, 10, 0, 40)),
+            window(6, notifier, kCGDesktopIconWindowLevel + 1, shown, widget),
+            window(7, notifier, kCGDesktopIconWindowLevel, shown, icon_widget),
+            window(8, app, kCGDesktopIconWindowLevel, shown, right),
+            window(9, app, kCGDesktopWindowLevel, shown, right),
+            window(10, app, kCGDesktopWindowLevel, shown, left),
+        ];
+        let check = |windows: &[Window], notification| {
+            let found = read(windows, right);
+            // Whatever is in front, the desktop is drawn again and only its windows are targets.
+            assert_eq!(found.ids, [1, 2, 4, 6, 7, 8, 9]);
+            let targets: Vec<_> = found.targets.into_iter().filter(|bounds| overlap(*bounds, right)).collect();
+            assert_eq!(targets, [panel, across, editor, widget, icon_widget]);
+            assert_eq!(found.notification, notification);
+        };
+
+        check(&desktop(), false);
+        for bounds in [right, (1140, 40, 360, 80)] {
+            let mut windows = desktop();
+            windows.insert(0, window(20, notifier, 23, shown, bounds));
+            check(&windows, true);
+            // The other display has no notification, and only what reaches it.
+            let other = read(&windows, left);
+            assert_eq!((other.ids, other.notification), (vec![2, 10], false));
+        }
+        // Transparent, empty, or on the other display.
+        for (state, bounds) in [((1, 0.), right), (shown, (1140, 40, 360, 0)), (shown, (1140, 40, 0, 80)), (shown, left)] {
+            let mut windows = desktop();
+            windows.insert(0, window(20, notifier, 23, state, bounds));
+            check(&windows, false);
+        }
+        // Windows on another display alone can't draw this one.
+        assert!(read(&[window(10, app, 0, shown, left)], right).ids.is_empty());
     }
 
     /// Native screen origins are global; GPUI's Mac display bounds are screen-local.

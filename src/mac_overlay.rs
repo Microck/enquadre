@@ -24,10 +24,10 @@ use objc2_app_kit::{
     NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSPanel, NSResponder, NSScreen, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_core_foundation::{CFBoolean, CFData, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFArray, CFBoolean, CFData, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColor, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider,
-    CGDirectDisplayID, CGImage, CGImageAlphaInfo,
+    CGDirectDisplayID, CGImage, CGImageAlphaInfo, CGWindowID,
 };
 use objc2_foundation::NSObject;
 use objc2_quartz_core::{CALayer, CATransaction, kCAFilterNearest};
@@ -53,6 +53,41 @@ impl Screenshot {
     pub fn width(&self) -> u32 {
         CGImage::width(Some(&self.0)) as u32
     }
+
+    /// The same screen drawn again from `windows` alone (front to back), to leave notifications
+    /// out. `bounds` is the screen in global points.
+    #[allow(deprecated)]
+    pub fn redrawn_from(self, windows: &[CGWindowID], bounds: CGRect) -> Option<Self> {
+        use objc2_core_graphics::{CGWindowImageOption, CGWindowListCreateImageFromArray};
+        // No windows would give a blank image of the right size.
+        if windows.is_empty() {
+            return None;
+        }
+        // The array holds the IDs themselves in place of pointers, so it gets no callbacks.
+        let mut ids: Vec<_> = windows.iter().map(|&id| std::ptr::without_provenance(id as usize)).collect();
+        let ids = unsafe { CFArray::new(None, ids.as_mut_ptr(), ids.len() as isize, std::ptr::null()) }?;
+        let image = unsafe { CGWindowListCreateImageFromArray(bounds, &ids, CGWindowImageOption::BestResolution) };
+        self.replaced_by(image)
+    }
+
+    /// `image` in place of this one if it has the same size, as targets and scale depend on it.
+    fn replaced_by(self, image: Option<CFRetained<CGImage>>) -> Option<Self> {
+        let size = |image: &CGImage| (CGImage::width(Some(image)), CGImage::height(Some(image)));
+        image.filter(|image| size(image) == size(&self.0)).map(Self)
+    }
+}
+
+#[test]
+fn a_redrawn_screenshot_must_exist_and_keep_its_size() {
+    let image = |width: u32, height: u32| {
+        let rgba = vec![255; (width * height * 4) as usize];
+        sprite_image(&Sprite { width, height, rgba, inset: 0 }).unwrap()
+    };
+    assert!(Screenshot(image(40, 30)).redrawn_from(&[], CGRect::ZERO).is_none());
+    assert!(Screenshot(image(40, 30)).replaced_by(None).is_none());
+    assert!(Screenshot(image(40, 30)).replaced_by(Some(image(20, 15))).is_none());
+    assert!(Screenshot(image(40, 30)).replaced_by(Some(image(40, 29))).is_none());
+    assert!(Screenshot(image(40, 30)).replaced_by(Some(image(40, 30))).is_some());
 }
 
 /// Takes a screenshot of `display` at its full (Retina) resolution.

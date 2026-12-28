@@ -5,6 +5,7 @@
 - Press G on the capture screen to show or hide crosshair guides. They follow the pointer while you frame a region.
 - On X11, screenshots can now include open menus and dropdowns.
 - On X11, selecting and copying a capture no longer rearranges tiled windows while the editor is prepared.
+- On macOS, notifications no longer appear in captures or cover the window you want to select.
 - Text annotations keep the same letter size and baseline when a line includes emoji, Chinese, Japanese, or Korean characters.
 - On Linux, 😀, ❤️ and other emoji in text annotations keep their colors when Noto Color Emoji is installed.
 
