@@ -124,6 +124,48 @@ fn read_rgba(image: &CGImage, r: Rect, pointer: Option<&Pointer>) -> Option<Rgba
     RgbaImage::from_raw(w as u32, h as u32, rgba)
 }
 
+/// The panes inside `window` (image pixels).
+fn find_panes(image: &CGImage, window: Rect, scale: f32) -> Vec<Rect> {
+    let span = crate::debug::span("mac.panes");
+    let Some(pixels) = read_rgba(image, window, None) else {
+        return Vec::new();
+    };
+    let mut panes = crate::panes::find(&pixels, pixels.width() as usize, scale);
+    for [x0, y0, x1, y1] in &mut panes {
+        (*x0, *x1) = (*x0 + window[0], *x1 + window[0]);
+        (*y0, *y1) = (*y0 + window[1], *y1 + window[1]);
+    }
+    span.finish_with(|| format!("panes={}", panes.len()));
+    panes
+}
+
+#[test]
+fn pane_click_uses_the_frozen_window_in_display_pixels() {
+    // The asymmetric split exposes flipped Core Graphics coordinates and doubled offsets.
+    let mut sprite = Sprite { width: 1280, height: 900, rgba: vec![255; 1280 * 900 * 4], inset: 0 };
+    for pixel in sprite.rgba[..320 * 1280 * 4].chunks_exact_mut(4) {
+        pixel[..3].fill(32);
+    }
+    let image = sprite_image(&sprite).unwrap();
+    let window = [64, 80, 1184, 800];
+    let targets = vec![window, [0, 0, 1280, 900]];
+    let toggles = crate::selector::Toggles { snap: true, ..Default::default() };
+    let mut sel = Selector::with((1280, 900), targets, None, 6, toggles);
+    sel.instant = true;
+    let point = (720, 250);
+    sel.pointer_move(point, None);
+    assert_eq!(sel.hover, Some(window));
+    // As in `open`, the pointer is already over the window when the panes are looked up.
+    sel.snap_to_panes(Box::new(move |r| find_panes(&image, r, 2.)));
+    assert_eq!(sel.hover, Some([64, 80, 1184, 320]));
+    sel.key(Key::Panes, Mods::default());
+    assert_eq!(sel.hover, Some(window));
+    sel.key(Key::Panes, Mods::default());
+    sel.pointer_down(point, None);
+    assert_eq!(sel.pointer_up(point, None), Response::Quick);
+    assert_eq!(sel.rect(), [64, 80, 1184, 320]);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OverlayCursor {
     Crosshair,
@@ -421,6 +463,7 @@ pub fn open(shot: Shot, on_ready: impl FnOnce(), on_done: DoneHandler) {
     // The selector checks that the last region fits this screen before R uses it.
     let mut sel = Selector::new(image_size, shot.targets, shot.last, slop);
     sel.instant = shot.quick.any();
+    let (image, image_scale) = (screenshot.clone(), shot.scale);
     let mut open = Open {
         surface,
         screenshot,
@@ -470,6 +513,11 @@ pub fn open(shot: Shot, on_ready: impl FnOnce(), on_done: DoneHandler) {
     crate::trace("window-shown");
     OPEN.with_borrow(|open| open.as_ref().unwrap().render());
     on_ready();
+    // Looking for panes takes tens of milliseconds, so the frozen screen shows first.
+    with_open(|open| {
+        open.sel.snap_to_panes(Box::new(move |window| find_panes(&image, window, image_scale)));
+        open.render();
+    });
 }
 
 impl Surface {
@@ -913,6 +961,7 @@ fn capture_key(event: &NSEvent) -> Option<Key> {
             "g" | "G" => Key::Guides,
             "m" | "M" => Key::Magnifier,
             "w" | "W" => Key::Snap,
+            "p" | "P" if !event.isARepeat() => Key::Panes,
             "r" | "R" => Key::Repeat,
             _ => return None,
         },
@@ -937,6 +986,8 @@ fn capture_shortcuts_follow_the_keyboard_layout() {
     assert_eq!(key(32, "G", Flags::Shift), Some(Key::Guides));
     assert_eq!(key(32, "g", Flags::Option), None);
     assert_eq!(key(34, "c", Flags::empty()), Some(Key::PickColor));
+    assert_eq!(key(35, "p", Flags::empty()), Some(Key::Panes));
+    assert_eq!(key(35, "p", Flags::Command), None);
     let command = |code, text: &str| key(code, text, Flags::Command);
     // Dvorak puts O, J and period on the US S, C and E keys.
     assert_eq!(command(1, "o"), None);

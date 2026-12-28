@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- On macOS, Snap to windows now highlights the panes inside a window, such as a sidebar or side panel. Click to select one, or press P on the capture screen to switch between panes and whole windows.
 - Press G on the capture screen to show or hide crosshair guides. They follow the pointer while you frame a region.
 - On X11, screenshots can now include open menus and dropdowns.
 - On X11, selecting and copying a capture no longer rearranges tiled windows while the editor is prepared.

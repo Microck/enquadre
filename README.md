@@ -75,6 +75,7 @@ after curl -s -F file=@{file} https://example.com/upload
 | capture | `Ctrl+C` / `enter` | copy (`Cmd+C` on macos) / focused action (copy by default) |
 | capture | `arrows` / `Shift+arrows` | move or resize by 1 px (`Ctrl`: 10 px) |
 | capture | `r` / `w` / `m` / `g` / `c` | last region, window snap, magnifier, crosshair guides, copy pixel hex |
+| capture | `p` (macos) | switch between panes and whole windows |
 | editor | `1-9` / `s` / `n` / `i` | switch annotation tools and color picker |
 | editor | `Ctrl+Shift+C` | copy text (ocr) |
 
