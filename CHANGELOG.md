@@ -1,12 +1,17 @@
 # Changelog
 
-### Unreleased
+### 0.1.23
 
+- Draw circles and straight lines from the square button in the editor, or press 5 or U. Hold Shift while dragging a rectangle to draw a square.
+- Give rectangles and circles a fill color separate from the outline.
+- Put a background color behind text annotations. It follows the text as you type.
+- Esc now asks before it discards unsaved edits. To turn the prompt off, set `confirm-discard off` in `settings.txt`.
 - Press G on the capture screen to show or hide crosshair guides. They follow the pointer while you frame a region.
 - On X11, screenshots can now include open menus and dropdowns.
 - On X11, selecting and copying a capture no longer rearranges tiled windows while the editor is prepared.
 - Text annotations keep the same letter size and baseline when a line includes emoji, Chinese, Japanese, or Korean characters.
 - On Linux, 😀, ❤️ and other emoji in text annotations keep their colors when Noto Color Emoji is installed.
+- On macOS, the Allow button in the welcome window no longer runs past the right edge.
 
 ### 0.1.22
 
