@@ -129,11 +129,11 @@ fn grab_keyboard(c: &RustConnection, root: Window) -> Result<(), Error> {
     Ok(())
 }
 
-fn grab_pointer(c: &RustConnection, screen: &Screen, selector: Window) -> Result<bool, Error> {
+fn grab_pointer(c: &RustConnection, screen: &Screen, selector: Window, pointer: EventMask) -> Result<bool, Error> {
     let root = screen.root;
     let grab = || -> Result<bool, Error> {
         let status = c
-            .grab_pointer(false, root, EventMask::NO_EVENT, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)?
+            .grab_pointer(false, selector, pointer, GrabMode::ASYNC, GrabMode::ASYNC, selector, NONE, CURRENT_TIME)?
             .reply()?.status;
         match status {
             GrabStatus::SUCCESS => Ok(true),
@@ -145,7 +145,7 @@ fn grab_pointer(c: &RustConnection, screen: &Screen, selector: Window) -> Result
         return Ok(true);
     }
 
-    // Let the popup dismiss on focus loss without showing the selector yet.
+    // Listen for the ungrab across the whole screen, even outside the captured monitor.
     let window = c.generate_id()?;
     c.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY))?.check()?;
     c.create_window(
@@ -489,7 +489,7 @@ fn freeze(
         0,
         WindowClass::INPUT_OUTPUT,
         screen.root_visual,
-        &CreateWindowAux::new().override_redirect(1).event_mask(mask | EventMask::PROPERTY_CHANGE),
+        &CreateWindowAux::new().background_pixmap(pixmap).override_redirect(1).event_mask(mask | EventMask::PROPERTY_CHANGE),
     )?
     .check()?;
     // Negotiate XKB before mapping the window so even queued events carry the layout.
@@ -581,20 +581,14 @@ fn freeze(
         Color { red: 0, green: 0, blue: 0, alpha: 0x5959 },
         &[Rectangle { x: 0, y: 0, width: w, height: h }],
     )?;
-    c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(dim))?;
-    if !grab_pointer(c, screen, win)? {
+    // Cover the live menu with its original pixels before focus loss can dismiss it.
+    c.map_window(win)?;
+    if !grab_pointer(c, screen, win, pointer)? {
         return Ok(None);
     }
-    // Transfer the pointer grab once the visible selector can receive it.
-    c.map_window(win)?;
-    let pointer_grab = c.grab_pointer(false, win, pointer, GrabMode::ASYNC, GrabMode::ASYNC, win, NONE, CURRENT_TIME)?;
     // XRender converts the root visual (including 16-bit RGB) into one known readback layout.
     c.render_composite(PictOp::SRC, zoom, NONE, readback, 0, 0, 0, 0, 0, 0, w, h)?;
     c.render_free_picture(readback)?;
-    let status = pointer_grab.reply()?.status;
-    if status != GrabStatus::SUCCESS {
-        return Err(format!("could not grab X11 pointer ({status:?})").into());
-    }
     Ok(Some(buffers))
 }
 
