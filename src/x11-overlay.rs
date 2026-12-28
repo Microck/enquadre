@@ -134,27 +134,7 @@ fn grab_keyboard(c: &RustConnection, root: Window) -> Result<(), Error> {
     Ok(())
 }
 
-// A higher window can receive the pointer ungrab event instead of the listener.
-// Ignore unmapped windows and those entirely outside the screen.
-fn listener_covered(c: &RustConnection, screen: &Screen, window: Window) -> Result<bool, Error> {
-    let stack = c.query_tree(screen.root)?.reply()?.children;
-    for above in stack.into_iter().rev().take_while(|id| *id != window) {
-        if !c.get_window_attributes(above)?.reply().is_ok_and(|attrs| attrs.map_state == MapState::VIEWABLE) {
-            continue;
-        }
-        let Ok(bounds) = c.get_geometry(above)?.reply() else { continue };
-        let (x, y) = (i32::from(bounds.x), i32::from(bounds.y));
-        let borders = 2 * i32::from(bounds.border_width);
-        if x < i32::from(screen.width_in_pixels) && x + i32::from(bounds.width) + borders > 0
-            && y < i32::from(screen.height_in_pixels) && y + i32::from(bounds.height) + borders > 0
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
+fn grab_pointer(c: &RustConnection, screen: &Screen, selector: Window) -> Result<bool, Error> {
     let root = screen.root;
     let grab = || -> Result<bool, Error> {
         let status = c
@@ -179,11 +159,10 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
             EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW | EventMask::FOCUS_CHANGE | EventMask::PROPERTY_CHANGE,
         ),
     )?.check()?;
-    // A CLI capture has no shortcut timestamp. Use the server's PropertyNotify
-    // time for both focus requests so a newer focus change takes precedence.
     let name = Atom::from(AtomEnum::WM_NAME);
     c.change_property(PropMode::APPEND, window, name, AtomEnum::STRING, 8, 0, &[])?.check()?;
     c.map_window(window)?.check()?;
+    let mut started = None;
     let mut restore = None;
     let result = (|| {
         while !grab()? {
@@ -191,25 +170,29 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
                 return Ok(false);
             }
             match c.wait_for_event()? {
+                Event::PropertyNotify(e) if e.window == selector && e.atom == name => started = Some(e.time),
                 Event::PropertyNotify(e) if e.window == window && e.atom == name && restore.is_none() => {
-                    // Timestamps can tie. Keep the read and write atomic, never the event wait.
-                    let guard = GrabServer::grab(c)?;
+                    // X11 rejects older focus requests but accepts ties. Only serialize
+                    // the read and write if both events landed in the same server tick.
+                    let Some(time) = started.filter(|&t| t != CURRENT_TIME) else { return Ok(false) };
+                    let tied = time == e.time;
+                    let guard = tied.then(|| GrabServer::grab(c)).transpose()?;
                     let previous = c.get_input_focus()?;
-                    let focus = c.set_input_focus(InputFocus::POINTER_ROOT, window, e.time)?;
+                    let focus = c.set_input_focus(InputFocus::PARENT, window, time)?;
                     drop(guard);
                     let current = c.get_input_focus()?.reply()?;
                     focus.check()?;
-                    // X11 silently ignores stale focus requests.
                     if current.focus != window {
                         return Ok(false);
                     }
-                    restore = Some((previous.reply()?, e.time));
+                    restore = Some((previous.reply()?, time, tied));
                     crate::trace("x11-waiting-for-pointer");
                 }
+                // TopIf raises the listener only when another mapped window overlaps it.
+                // If it was covered we may have missed the ungrab, so try once more.
+                Event::ConfigureNotify(e) if e.window == window => return grab(),
                 Event::MapNotify(_) | Event::ConfigureNotify(_) | Event::CirculateNotify(_) => {
-                    if listener_covered(c, screen, window)? {
-                        return grab();
-                    }
+                    c.configure_window(window, &ConfigureWindowAux::new().stack_mode(StackMode::TOP_IF))?;
                 }
                 Event::FocusOut(event) if event.event == window => return Ok(false),
                 Event::KeyPress(event) => {
@@ -225,8 +208,8 @@ fn grab_pointer(c: &RustConnection, screen: &Screen) -> Result<bool, Error> {
         Ok(true)
     })();
     // Leave newer focus choices alone. The former window may have closed.
-    if let Some((previous, time)) = restore {
-        let _guard = GrabServer::grab(c)?;
+    if let Some((previous, time, tied)) = restore {
+        let _guard = tied.then(|| GrabServer::grab(c)).transpose()?;
         if c.get_input_focus()?.reply()?.focus == window {
             c.set_input_focus(previous.revert_to, previous.focus, time)?.ignore_error();
         }
@@ -511,7 +494,7 @@ fn freeze(
         0,
         WindowClass::INPUT_OUTPUT,
         screen.root_visual,
-        &CreateWindowAux::new().override_redirect(1).event_mask(mask),
+        &CreateWindowAux::new().override_redirect(1).event_mask(mask | EventMask::PROPERTY_CHANGE),
     )?
     .check()?;
     // Negotiate XKB before mapping the window so even queued events carry the layout.
@@ -593,6 +576,9 @@ fn freeze(
             chrome::Sprite { width: cursor.width.into(), height: cursor.height.into(), inset: 0, rgba },
         )?;
     }
+    grab_keyboard(c, screen.root)?;
+    // Timestamp the start of dimming for a possible focus transfer in grab_pointer.
+    c.change_property(PropMode::APPEND, win, AtomEnum::WM_NAME, AtomEnum::STRING, 8, 0, &[])?;
     c.copy_area(pixmap, dim, gc, 0, 0, 0, 0, w, h)?;
     c.render_fill_rectangles(
         PictOp::OVER,
@@ -601,8 +587,7 @@ fn freeze(
         &[Rectangle { x: 0, y: 0, width: w, height: h }],
     )?;
     c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(dim))?;
-    grab_keyboard(c, screen.root)?;
-    if !grab_pointer(c, screen)? {
+    if !grab_pointer(c, screen, win)? {
         return Ok(None);
     }
     // Transfer the pointer grab once the visible selector can receive it.
