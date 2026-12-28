@@ -23,7 +23,7 @@ For Windows, the plan is free code signing provided by [SignPath.io](https://abo
 
 ## How releases are built
 
-GitHub Actions builds every release from a version tag in the [public repository](https://github.com/Microck/enquadre). The [release workflow](https://github.com/Microck/enquadre/blob/main/.github/workflows/release.yml) tests, packages and publishes it. No release file is built on a personal computer.
+GitHub Actions builds every release from a version tag in the [public repository](https://github.com/Microck/enquadre). The [release workflow](https://github.com/Microck/enquadre/blob/main/.github/workflows/release.yml) tests and packages it, then waits for the approver below. After approval, it publishes the same files without rebuilding them. No release file is built on a personal computer.
 
 ## Who approves releases
 
