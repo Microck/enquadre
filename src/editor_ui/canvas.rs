@@ -39,7 +39,7 @@ fn crop_drag(crop: Rect, p: Pt, handle: f32) -> Drag {
     if !crop.contains(p, handle) {
         return Drag::CropCorner { fixed: p, offset: Pt::default(), cursor: CursorStyle::Crosshair };
     }
-    let center = pt(crop.x + crop.w / 2., crop.y + crop.h / 2.);
+    let center = crop.center();
     // Keep a move target in the middle even on small crops.
     let opposite = |v: f32, lo: f32, hi: f32| {
         let reach = handle.min((hi - lo) / 3.);
@@ -146,8 +146,7 @@ impl EditorView {
         let area = self.model.layout(true).visible;
         let (w, h) = (area.w, area.h);
         let (cw, ch) = if w / h > ratio { (h * ratio, h) } else { (w, w / ratio) };
-        let current = self.crop_rect();
-        let center = pt(current.x + current.w / 2., current.y + current.h / 2.);
+        let center = self.crop_rect().center();
         let x = (center.x - cw / 2.).clamp(area.x, area.right() - cw);
         let y = (center.y - ch / 2.).clamp(area.y, area.bottom() - ch);
         self.model.set_crop(Rect { x, y, w: cw, h: ch });
@@ -189,7 +188,7 @@ impl EditorView {
     fn handle_drag(&self, p: Pt, reach: f32) -> Option<Drag> {
         let index = self.selected?;
         let shape = self.selected_shape()?;
-        if shape.rect().is_none() && !matches!(shape.kind, Kind::Arrow(..)) {
+        if shape.rect().is_none() && !matches!(shape.kind, Kind::Arrow(..) | Kind::Line(..)) {
             return None;
         }
         let handles = self.model.oriented(index).handles();
@@ -262,6 +261,7 @@ impl EditorView {
                 let is_text = |i: usize| matches!(self.model.doc().shapes[i].kind, Kind::Text(..));
                 match (self.tool, hit) {
                     (Tool::Select, Some(i)) => {
+                        self.editing_fill = false;
                         self.selected = Some(i);
                         if event.click_count == 2 && is_text(i) {
                             self.begin_typing(i, window);
@@ -277,7 +277,7 @@ impl EditorView {
                         } else {
                             self.commit_composition(window);
                             let shape = self.model.oriented(i);
-                            if let Kind::Text(at, text) = &shape.kind {
+                            if let Kind::Text(at, text, _) = &shape.kind {
                                 let caret = render::text_index_at(
                                     text,
                                     p.x - at.x,
@@ -317,7 +317,7 @@ impl EditorView {
         self.changed(window, cx);
     }
 
-    pub(super) fn drag_to(&mut self, position: Point<Pixels>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn drag_to(&mut self, position: Point<Pixels>, shift: bool, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let p = self.to_work(bounds, position);
         if !matches!(self.drag, Drag::None) {
             self.input();
@@ -325,7 +325,7 @@ impl EditorView {
         match self.drag {
             Drag::None => return,
             Drag::Slider(probe) => {
-                let values = |view: &Self| (view.model.doc().frame, view.size, view.strength, view.color, view.highlight);
+                let values = |view: &Self| (view.model.doc().frame, view.size, view.strength, view.color, view.highlight, view.current_fill());
                 let before = values(self);
                 self.slide(probe, position, false);
                 if values(self) != before {
@@ -351,8 +351,10 @@ impl EditorView {
                             points.push(p);
                         }
                     }
-                    Kind::Arrow(_, to) => *to = p,
-                    Kind::Rectangle(r)
+                    Kind::Arrow(_, to) | Kind::Line(_, to) => *to = p,
+                    Kind::Circle(r, _) => *r = Rect::square(start, p),
+                    Kind::Rectangle(r, _) if shift => *r = Rect::square(start, p),
+                    Kind::Rectangle(r, _)
                     | Kind::Highlight(r)
                     | Kind::Redact(r, ..)
                     | Kind::Spotlight(r) => *r = Rect::spanning(start, p),
@@ -455,10 +457,7 @@ impl EditorView {
     pub(super) fn probe_value(&self, probe: Probe) -> (f32, String) {
         let frame = self.model.doc().frame;
         let size = self.selected_shape().map_or(self.size, |s| s.size);
-        let text = self
-            .selected_shape()
-            .is_some_and(|s| matches!(s.kind, Kind::Text(..)))
-            || (self.selected.is_none() && self.tool == Tool::Text);
+        let text = self.styling_text();
         match probe {
             Probe::Size => (
                 (size - 1.) / 23.,
@@ -533,9 +532,28 @@ impl EditorView {
         }
     }
 
-    /// Sets the drawing color, and the selected shape's color while `commit` is false keeps the
-    /// change live for a picker drag.
+    pub(super) fn set_fill(&mut self, fill: Option<u32>, commit: bool) {
+        if self.styling_text() {
+            self.text_background = fill;
+        } else {
+            self.fill = fill;
+        }
+        if let Some(index) = self.selected {
+            match &mut self.model.edit().shapes[index].kind {
+                Kind::Rectangle(_, value) | Kind::Circle(_, value) | Kind::Text(_, _, value) => *value = fill,
+                _ => unreachable!(),
+            }
+            if commit && self.typing.is_none() {
+                self.model.commit();
+            }
+        }
+    }
+
+    /// Keep a picker drag live until release so it produces a single undo step.
     pub(super) fn pick(&mut self, color: u32, commit: bool) {
+        if self.editing_fill {
+            return self.set_fill(Some(color), commit);
+        }
         if self.tool == Tool::Frame {
             let frame = &mut self.model.edit().frame;
             frame.enabled = true;
@@ -644,7 +662,7 @@ impl EditorView {
                 }
             }
             if let Some(edit) = typing_edit
-                && let Kind::Text(at, text) = &shape.kind
+                && let Kind::Text(at, text, _) = &shape.kind
             {
                 let text_color = u32::from_be_bytes([0, shape.color[0], shape.color[1], shape.color[2]]);
                 if let Some(marked) = &edit.marked {

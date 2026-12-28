@@ -414,10 +414,20 @@ impl EditorView {
         let current = self.current_color();
         // 28 px targets that touch: the 18 px dots keep their 10 px spacing.
         let mut row = div().flex().items_center();
-        for (i, color) in COLORS.into_iter().enumerate() {
-            row = row.child(self.swatch(Control::Swatch(i), Action::Color(color), color, color == current, cx));
+        let clear = self.editing_fill && self.current_fill().is_none();
+        if self.editing_fill {
+            let tip = if self.styling_text() { "No background" } else { "No fill" };
+            row = row.child(
+                self.icon_button(Control::Swatch(COLORS.len() + 1), "transparency.svg", Action::ClearFill, (tip, None), true, cx)
+                    .size(px(28.))
+                    .rounded_full()
+                    .when(clear, |s| s.bg(rgb(RAISED)).border_color(rgb(TEXT))),
+            );
         }
-        let custom = !COLORS.contains(&current);
+        for (i, color) in COLORS.into_iter().enumerate() {
+            row = row.child(self.swatch(Control::Swatch(i), Action::Color(color), color, !clear && color == current, cx));
+        }
+        let custom = !clear && !COLORS.contains(&current);
         row.child(
             self.control(Control::Swatch(COLORS.len()), Action::Picker, Some(("Custom color".into(), None)), cx)
                 .size(px(28.))
@@ -564,8 +574,22 @@ impl EditorView {
             .pl(px(6.))
             .pr(px(10.))
             .gap(px(10.))
-            .text_size(px(12.))
-            .child(
+            .text_size(px(12.));
+        if self.tool == Tool::Shapes {
+            let mut shapes = div().flex().items_center();
+            for (i, (shape, icon, name)) in SHAPES.into_iter().enumerate() {
+                let active = self.shape_tool == shape;
+                shapes = shapes.child(
+                    self.control(Control::Segment(2 + i), Action::Shape(shape), Some((name.into(), None)), cx)
+                        .size(px(28.))
+                        .when(active, raised)
+                        .when(!active, |s| s.hover(|s| s.bg(rgba(HOVER))))
+                        .child(icon_svg(icon, 16., if active { TEXT } else { SUBTLE })),
+                );
+            }
+            tray = tray.child(shapes);
+        } else if !self.styling_text() {
+            tray = tray.child(
                 div()
                     .px(px(8.))
                     .py(px(3.))
@@ -574,6 +598,7 @@ impl EditorView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label),
             );
+        }
         let kind = selected.map(|s| &s.kind);
         let mut items: Vec<AnyElement> = Vec::new();
         let colored = match kind {
@@ -581,21 +606,29 @@ impl EditorView {
             Some(_) => true,
             None => matches!(
                 self.tool,
-                Tool::Pen | Tool::Arrow | Tool::Rectangle | Tool::Text | Tool::Highlight | Tool::Step
+                Tool::Pen | Tool::Arrow | Tool::Shapes | Tool::Text | Tool::Highlight | Tool::Step
             ),
         };
-        let sized = match kind {
-            Some(Kind::Pen(_) | Kind::Arrow(..) | Kind::Rectangle(_) | Kind::Text(..) | Kind::Step(..)) => true,
-            Some(_) => false,
-            None => matches!(self.tool, Tool::Pen | Tool::Arrow | Tool::Rectangle | Tool::Text | Tool::Step),
-        };
+        let sized = colored && !kind.map_or(self.tool == Tool::Highlight, |k| matches!(k, Kind::Highlight(_)));
         let redact = match kind {
             Some(Kind::Redact(_, style, _, outside)) => Some((*style, *outside)),
             Some(_) => None,
             None => (self.tool == Tool::Redact).then_some((self.redact, self.outside)),
         };
         if colored {
-            items.push(quiet("Color").into_any_element());
+            let closed = kind.map_or(
+                self.tool == Tool::Shapes && self.shape_tool != ShapeTool::Line,
+                |k| matches!(k, Kind::Rectangle(..) | Kind::Circle(..)),
+            );
+            if closed || self.styling_text() {
+                let (ink, fill) = if closed { ("Stroke", "Fill") } else { ("Text", "Background") };
+                items.push(div().flex()
+                    .child(self.text_button(Control::Segment(0), Action::EditFill(false), ink, None, !self.editing_fill, cx))
+                    .child(self.text_button(Control::Segment(1), Action::EditFill(true), fill, None, self.editing_fill, cx))
+                    .into_any_element());
+            } else {
+                items.push(quiet("Color").into_any_element());
+            }
             items.push(self.swatches(cx).into_any_element());
         }
         if sized {

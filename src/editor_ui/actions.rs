@@ -6,6 +6,7 @@ use crate::settings::OcrEngine;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
     Tool(Tool),
+    Shape(ShapeTool),
     Paste,
     /// Recognize the text in the image (OCR) and copy it.
     CopyText,
@@ -33,6 +34,8 @@ pub(super) enum Action {
     Flip,
     Reset,
     Color(u32),
+    EditFill(bool),
+    ClearFill,
     Picker,
     /// Copies `#RRGGBB` for the given color to the clipboard.
     CopyColor(u32),
@@ -60,8 +63,18 @@ impl EditorView {
         if !matches!(action, Action::FormatMenu | Action::SetFormat(_) | Action::Quality(_)) {
             self.format_menu = false;
         }
+        // The picker belongs to the selected annotation, never the tool revealed by deleting it.
+        if self.selected.is_some() && matches!(action, Action::Delete | Action::Undo | Action::Redo) {
+            self.picker = None;
+            self.editing_fill = false;
+        }
         match action {
             Action::Tool(tool) => return self.set_tool(tool, window, cx),
+            Action::Shape(shape) => {
+                self.shape_tool = shape;
+                self.selected = None;
+                return self.set_tool(Tool::Shapes, window, cx);
+            }
             // An image on the clipboard becomes a layer; anything else does nothing.
             Action::Paste => {
                 if let Some(image) = (self.hooks.paste)(cx) {
@@ -99,14 +112,29 @@ impl EditorView {
                     },
                     _ => unreachable!(),
                 };
-                if (self.hooks.output)(image, output, window, cx) {
-                    match output {
-                        Output::Copy => self.confirm("Copied", cx),
-                        Output::Save { ask: false, .. } => self.confirm("Saved", cx),
-                        Output::Save { ask: true, .. } => {}
+                // Edits can continue while a file dialog is open. Remember exactly what was rendered.
+                let snapshot = matches!(output, Output::Save { .. }).then(|| self.model.doc().clone());
+                let exported = (self.hooks.output)(image, output, window, cx);
+                let request = self.copy_request;
+                cx.spawn(async move |this, cx| {
+                    if exported.await {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(snapshot) = snapshot {
+                                this.model.mark_saved(snapshot);
+                                if this.discard_choice.is_some() && !this.model.has_unsaved_edits() {
+                                    this.discard_choice = None;
+                                    cx.notify();
+                                }
+                            }
+                            match output {
+                                Output::Copy if this.copy_request == request => this.confirm("Copied", cx),
+                                Output::Save { ask: false, .. } => this.confirm("Saved", cx),
+                                _ => {}
+                            }
+                            this.exported(cx);
+                        });
                     }
-                    self.exported(cx);
-                }
+                }).detach();
             }
             Action::CopyText => {
                 if self.ocr_status.is_some() { return; }
@@ -234,6 +262,17 @@ impl EditorView {
                     }
                 }
                 self.model.commit();
+            }
+            Action::EditFill(fill) => {
+                self.editing_fill = fill;
+                self.picker = None;
+                self.refocus_typing(window);
+                cx.notify();
+                return;
+            }
+            Action::ClearFill => {
+                self.picker = None;
+                self.set_fill(None, true);
             }
             Action::Color(color) => {
                 self.picker = None;
@@ -386,7 +425,18 @@ impl EditorView {
         self.hex_select_all = false;
     }
 
+    pub(super) fn current_fill(&self) -> Option<u32> {
+        match self.selected_shape().map(|shape| &shape.kind) {
+            Some(Kind::Rectangle(_, fill) | Kind::Circle(_, fill) | Kind::Text(_, _, fill)) => *fill,
+            None if self.tool == Tool::Text => self.text_background,
+            _ => self.fill,
+        }
+    }
+
     pub(super) fn current_color(&self) -> u32 {
+        if self.editing_fill && let Some(fill) = self.current_fill() {
+            return fill;
+        }
         if self.tool == Tool::Frame {
             return match self.model.doc().frame.background {
                 Background::Gradient(colors, _) => colors[self.gradient_stop],
@@ -401,12 +451,36 @@ impl EditorView {
         }
     }
 
+    pub(super) fn answer_discard(&mut self, choice: DiscardChoice, window: &mut Window, cx: &mut Context<Self>) {
+        match choice {
+            DiscardChoice::Cancel => {
+                self.discard_choice = None;
+                cx.notify();
+            }
+            DiscardChoice::Discard => self.close(window),
+        }
+    }
+
     pub(super) fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.input();
         let stroke = &event.keystroke;
         let key = stroke.key.as_str();
         let (ctrl, shift) = (stroke.modifiers.control || stroke.modifiers.platform, stroke.modifiers.shift);
 
+        if let Some(choice) = self.discard_choice {
+            cx.stop_propagation();
+            match key {
+                "escape" => return self.answer_discard(DiscardChoice::Cancel, window, cx),
+                "enter" | "space" => return self.answer_discard(choice, window, cx),
+                "tab" | "left" | "right" => self.discard_choice = Some(match choice {
+                    DiscardChoice::Cancel => DiscardChoice::Discard,
+                    DiscardChoice::Discard => DiscardChoice::Cancel,
+                }),
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
         if let Some(prompt) = &mut self.ocr_prompt {
             let choice = prompt.choice;
             match key {
@@ -533,6 +607,11 @@ impl EditorView {
                 self.model.cancel();
             } else if self.selected.is_some() {
                 self.selected = None;
+            } else if self.model.has_unsaved_edits() && crate::settings::load().confirm_discard {
+                self.discard_choice = Some(DiscardChoice::Cancel);
+                self.focus.focus(window);
+                cx.notify();
+                return;
             } else {
                 self.close(window);
                 return;
