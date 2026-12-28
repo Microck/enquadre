@@ -11,7 +11,6 @@ use x11rb::{
     protocol::{
         Event,
         render::{Color, ConnectionExt as _, CreatePictureAux, PictOp, Transform},
-        xinput::{self, ConnectionExt as _},
         xkb::{self, ConnectionExt as _},
         xproto::*,
     },
@@ -108,25 +107,21 @@ fn grab_keyboard(c: &RustConnection, root: Window) -> Result<(), Error> {
     let grab = || c.grab_keyboard(false, root, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
     let mut status = grab()?.reply()?.status;
     if status == GrabStatus::ALREADY_GRABBED {
-        // The tray or window manager can hold a passive grab until the shortcut
-        // comes up. XI 2.1 delivers releases even while another client owns input.
-        let version = c.xinput_xi_query_version(2, 1)?.reply()?;
-        if (version.major_version, version.minor_version) >= (2, 1) {
-            let deviceid = xinput::Device::ALL_MASTER.into();
-            let releases = xinput::EventMask { deviceid, mask: vec![xinput::XIEventMask::RAW_KEY_RELEASE] };
-            c.xinput_xi_select_events(root, &[releases])?.check()?;
-            loop {
-                let keys = c.query_keymap()?.reply()?.keys;
-                status = grab()?.reply()?.status;
-                if status != GrabStatus::ALREADY_GRABBED || keys == [0; 32] {
-                    break;
-                }
-                if let Event::Error(error) = c.wait_for_event()? {
-                    return Err(format!("X11 keyboard grab: {error:?}").into());
-                }
+        // Releasing a shortcut grab sends focus events to the focused window.
+        // Subscribe before retrying so we can't miss the release.
+        let focus = c.get_input_focus()?.reply()?.focus;
+        let target = if focus == NONE || focus == u32::from(InputFocus::POINTER_ROOT) { root } else { focus };
+        c.change_window_attributes(target, &ChangeWindowAttributesAux::new().event_mask(EventMask::FOCUS_CHANGE))?.check()?;
+        let keys = c.query_keymap()?.reply()?.keys;
+        status = grab()?.reply()?.status;
+        if status == GrabStatus::ALREADY_GRABBED && keys != [0; 32] && c.get_input_focus()?.reply()?.focus == focus {
+            match c.wait_for_event()? {
+                Event::FocusIn(e) | Event::FocusOut(e) if e.mode == NotifyMode::UNGRAB => status = grab()?.reply()?.status,
+                Event::Error(error) => return Err(format!("X11 keyboard grab: {error:?}").into()),
+                _ => {}
             }
-            c.xinput_xi_select_events(root, &[xinput::EventMask { deviceid, mask: vec![] }])?;
         }
+        c.change_window_attributes(target, &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT))?.ignore_error();
     }
     if status != GrabStatus::SUCCESS {
         return Err(format!("could not grab X11 keyboard ({status:?})").into());
