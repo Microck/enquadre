@@ -3,7 +3,7 @@
 ### Unreleased
 
 - Press G on the capture screen to show or hide crosshair guides. They follow the pointer while you frame a region.
-- On X11, you can now capture an open Chrome dropdown with your screenshot shortcut.
+- On X11, screenshots can now include open menus and dropdowns.
 - On X11, selecting and copying a capture no longer rearranges tiled windows while the editor is prepared.
 - Text annotations keep the same letter size and baseline when a line includes emoji, Chinese, Japanese, or Korean characters.
 - On Linux, 😀, ❤️ and other emoji in text annotations keep their colors when Noto Color Emoji is installed.
