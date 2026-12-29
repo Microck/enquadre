@@ -975,6 +975,7 @@ impl Render for SettingsView {
             })
             .when_some(crate::pii::package(), |view, package| {
                 let installed = package.installed();
+                let has_files = package.has_files();
                 let mut pii = div().flex().flex_col().gap(px(4.)).child(
                     Self::row("Auto-redact").child(self.segments(
                         s.pii_mode,
@@ -990,28 +991,39 @@ impl Render for SettingsView {
                         cx,
                     )),
                 );
-                if s.pii_mode == Some(PiiMode::Model) || installed || matches!(self.pii_status, PiiStatus::Downloading | PiiStatus::Removed | PiiStatus::Error(_)) {
-                    enum PiiAction { Download(&'static str), Remove }
-                    let status: Option<(SharedString, u32, Option<PiiAction>)> = match &self.pii_status {
-                        PiiStatus::Downloading => Some(("Downloading PII model...".into(), SUBTLE, None)),
+                if s.pii_mode == Some(PiiMode::Model)
+                    || installed
+                    || has_files
+                    || matches!(self.pii_status, PiiStatus::Downloading | PiiStatus::Removed | PiiStatus::Error(_))
+                {
+                    let status: Option<(SharedString, u32, Option<&'static str>, bool)> = match &self.pii_status {
+                        PiiStatus::Downloading => Some(("Downloading PII model...".into(), SUBTLE, None, false)),
                         PiiStatus::Error(error) if !installed => {
-                            Some((error.clone().into(), 0xff8a8a, Some(PiiAction::Download("Retry"))))
+                            Some((error.clone().into(), 0xff8a8a, Some("Retry"), has_files))
                         }
-                        PiiStatus::Error(error) => Some((error.clone().into(), 0xff8a8a, Some(PiiAction::Remove))),
+                        PiiStatus::Error(error) => Some((error.clone().into(), 0xff8a8a, None, true)),
                         _ if installed => Some((
                             format!("PII model ready ({:.1} MB).", package.download_size_mb()).into(),
                             SUBTLE,
-                            Some(PiiAction::Remove),
+                            None,
+                            true,
                         )),
-                        PiiStatus::Removed => Some(("PII model removed.".into(), SUBTLE, Some(PiiAction::Download("Download")))),
+                        _ if has_files => Some((
+                            "PII model files partially installed.".into(),
+                            SUBTLE,
+                            Some("Download"),
+                            true,
+                        )),
+                        PiiStatus::Removed => Some(("PII model removed.".into(), SUBTLE, Some("Download"), false)),
                         _ if s.pii_mode == Some(PiiMode::Model) => Some((
                             format!("Downloads {:.1} MB on first use.", package.download_size_mb()).into(),
                             QUIET,
-                            Some(PiiAction::Download("Download")),
+                            Some("Download"),
+                            false,
                         )),
                         _ => None,
                     };
-                    if let Some((text, color, action)) = status {
+                    if let Some((text, color, download_label, can_remove)) = status {
                         pii = pii.child(
                             div()
                                 .flex()
@@ -1020,22 +1032,31 @@ impl Render for SettingsView {
                                 .gap(px(12.))
                                 .px(px(10.))
                                 .child(div().min_w_0().flex_1().text_size(px(12.)).text_color(rgb(color)).child(text))
-                                .when_some(action, |row, kind| match kind {
-                                    PiiAction::Download(label) => row.child(
-                                        Self::small_button("download-pii")
+                                .when(download_label.is_some() || can_remove, |row| {
+                                    row.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
                                             .flex_none()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(label)
-                                            .on_click(cx.listener(|this, _, _, cx| this.download_pii(cx))),
-                                    ),
-                                    PiiAction::Remove => row.child(
-                                        Self::small_button("remove-pii")
-                                            .flex_none()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(SUBTLE))
-                                            .child("Remove")
-                                            .on_click(cx.listener(|this, _, _, cx| this.remove_pii(cx))),
-                                    ),
+                                            .when_some(download_label, |actions, label| {
+                                                actions.child(
+                                                    Self::small_button("download-pii")
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .child(label)
+                                                        .on_click(cx.listener(|this, _, _, cx| this.download_pii(cx))),
+                                                )
+                                            })
+                                            .when(can_remove, |actions| {
+                                                actions.child(
+                                                    Self::small_button("remove-pii")
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rgb(SUBTLE))
+                                                        .child("Remove")
+                                                        .on_click(cx.listener(|this, _, _, cx| this.remove_pii(cx))),
+                                                )
+                                            }),
+                                    )
                                 }),
                         );
                     }

@@ -202,6 +202,10 @@ impl Package {
         model_installed() && find_local_helper(Some(&self.helper_folder())).is_some()
     }
 
+    pub fn has_files(&self) -> bool {
+        model_folder().exists() || self.helper_folder().exists()
+    }
+
     /// Downloads and verifies the model pack and, if not already bundled beside Enquadre,
     /// the signed `enquadre-pii` helper binary.
     pub fn install(&self, cancel: Option<&AtomicBool>) -> Result<(), String> {

@@ -310,34 +310,78 @@ fn detect_qr_boxes(rgba: &RgbaImage) -> Vec<[f32; 4]> {
     let (wf, hf) = (w as f32, h as f32);
     let mut boxes = Vec::with_capacity(results.len());
     for res in results {
-        let pts = res.getPoints();
-        if pts.len() < 3 {
-            continue;
-        }
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        for p in pts {
-            min_x = min_x.min(p.x);
-            min_y = min_y.min(p.y);
-            max_x = max_x.max(p.x);
-            max_y = max_y.max(p.y);
-        }
-        // ZXing result points sit at finder-pattern centers (3.5 modules inside the outer edge).
-        // For Version 1 (21 modules), finder center span is 14 modules -> 3.5/14 = 0.25 margin.
-        // Expand by 0.28 of the finder span so even Version 1 outer finder borders are fully covered.
-        let span = (max_x - min_x).max(max_y - min_y).max(12.);
-        let margin = (span * 0.28).max(6.);
-        let x0 = (min_x - margin).clamp(0., wf);
-        let y0 = (min_y - margin).clamp(0., hf);
-        let x1 = (max_x + margin).clamp(0., wf);
-        let y1 = (max_y + margin).clamp(0., hf);
-        if x1 > x0 && y1 > y0 {
-            boxes.push([x0, y0, x1, y1]);
+        if let Some(bbox) = qr_bounds_from_points(res.getPoints(), wf, hf) {
+            boxes.push(bbox);
         }
     }
     boxes
+}
+
+/// Computes an image-space bounding box covering a QR code at any rotation, including the
+/// reconstructed 4th corner for Version-1 codes (which report only 3 finder-pattern centers).
+fn qr_bounds_from_points(pts: &[rxing::Point], wf: f32, hf: f32) -> Option<[f32; 4]> {
+    if pts.len() < 3 {
+        return None;
+    }
+    let corners = [(pts[0].x, pts[0].y), (pts[1].x, pts[1].y), (pts[2].x, pts[2].y)];
+    let mut best_origin = 1usize;
+    let mut best_abs_cos = f32::INFINITY;
+    for i in 0..3 {
+        let o = corners[i];
+        let a = corners[(i + 1) % 3];
+        let b = corners[(i + 2) % 3];
+        let ux = a.0 - o.0;
+        let uy = a.1 - o.1;
+        let vx = b.0 - o.0;
+        let vy = b.1 - o.1;
+        let denom = (ux * ux + uy * uy).sqrt() * (vx * vx + vy * vy).sqrt();
+        if denom > 1e-3 {
+            let abs_cos = ((ux * vx + uy * vy) / denom).abs();
+            if abs_cos < best_abs_cos {
+                best_abs_cos = abs_cos;
+                best_origin = i;
+            }
+        }
+    }
+    let o = corners[best_origin];
+    let a = corners[(best_origin + 1) % 3];
+    let b = corners[(best_origin + 2) % 3];
+    let u = (a.0 - o.0, a.1 - o.1);
+    let v = (b.0 - o.0, b.1 - o.1);
+    // Finder centers sit 3.5 modules inside the outer border; for Version 1 (21 modules),
+    // the center-to-center side length is 14 modules (3.5/14 = 0.25). Expanding 0.28 along
+    // both reconstructed axes covers all four outer corners at arbitrary rotations.
+    const AXIS_EXT: f32 = 0.28;
+    let ue = (u.0 * AXIS_EXT, u.1 * AXIS_EXT);
+    let ve = (v.0 * AXIS_EXT, v.1 * AXIS_EXT);
+    let poly = [
+        (o.0 - ue.0 - ve.0, o.1 - ue.1 - ve.1),
+        (o.0 + u.0 + ue.0 - ve.0, o.1 + u.1 + ue.1 - ve.1),
+        (o.0 + v.0 - ue.0 + ve.0, o.1 + v.1 - ue.1 + ve.1),
+        (o.0 + u.0 + v.0 + ue.0 + ve.0, o.1 + u.1 + v.1 + ue.1 + ve.1),
+    ];
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for (x, y) in poly {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    for p in pts {
+        min_x = min_x.min(p.x);
+        min_y = min_y.min(p.y);
+        max_x = max_x.max(p.x);
+        max_y = max_y.max(p.y);
+    }
+    let pad = 3.0;
+    let x0 = (min_x - pad).clamp(0., wf);
+    let y0 = (min_y - pad).clamp(0., hf);
+    let x1 = (max_x + pad).clamp(0., wf);
+    let y1 = (max_y + pad).clamp(0., hf);
+    (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
 }
 
 /// Tokenizes `text` into content token IDs paired with exact UTF-8 byte offsets in `text`.
@@ -476,7 +520,17 @@ fn align_pieces_within_slice(
                 }
             }
         }
+        let has_later_real_piece = pieces
+            .iter()
+            .skip(idx + 1)
+            .any(|(n_special, n_piece)| !*n_special && !n_piece.is_empty());
         let e = synced_end.unwrap_or_else(|| {
+            if !has_later_real_piece {
+                let tail_end = slice.trim_end().len();
+                if tail_end > cursor {
+                    return tail_end;
+                }
+            }
             slice[cursor..]
                 .chars()
                 .next()
@@ -825,5 +879,27 @@ mod tests {
             hits.iter().any(|(l, v)| *l == "USERNAME" && *v == "@marcos_dev"),
             "exact handle drifted or missing: {hits:?}"
         );
+
+        // Trailing fused <unk> characters at the end of a word must map to the full byte range.
+        let tok = tokenizers::from_file(dir.join("tokenizer.json")).expect("load tokenizer");
+        let fused = "user€€€";
+        let (_ids, offsets) = tokenize_with_offsets(&tok, fused).expect("tokenize fused unk");
+        let last_end = offsets.iter().map(|&(_, e)| e).max().unwrap_or(0);
+        assert_eq!(last_end, fused.len(), "trailing fused <unk> truncated: {offsets:?}");
+    }
+
+    #[test]
+    fn rotated_version1_qr_bounds_cover_reconstructed_fourth_corner() {
+        // 45-degree rotated Version-1 QR code: 3 finder centers with inferred 4th at (100, 240).
+        let pts = [
+            rxing::Point::new(30., 170.),
+            rxing::Point::new(100., 100.),
+            rxing::Point::new(170., 170.),
+        ];
+        let b = qr_bounds_from_points(&pts, 400., 400.).expect("valid bounds");
+        assert!(b[0] <= 10., "left edge too tight: {b:?}");
+        assert!(b[1] <= 60., "top edge too tight: {b:?}");
+        assert!(b[2] >= 190., "right edge too tight: {b:?}");
+        assert!(b[3] >= 275., "reconstructed bottom corner uncovered: {b:?}");
     }
 }

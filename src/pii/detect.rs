@@ -144,10 +144,32 @@ fn resolve_deterministic_overlaps(mut spans: Vec<PiiSpan>) -> Vec<PiiSpan> {
     });
     let mut kept: Vec<PiiSpan> = Vec::with_capacity(spans.len());
     for span in spans {
-        if kept.iter().any(|k| span.start < k.end && k.start < span.end) {
-            continue;
+        // Subtract already-covered higher-priority sub-ranges instead of discarding the entire
+        // lower-priority span so surrounding characters (for example an email wrapping an embedded
+        // token) stay redacted.
+        let mut uncovered = vec![(span.start, span.end)];
+        for k in &kept {
+            let mut next = Vec::with_capacity(uncovered.len());
+            for (s, e) in uncovered {
+                if e <= k.start || s >= k.end {
+                    next.push((s, e));
+                } else {
+                    if s < k.start {
+                        next.push((s, k.start));
+                    }
+                    if e > k.end {
+                        next.push((k.end, e));
+                    }
+                }
+            }
+            uncovered = next;
+            if uncovered.is_empty() {
+                break;
+            }
         }
-        kept.push(span);
+        for (s, e) in uncovered {
+            kept.push(PiiSpan { start: s, end: e, ..span });
+        }
     }
     kept.sort_by_key(|s| s.start);
     kept
@@ -1507,7 +1529,7 @@ pub fn scan_ocr_2d(ocr: &OcrResult) -> Vec<PiiBox> {
             let mut digits = String::new();
             let mut acc_box = row[start].bbox;
             let mut end = start;
-            let mut matched = false;
+            let mut best: Option<(usize, OcrBox)> = None;
             while end < row.len() && is_card_chunk(&row[end].text) {
                 if end > start {
                     let prev = row[end - 1].bbox;
@@ -1522,22 +1544,25 @@ pub fn scan_ocr_2d(ocr: &OcrResult) -> Vec<PiiBox> {
                         digits.push(ch);
                     }
                 }
-                acc_box = acc_box.union(row[end].bbox);
-                if (13..=19).contains(&digits.len()) && iin_valid(&digits) && luhn_valid(&digits) {
-                    out.push(PiiBox {
-                        bbox: acc_box,
-                        category: PiiCategory::Card,
-                    });
-                    start = end + 1;
-                    matched = true;
+                if digits.len() > 19 {
                     break;
                 }
-                if digits.len() >= 19 {
+                acc_box = acc_box.union(row[end].bbox);
+                if (13..=19).contains(&digits.len()) && iin_valid(&digits) && luhn_valid(&digits) {
+                    best = Some((end, acc_box));
+                }
+                if digits.len() == 19 {
                     break;
                 }
                 end += 1;
             }
-            if !matched {
+            if let Some((best_end, bbox)) = best {
+                out.push(PiiBox {
+                    bbox,
+                    category: PiiCategory::Card,
+                });
+                start = best_end + 1;
+            } else {
                 start += 1;
             }
         }
@@ -1601,7 +1626,8 @@ fn is_card_chunk(text: &str) -> bool {
     (3..=19).contains(&digits)
 }
 
-/// Merges overlapping or nearly touching boxes so entities never produce double-stacked shapes.
+/// Merges overlapping or nearly touching boxes to a fixed point so bridging boxes never leave
+/// overlapping redaction shapes behind.
 pub fn merge_boxes(mut boxes: Vec<PiiBox>) -> Vec<PiiBox> {
     boxes.retain(|b| b.bbox.is_valid());
     boxes.sort_by(|a, b| {
@@ -1611,22 +1637,25 @@ pub fn merge_boxes(mut boxes: Vec<PiiBox>) -> Vec<PiiBox> {
             .then_with(|| a.bbox.x0.total_cmp(&b.bbox.x0))
     });
     let mut merged: Vec<PiiBox> = Vec::with_capacity(boxes.len());
-    for item in boxes {
-        let mut combined = false;
-        for existing in &mut merged {
-            if boxes_overlap_meaningfully(existing.bbox, item.bbox) {
-                existing.bbox = existing.bbox.union(item.bbox);
-                if item.category.priority() < existing.category.priority() {
-                    existing.category = item.category;
-                }
-                combined = true;
-                break;
+    for mut cur in boxes {
+        while let Some(idx) = merged
+            .iter()
+            .position(|existing| boxes_overlap_meaningfully(existing.bbox, cur.bbox))
+        {
+            let other = merged.swap_remove(idx);
+            cur.bbox = cur.bbox.union(other.bbox);
+            if other.category.priority() < cur.category.priority() {
+                cur.category = other.category;
             }
         }
-        if !combined {
-            merged.push(item);
-        }
+        merged.push(cur);
     }
+    merged.sort_by(|a, b| {
+        a.bbox
+            .y0
+            .total_cmp(&b.bbox.y0)
+            .then_with(|| a.bbox.x0.total_cmp(&b.bbox.x0))
+    });
     merged
 }
 
@@ -1861,5 +1890,60 @@ mod tests {
         let fused = merge_hybrid(text, Vec::new(), ner);
         let kept: Vec<&str> = fused.iter().map(|s| &text[s.start..s.end]).collect();
         assert_eq!(kept, vec!["@marcos_dev", "john_doe"]);
+    }
+
+    #[test]
+    fn deterministic_overlap_preserves_surrounding_email_around_embedded_secret() {
+        let text = "user+ghp_123456789012345678901234567890123456@example.com";
+        let spans = scan_deterministic(text);
+        let mut covered = vec![false; text.len()];
+        for s in &spans {
+            for b in &mut covered[s.start..s.end] {
+                *b = true;
+            }
+        }
+        assert!(covered.into_iter().all(|c| c), "uncovered bytes in {spans:?}");
+    }
+
+    #[test]
+    fn ocr_2d_prefers_longest_19_digit_luhn_card_over_16_digit_prefix() {
+        let word = |text: &str, x0: f32, x1: f32| OcrWord {
+            text: text.into(),
+            bbox: OcrBox { x0, y0: 20., x1, y1: 38. },
+            confidence: Some(0.95),
+            chars: Vec::new(),
+        };
+        // Both 4532015112830366 (16 digits) and 4532015112830366005 (19 digits) pass Luhn.
+        let ocr = OcrResult {
+            width: 400,
+            height: 80,
+            lines: vec![OcrLine {
+                text: "4532 0151 1283 0366 005".into(),
+                bbox: OcrBox { x0: 10., y0: 20., x1: 310., y1: 38. },
+                confidence: Some(0.95),
+                words: vec![
+                    word("4532", 10., 60.),
+                    word("0151", 70., 120.),
+                    word("1283", 130., 180.),
+                    word("0366", 190., 240.),
+                    word("005", 250., 290.),
+                ],
+            }],
+        };
+        let boxes = scan_ocr_2d(&ocr);
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert_eq!(boxes[0].bbox, OcrBox { x0: 10., y0: 20., x1: 290., y1: 38. });
+    }
+
+    #[test]
+    fn merge_boxes_collapses_transitive_bridge_into_one_box() {
+        let a = PiiBox { bbox: OcrBox { x0: 0., y0: 0., x1: 40., y1: 20. }, category: PiiCategory::Email };
+        let b = PiiBox { bbox: OcrBox { x0: 100., y0: 0., x1: 140., y1: 20. }, category: PiiCategory::Person };
+        // Bridges A and B when processed via slight vertical offset.
+        let bridge = PiiBox { bbox: OcrBox { x0: 35., y0: 2., x1: 105., y1: 22. }, category: PiiCategory::Secret };
+        let merged = merge_boxes(vec![a, b, bridge]);
+        assert_eq!(merged.len(), 1, "{merged:?}");
+        assert_eq!(merged[0].bbox, OcrBox { x0: 0., y0: 0., x1: 140., y1: 22. });
+        assert_eq!(merged[0].category, PiiCategory::Secret);
     }
 }

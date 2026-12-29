@@ -199,7 +199,7 @@ impl EditorView {
                 }).detach();
             }
             Action::AutoPii => {
-                if self.pii_status.is_some() {
+                if self.pii_status.is_some() || !matches!(self.drag, Drag::None) {
                     return;
                 }
                 self.finish_text(window);
@@ -219,7 +219,7 @@ impl EditorView {
                 self.focus.focus(window);
             }
             Action::RunAutoPii(mode) => {
-                if self.pii_status.is_some() {
+                if self.pii_status.is_some() || !matches!(self.drag, Drag::None) {
                     return;
                 }
                 let prompt = self.pii_prompt.take();
@@ -302,7 +302,7 @@ impl EditorView {
                         }
                         this.pii_status = None;
                         this.pii_cancel = None;
-                        if this.model.doc() != &doc_snapshot {
+                        if !matches!(this.drag, Drag::None) || this.model.doc() != &doc_snapshot {
                             cx.notify();
                             return;
                         }
