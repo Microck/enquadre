@@ -133,6 +133,17 @@ impl Package {
         self.folder().is_dir()
     }
 
+    /// Path to the installed PP-OCRv6 model folder (`small/det.onnx`, `small/rec.onnx`,
+    /// `dict.txt`) when present, so `enquadre-pii` can extract character boxes without a
+    /// duplicate OCR download.
+    pub fn models_dir(&self) -> Option<PathBuf> {
+        let folder = self.folder();
+        (folder.join("small/det.onnx").is_file()
+            && folder.join("small/rec.onnx").is_file()
+            && folder.join("dict.txt").is_file())
+            .then_some(folder)
+    }
+
     fn folder(&self) -> PathBuf {
         crate::settings::file().with_file_name(self.stem())
     }

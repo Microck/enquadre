@@ -24,7 +24,7 @@ Text, Shapes, Arrow, and Pen share a foreground color and size. The last color s
 - **Text** has separate **Text** and **Background** colors. Choose **No background** for transparent text boxes.
 - **Shapes** (the square icon) draws rectangles, circles, and straight lines. Choose a shape below the dock, then drag. Hold **Shift** while drawing a rectangle to make a square.
 - Rectangles and circles start with an outline. Choose **Stroke** or **Fill**, then pick a color. Choose **No fill** to leave the inside transparent.
-- **Redact** covers an area with pixels, blur, or black. Use black to hide content completely. Pixels and blur can leave content readable.
+- **Redact** covers an area with pixels, blur, or black, and includes **Auto PII** to detect and cover sensitive text automatically. Use black to hide content completely. Pixels and blur can leave content readable.
 - **Crop** has Free, 1:1, 4:3, 16:9 and 9:16 presets.
 - **Frame** adds a background, padding, rounded corners, and a shadow. The background is one of ten presets, a custom color, or none. **Copy** and **Save** include the frame.
 - **Spotlight** dims everything outside a box.
@@ -41,6 +41,17 @@ The first time you use **Copy text**, choose your system engine or **Download Pa
 
 PaddleOCR runs offline after installation. The optional download is available on x64 Windows and on x64 or Arm64 macOS and Linux with glibc. On Windows, the worker requires the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). Flatpak and other unsupported installations use the system engine. Windows uses Windows.Media.Ocr, macOS uses Vision, and Linux uses Tesseract (installed separately).
 
+## Auto-redact PII
+
+**Auto PII** in the Redact bar (or **Ctrl+Shift+R**) scans the capture locally and covers detected sensitive data with solid black boxes. Every box stays editable afterward, and one **Ctrl+Z** undoes the entire batch.
+
+The first time you run **Auto PII**, choose **Use basic scan** or **Download PII model (9.7 MB)**:
+
+- **Basic scan** works immediately with no download. It detects emails, phone numbers, payment cards, IBANs, IP addresses, API keys, and bearer tokens from recognized text.
+- **PII model** downloads the local `newmean-ai/pii-small` model and helper once, then runs offline. It adds detection for person names, street addresses, account handles, and QR codes.
+
+Change your default mode, download the model, or remove it anytime under **Settings → Auto-redact**. Flatpak builds use basic scan only.
+
 ## Shortcuts
 
 | Shortcut | Action |
@@ -53,6 +64,7 @@ PaddleOCR runs offline after installation. The optional download is available on
 | Ctrl+S | Save the image in the chosen format |
 | Ctrl+Shift+S | Save as (always opens the save dialog) |
 | Ctrl+Shift+C | Copy the text in the image |
+| Ctrl+Shift+R | Auto-redact PII in the image |
 | Ctrl+V | Paste an image as a drawing |
 | Delete | Delete the selection |
 | Ctrl+D | Duplicate the selection |

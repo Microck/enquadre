@@ -10,7 +10,7 @@ use crate::ui::{
     ACCENT, BG, CaptureShortcut, EDGE, FOCUS, HOVER, MONO_FONT, PRESSED, QUIET, RAISED, SUBTLE, TEXT, UI_FONT,
     icon_svg, switch,
 };
-use crate::settings::{self, OcrEngine, Quick, Settings, Trigger};
+use crate::settings::{self, OcrEngine, PiiMode, Quick, Settings, Trigger};
 use crate::shortcuts::{accelerator, hotkey_label, quick_accelerator, shortcut_conflict};
 use gpui::prelude::*;
 use gpui::{
@@ -26,8 +26,8 @@ const GUTTER: f32 = 24.;
 const PAD: f32 = 14.;
 const WIDTH: f32 = 2. * COLUMN + GUTTER + 2. * PAD;
 // Fits both columns, including two Own quick-shortcut fields on the left and Capture sounds,
-// Notifications (or Dock icon on macOS), and the PaddleOCR status row on the right.
-const HEIGHT: f32 = 660.;
+// Notifications (or Dock icon on macOS), Text recognition, and Auto-redact on the right.
+const HEIGHT: f32 = 736.;
 
 enum UpdateStatus {
     Idle,
@@ -45,6 +45,14 @@ enum PaddleStatus {
     Idle,
     Downloading,
     Installed,
+    Error(String),
+}
+
+enum PiiStatus {
+    Idle,
+    Downloading,
+    Installed,
+    Removed,
     Error(String),
 }
 
@@ -77,6 +85,7 @@ struct SettingsView {
     install: crate::update::InstallMethod,
     update_status: UpdateStatus,
     paddle_status: PaddleStatus,
+    pii_status: PiiStatus,
 }
 
 impl SettingsView {
@@ -419,6 +428,13 @@ impl SettingsView {
         self.change(|s| s.ocr_engine = Some(engine), cx);
     }
 
+    fn select_pii(&mut self, mode: PiiMode, cx: &mut Context<Self>) {
+        if !matches!(self.pii_status, PiiStatus::Downloading) {
+            self.pii_status = PiiStatus::Idle;
+        }
+        self.change(|s| s.pii_mode = Some(mode), cx);
+    }
+
     fn run_background<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -459,6 +475,41 @@ impl SettingsView {
             },
             cx,
         );
+    }
+
+    fn download_pii(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.pii_status, PiiStatus::Downloading) {
+            return;
+        }
+        let Some(package) = crate::pii::package() else {
+            return;
+        };
+        self.pii_status = PiiStatus::Downloading;
+        cx.notify();
+        self.run_background(
+            move || package.install(None),
+            |this, result| {
+                this.pii_status = match result {
+                    Ok(()) => PiiStatus::Installed,
+                    Err(error) => PiiStatus::Error(error),
+                };
+            },
+            cx,
+        );
+    }
+
+    fn remove_pii(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.pii_status, PiiStatus::Downloading) {
+            return;
+        }
+        let Some(package) = crate::pii::package() else {
+            return;
+        };
+        self.pii_status = match package.remove() {
+            Ok(()) => PiiStatus::Removed,
+            Err(error) => PiiStatus::Error(error),
+        };
+        cx.notify();
     }
 
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
@@ -922,6 +973,75 @@ impl Render for SettingsView {
                 }
                 view.child(ocr)
             })
+            .when_some(crate::pii::package(), |view, package| {
+                let installed = package.installed();
+                let mut pii = div().flex().flex_col().gap(px(4.)).child(
+                    Self::row("Auto-redact").child(self.segments(
+                        s.pii_mode,
+                        [
+                            ("pii-basic", "Basic", Some(PiiMode::Basic)),
+                            ("pii-model", "PII model", Some(PiiMode::Model)),
+                        ],
+                        |this, mode, _, cx| {
+                            if let Some(mode) = mode {
+                                this.select_pii(mode, cx);
+                            }
+                        },
+                        cx,
+                    )),
+                );
+                if s.pii_mode == Some(PiiMode::Model) || installed || matches!(self.pii_status, PiiStatus::Downloading | PiiStatus::Removed | PiiStatus::Error(_)) {
+                    enum PiiAction { Download(&'static str), Remove }
+                    let status: Option<(SharedString, u32, Option<PiiAction>)> = match &self.pii_status {
+                        PiiStatus::Downloading => Some(("Downloading PII model...".into(), SUBTLE, None)),
+                        PiiStatus::Error(error) if !installed => {
+                            Some((error.clone().into(), 0xff8a8a, Some(PiiAction::Download("Retry"))))
+                        }
+                        PiiStatus::Error(error) => Some((error.clone().into(), 0xff8a8a, Some(PiiAction::Remove))),
+                        _ if installed => Some((
+                            format!("PII model ready ({:.1} MB).", package.download_size_mb()).into(),
+                            SUBTLE,
+                            Some(PiiAction::Remove),
+                        )),
+                        PiiStatus::Removed => Some(("PII model removed.".into(), SUBTLE, Some(PiiAction::Download("Download")))),
+                        _ if s.pii_mode == Some(PiiMode::Model) => Some((
+                            format!("Downloads {:.1} MB on first use.", package.download_size_mb()).into(),
+                            QUIET,
+                            Some(PiiAction::Download("Download")),
+                        )),
+                        _ => None,
+                    };
+                    if let Some((text, color, action)) = status {
+                        pii = pii.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.))
+                                .px(px(10.))
+                                .child(div().min_w_0().flex_1().text_size(px(12.)).text_color(rgb(color)).child(text))
+                                .when_some(action, |row, kind| match kind {
+                                    PiiAction::Download(label) => row.child(
+                                        Self::small_button("download-pii")
+                                            .flex_none()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(label)
+                                            .on_click(cx.listener(|this, _, _, cx| this.download_pii(cx))),
+                                    ),
+                                    PiiAction::Remove => row.child(
+                                        Self::small_button("remove-pii")
+                                            .flex_none()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(SUBTLE))
+                                            .child("Remove")
+                                            .on_click(cx.listener(|this, _, _, cx| this.remove_pii(cx))),
+                                    ),
+                                }),
+                        );
+                    }
+                }
+                view.child(pii)
+            })
             .child(updates);
 
         div()
@@ -1040,6 +1160,7 @@ pub fn run() {
                     install: crate::update::install_method(),
                     update_status: UpdateStatus::Idle,
                     paddle_status: PaddleStatus::Idle,
+                    pii_status: PiiStatus::Idle,
                 }
             })
         });

@@ -17,7 +17,7 @@ mod panels;
 
 use crate::edit::{Background, Editor, Kind, Pt, Rect, RedactStyle, Shape, pt};
 use crate::render::{self, Format, PRESETS};
-use crate::settings::OcrEngine;
+use crate::settings::{OcrEngine, PiiMode};
 use crate::ui::{ACCENT, BG, DOT, TEXT, UI_FONT};
 use actions::Action;
 use canvas::rgb_to_hsv;
@@ -34,7 +34,7 @@ use std::{
     cell::Cell,
     ops::Range,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
 };
 
@@ -150,6 +150,7 @@ pub(super) enum Control {
     SaveAs,
     PickerCopy,
     PickerSample,
+    AutoPii,
 }
 
 impl Control {
@@ -185,7 +186,8 @@ impl Control {
     const SAVE_AS: usize = Self::REPOSITORY + 1;
     const PICKER_COPY: usize = Self::SAVE_AS + 1;
     const PICKER_SAMPLE: usize = Self::PICKER_COPY + 1;
-    pub(super) const COUNT: usize = Self::PICKER_SAMPLE + 1;
+    const AUTO_PII: usize = Self::PICKER_SAMPLE + 1;
+    pub(super) const COUNT: usize = Self::AUTO_PII + 1;
 
     pub(super) fn index(self) -> usize {
         let slot = match self {
@@ -233,6 +235,7 @@ impl Control {
             Self::SaveAs => Self::SAVE_AS,
             Self::PickerCopy => Self::PICKER_COPY,
             Self::PickerSample => Self::PICKER_SAMPLE,
+            Self::AutoPii => Self::AUTO_PII,
         };
         debug_assert!(slot < Self::COUNT);
         slot
@@ -343,6 +346,12 @@ pub struct Hooks {
 
 struct OcrPrompt {
     choice: OcrEngine,
+    installed: bool,
+    error: Option<String>,
+}
+
+struct PiiPrompt {
+    choice: PiiMode,
     installed: bool,
     error: Option<String>,
 }
@@ -654,6 +663,11 @@ pub struct EditorView {
     discard_choice: Option<DiscardChoice>,
     ocr_prompt: Option<OcrPrompt>,
     ocr_status: Option<&'static str>,
+    pii_prompt: Option<PiiPrompt>,
+    pii_status: Option<&'static str>,
+    /// Independent generation and cancellation token for single-flight PII scans.
+    pii_request: usize,
+    pii_cancel: Option<Arc<AtomicBool>>,
     /// Copy shows a short confirmation ("Copied", "Copied text", "Copied #RRGGBB") briefly; the
     /// counter ignores timers from earlier copies.
     copied: Option<(usize, SharedString)>,
@@ -680,6 +694,7 @@ impl EditorView {
         let close = hooks.close.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = this.update(cx, |this, _| {
+                this.cancel_pii_scan();
                 if this.star.showing {
                     this.answer_star();
                 }
@@ -734,6 +749,10 @@ impl EditorView {
             discard_choice: None,
             ocr_prompt: None,
             ocr_status: None,
+            pii_prompt: None,
+            pii_status: None,
+            pii_request: 0,
+            pii_cancel: None,
             copied: None,
             copies: 0,
             copy_request: 0,
@@ -818,8 +837,18 @@ impl EditorView {
         let _ = crate::settings::update(|saved| saved.star_answered = true);
     }
 
+    /// Cancels any in-flight PII scan so stale boxes can never apply after edits or close.
+    pub(super) fn cancel_pii_scan(&mut self) {
+        self.pii_request = self.pii_request.wrapping_add(1);
+        if let Some(cancel) = self.pii_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.pii_status = None;
+    }
+
     /// Closes the editor window, answering the star reminder if it shows.
     fn close(&mut self, window: &mut Window) {
+        self.cancel_pii_scan();
         if self.star.showing {
             self.answer_star();
         }
@@ -925,6 +954,7 @@ impl EditorView {
     /// Adds a pasted or dropped picture as an image layer around `center` (oriented space),
     /// selected and ready to move with the Select tool.
     fn add_layer(&mut self, pixels: RgbaImage, center: Pt, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_pii_scan();
         self.finish_text(window);
         self.drag = Drag::None;
         self.selected = self.model.add_layer(pixels, center);
@@ -1251,6 +1281,7 @@ impl Render for EditorView {
         let ime_active = self.typing.is_some()
             && !self.shortcuts
             && self.ocr_prompt.is_none()
+            && self.pii_prompt.is_none()
             && !self.format_menu
             && self.sampling_return.is_none()
             && !self.hex_focus.is_focused(window);
@@ -1402,6 +1433,7 @@ impl Render for EditorView {
             .child(div().absolute().right(px(12.)).bottom(px(12.)).child(self.zoom_pill(zoom, scale, cx)))
             .when(self.star.showing, |s| s.child(div().absolute().left(px(12.)).bottom(px(12.)).child(self.star_card(cx))))
             .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, window, cx)))
+            .when_some(self.pii_prompt.as_ref(), |s, prompt| s.child(self.pii_panel(prompt, cx)))
             .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)))
             .when_some(self.discard_choice, |s, choice| s.child(self.discard_panel(choice, cx)));
         #[cfg(target_os = "linux")]
@@ -1635,6 +1667,7 @@ mod tests {
             Control::SaveAs,
             Control::PickerCopy,
             Control::PickerSample,
+            Control::AutoPii,
         ];
         all.extend((0..TOOLS.len()).map(Control::Tool));
         all.extend((0..2).map(Control::Slider));

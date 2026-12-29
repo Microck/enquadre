@@ -131,7 +131,8 @@ impl EditorView {
         // shifts; other notices (text recognition) show beside the image size instead.
         let copied = self.copied.as_ref().is_some_and(|(_, label)| label.as_ref() == "Copied");
         let notice: Option<SharedString> = self
-            .ocr_status
+            .pii_status
+            .or(self.ocr_status)
             .map(SharedString::from)
             .or_else(|| self.copied.as_ref().map(|(_, label)| label.clone()).filter(|label| label.as_ref() != "Copied"));
         let brand = div()
@@ -173,7 +174,7 @@ impl EditorView {
                         .gap_1()
                         .text_size(px(12.))
                         .text_color(rgb(SUBTLE))
-                        .when(notice.starts_with("Copied") || notice.as_ref() == "Saved", |s| {
+                        .when(notice.starts_with("Copied") || notice.starts_with("Redacted") || notice.as_ref() == "Saved", |s| {
                             s.child(icon_svg("tick.svg", 14., ACCENT))
                         })
                         .child(notice),
@@ -647,6 +648,29 @@ impl EditorView {
             if style != RedactStyle::Black {
                 items.push(divider().into_any_element());
                 items.push(self.slider(0, Probe::Strength, "Strength", cx).into_any_element());
+            }
+            if selected.is_none() {
+                let active = self.pii_prompt.is_some() || self.pii_status.is_some();
+                let label = if self.pii_status.is_some() { "Scanning…" } else { "Auto PII" };
+                items.push(divider().into_any_element());
+                items.push(
+                    self.control(
+                        Control::AutoPii,
+                        Action::AutoPii,
+                        Some(("Auto-redact PII".into(), Some("Ctrl+Shift+R".into()))),
+                        cx,
+                    )
+                    .h(px(26.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .text_color(rgb(if active { TEXT } else { SUBTLE }))
+                    .when(active, |s| s.bg(rgb(RAISED)))
+                    .when(!active, |s| s.hover(|s| s.bg(rgba(HOVER))))
+                    .child(icon_svg("scan-text.svg", 14., if active { TEXT } else { SUBTLE }))
+                    .child(label)
+                    .into_any_element(),
+                );
             }
         }
         if selected.is_some() {

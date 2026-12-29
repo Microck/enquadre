@@ -369,6 +369,51 @@ impl EditorView {
             .child(div().absolute().top(px(HEADER - 6.)).left(px(left)).child(menu))
     }
 
+    pub(super) fn pii_panel(&self, prompt: &PiiPrompt, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let mut menu = panel()
+            .id("pii-menu")
+            .flex_col().items_start().w(px(OCR_PANEL_WIDTH)).gap(px(6.)).p(px(12.))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Auto-redact PII in this capture"));
+        if let Some(error) = &prompt.error {
+            menu = menu.child(div().text_size(px(12.)).text_color(rgb(0xff8a8a)).child(error.clone()));
+        }
+        let model_label = crate::pii::package().unwrap().label(prompt.installed);
+        for (id, mode, title, hint) in [
+            (
+                "pii-basic",
+                PiiMode::Basic,
+                "Use basic scan".to_owned(),
+                "Redacts emails, phones, cards, keys, and tokens now without a download.",
+            ),
+            (
+                "pii-model",
+                PiiMode::Model,
+                model_label,
+                "Also detects names, addresses, handles, and QR codes. Works offline after download.",
+            ),
+        ] {
+            menu = menu.child(
+                div().id(id).flex().flex_col().w_full().rounded(px(8.)).p(px(8.))
+                    .when(prompt.choice == mode, |s| s.bg(rgba(HOVER)))
+                    .cursor_pointer().hover(|s| s.bg(rgba(HOVER)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.apply(Action::RunAutoPii(mode), window, cx);
+                    }))
+                    .child(title)
+                    .child(div().text_size(px(12.)).text_color(rgb(SUBTLE)).child(hint)),
+            );
+        }
+        let menu = menu.child(div().text_size(px(12.)).text_color(rgb(SUBTLE)).child("Change this later in Settings."));
+        div().id("pii-backdrop").absolute().size_full().occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pii_prompt = None;
+                cx.notify();
+            }))
+            .child(div().absolute().top(px(HEADER + 96.)).left_0().w_full().flex().justify_center().child(menu))
+    }
+
     pub(super) fn discard_panel(&self, focused: DiscardChoice, cx: &Context<Self>) -> impl IntoElement {
         let button = |label: &'static str, choice: DiscardChoice| {
             div().id(label).flex().items_center().h(px(32.)).px(px(14.)).rounded(px(8.))
@@ -400,7 +445,7 @@ impl EditorView {
                 ("Color picker", "I"),
             ]),
             ("Edit", &[
-                ("Undo / redo", "Ctrl+Z · Ctrl+Y"), ("Copy image", "Ctrl+C"), ("Copy text (OCR)", "Ctrl+Shift+C"), ("Save / Save as", "Ctrl+S · Ctrl+Shift+S"),
+                ("Undo / redo", "Ctrl+Z · Ctrl+Y"), ("Copy image", "Ctrl+C"), ("Copy text (OCR)", "Ctrl+Shift+C"), ("Auto-redact PII", "Ctrl+Shift+R"), ("Save / Save as", "Ctrl+S · Ctrl+Shift+S"),
                 ("Paste an image as a layer", "Ctrl+V"),
                 ("Delete selection", "Del"), ("Duplicate", "Ctrl+D"), ("Forward / backward", "Ctrl+] · Ctrl+["),
                 ("Nudge (Shift: 10 px)", "Arrows"), ("Rotate / flip / reset", "] · F · 0"),

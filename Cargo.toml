@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "pii"]
+default-members = ["."]
+
 [package]
 name = "enquadre"
 version = "0.1.23"
@@ -98,7 +102,7 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSColorSpace", 
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "CFData"] }
 objc2-core-graphics = { version = "0.3", features = ["CGColor", "CGColorSpace", "CGDataProvider", "CGImage", "CGWindow"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSRange", "NSString", "NSValue"] }
 objc2-vision = { version = "0.3", features = ["VNRequest", "VNRequestHandler", "VNRecognizeTextRequest", "VNObservation", "VNTypes", "objc2-core-foundation"] }
 tray-icon = "0.27"
 

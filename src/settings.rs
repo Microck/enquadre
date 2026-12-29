@@ -68,12 +68,19 @@ pub struct Settings {
     /// Check GitHub Releases once a day for newer versions (direct installs only).
     pub check_updates: bool,
     pub ocr_engine: Option<OcrEngine>,
+    pub pii_mode: Option<PiiMode>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OcrEngine {
     System,
     Paddle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PiiMode {
+    Basic,
+    Model,
 }
 
 /// Where a quick action (copy or save on release) lives: off, on the main shortcut, or on a
@@ -207,6 +214,7 @@ impl Default for Settings {
             star_answered: false,
             check_updates: true,
             ocr_engine: None,
+            pii_mode: None,
         }
     }
 }
@@ -336,6 +344,11 @@ fn parse(text: &str) -> Settings {
                 "paddle" => Some(OcrEngine::Paddle),
                 _ => None,
             },
+            "pii-mode" => settings.pii_mode = match value {
+                "basic" => Some(PiiMode::Basic),
+                "model" => Some(PiiMode::Model),
+                _ => None,
+            },
             "check-updates" => settings.check_updates = value == "on",
             "region" => {
                 if let Some(region) = parse_region(value) {
@@ -430,6 +443,9 @@ fn format(settings: &Settings) -> String {
     if let Some(engine) = settings.ocr_engine {
         text += match engine { OcrEngine::System => "ocr-engine system\n", OcrEngine::Paddle => "ocr-engine paddle\n" };
     }
+    if let Some(mode) = settings.pii_mode {
+        text += match mode { PiiMode::Basic => "pii-mode basic\n", PiiMode::Model => "pii-mode model\n" };
+    }
     text += &format!("check-updates {}\n", if settings.check_updates { "on" } else { "off" });
     text
 }
@@ -448,6 +464,16 @@ mod tests {
         let saved = load_file(&path).unwrap();
         assert_eq!(saved.region, Some(region));
         assert!(!saved.snap);
+    }
+
+    #[test]
+    fn pii_mode_round_trips_through_settings_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.txt");
+        update_file(&path, |s| s.pii_mode = Some(PiiMode::Model)).unwrap();
+        assert_eq!(load_file(&path).unwrap().pii_mode, Some(PiiMode::Model));
+        update_file(&path, |s| s.pii_mode = Some(PiiMode::Basic)).unwrap();
+        assert_eq!(load_file(&path).unwrap().pii_mode, Some(PiiMode::Basic));
     }
 
     #[test]
@@ -522,6 +548,7 @@ mod tests {
             star_answered: true,
             check_updates: false,
             ocr_engine: Some(OcrEngine::Paddle),
+            pii_mode: Some(PiiMode::Model),
         };
         assert_eq!(parse(&format(&settings)), settings);
         assert_eq!(parse("garbage\nsnap on"), Settings::default());

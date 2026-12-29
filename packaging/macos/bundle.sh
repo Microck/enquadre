@@ -62,6 +62,20 @@ else
 fi
 codesign --verify --deep --strict "$app"
 
+pii_src=$root/target/$target/dist/enquadre-pii
+if [[ -f "$pii_src" ]]; then
+  pii_stage=$out/pii-stage && mkdir -p "$pii_stage"
+  cp "$pii_src" "$pii_stage/enquadre-pii"
+  if [[ -n "${MACOS_CERTIFICATE:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$identity" "$pii_stage/enquadre-pii"
+  else
+    codesign --force --sign - "$pii_stage/enquadre-pii"
+  fi
+  codesign --verify --strict "$pii_stage/enquadre-pii"
+  tar -czf "$out/enquadre-pii-$version-macos-$arch.tar.gz" -C "$pii_stage" enquadre-pii
+  rm -rf "$pii_stage"
+fi
+
 # dmgbuild writes the Finder layout without opening a window. ULMO requires macOS 10.15,
 # below the app's macOS 12 minimum. Both resolutions of the background are included.
 dmg=$out/enquadre-$version-macos-$arch.dmg

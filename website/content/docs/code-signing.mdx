@@ -40,6 +40,7 @@ The app uses the network in these cases only:
 
 - **Update checks.** Direct installs request `https://enquadre.micr.dev/latest.json` automatically at most once a day, and whenever you check for updates yourself. GitHub Pages hosts that file, so GitHub receives your IP address and the app's name and version. If you choose to update, the app downloads the release from GitHub. You can turn off automatic checks in Settings. Installs from a package manager skip them.
 - **Optional OCR download.** If you choose to install PaddleOCR, the app downloads it from GitHub. Text recognition then runs on your computer.
+- **Optional PII model download.** If you choose the PII model for **Auto PII**, the app downloads the pinned `newmean-ai/pii-small` model files from Hugging Face (verified against embedded SHA-256 hashes) and the signed `enquadre-pii` helper from GitHub Releases (verified with `SHA256SUMS.txt.minisig`). Detection then runs offline on your computer, and you can remove the download anytime in Settings.
 - **Your after-capture command.** If you set one that uploads files, your screenshots go where that command sends them.
 
 ## Report a problem

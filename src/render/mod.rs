@@ -852,7 +852,7 @@ fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, cell: u32, outside
             }
         }
         RedactStyle::Pixelate => {
-            // One averaged color per cell, so the detail is gone for good.
+            // Averages each cell visually; only opaque Black guarantees irreversible redaction.
             for cy in (y0..y1).step_by(cell as usize) {
                 for cx in (x0..x1).step_by(cell as usize) {
                     let (ex, ey) = ((cx + cell).min(x1), (cy + cell).min(y1));
@@ -875,8 +875,8 @@ fn redact(image: &mut RgbaImage, r: Rect, style: RedactStyle, cell: u32, outside
             }
         }
         RedactStyle::Blur => {
-            // Downsample to one sample per cell, scale back up and soften: like edit.here, the
-            // downsample discards detail before the blur makes it look smooth.
+            // Downsample to one sample per cell, scale back up and soften for visual masking;
+            // use opaque Black when redacting sensitive text.
             let (w, h) = (x1 - x0, y1 - y0);
             let region = imageops::crop_imm(image, x0, y0, w, h).to_image();
             let small = imageops::resize(

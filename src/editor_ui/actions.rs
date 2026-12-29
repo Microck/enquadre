@@ -1,7 +1,7 @@
 //! Editor action dispatch, keyboard shortcuts, export, and OCR execution.
 
 use super::*;
-use crate::settings::OcrEngine;
+use crate::settings::{OcrEngine, PiiMode};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -11,6 +11,9 @@ pub(super) enum Action {
     /// Recognize the text in the image (OCR) and copy it.
     CopyText,
     ReadText(OcrEngine),
+    /// Scan the capture for PII and redact detected regions.
+    AutoPii,
+    RunAutoPii(PiiMode),
     Undo,
     Redo,
     Copy,
@@ -195,6 +198,154 @@ impl EditorView {
                     });
                 }).detach();
             }
+            Action::AutoPii => {
+                if self.pii_status.is_some() {
+                    return;
+                }
+                self.finish_text(window);
+                self.format_menu = false;
+                self.ocr_prompt = None;
+                let Some(package) = crate::pii::package() else {
+                    return self.apply(Action::RunAutoPii(PiiMode::Basic), window, cx);
+                };
+                if let Some(mode) = crate::settings::load().pii_mode {
+                    return self.apply(Action::RunAutoPii(mode), window, cx);
+                }
+                self.pii_prompt = Some(PiiPrompt {
+                    choice: PiiMode::Model,
+                    installed: package.installed(),
+                    error: None,
+                });
+                self.focus.focus(window);
+            }
+            Action::RunAutoPii(mode) => {
+                if self.pii_status.is_some() {
+                    return;
+                }
+                let prompt = self.pii_prompt.take();
+                if prompt.is_some() {
+                    let _ = crate::settings::update(|s| s.pii_mode = Some(mode));
+                }
+                let need_download = mode == PiiMode::Model
+                    && crate::pii::package().is_some_and(|p| !p.installed());
+                self.pii_request = self.pii_request.wrapping_add(1);
+                let request = self.pii_request;
+                let cancel = Arc::new(AtomicBool::new(false));
+                if let Some(prev) = self.pii_cancel.replace(cancel.clone()) {
+                    prev.store(true, Ordering::Relaxed);
+                }
+                self.pii_status = Some(if need_download { "Downloading PII model…" } else { "Scanning for PII…" });
+                let (det_image, orient, det_layout) = self.model.render_for_detection();
+                let doc_snapshot = self.model.doc().clone();
+                let existing_shapes = doc_snapshot.shapes.clone();
+                let ocr_engine = crate::settings::load().ocr_engine;
+                cx.spawn_in(window, async move |this, cx| {
+                    if need_download {
+                        let cancel_dl = cancel.clone();
+                        let dl = cx.background_executor().spawn(async move {
+                            crate::pii::package()
+                                .ok_or_else(|| "Unsupported device.".to_owned())?
+                                .install(Some(&cancel_dl))
+                        }).await;
+                        if let Err(error) = dl {
+                            let _ = this.update_in(cx, |this, window, cx| {
+                                if this.pii_request != request || cancel.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                this.pii_status = None;
+                                this.pii_cancel = None;
+                                if let Some(package) = crate::pii::package() {
+                                    this.pii_prompt = Some(PiiPrompt {
+                                        choice: PiiMode::Basic,
+                                        installed: package.installed(),
+                                        error: Some(error),
+                                    });
+                                    this.focus.focus(window);
+                                } else {
+                                    this.confirm("Could not download PII model", cx);
+                                }
+                                cx.notify();
+                            });
+                            return;
+                        }
+                        let still_live = this.update(cx, |this, cx| {
+                            if this.pii_request != request || cancel.load(Ordering::Relaxed) {
+                                return false;
+                            }
+                            this.pii_status = Some("Scanning for PII…");
+                            cx.notify();
+                            true
+                        }).unwrap_or(false);
+                        if !still_live {
+                            return;
+                        }
+                    }
+
+                    let cancel_scan = cancel.clone();
+                    let result = cx.background_executor().spawn(async move {
+                        crate::pii::scan_image(
+                            crate::pii::ScanTarget {
+                                image: &det_image,
+                                orient,
+                                layout: det_layout,
+                                existing_shapes: &existing_shapes,
+                            },
+                            mode,
+                            ocr_engine,
+                            &cancel_scan,
+                        )
+                    }).await;
+
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        if this.pii_request != request || cancel.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        this.pii_status = None;
+                        this.pii_cancel = None;
+                        if this.model.doc() != &doc_snapshot {
+                            cx.notify();
+                            return;
+                        }
+                        match result {
+                            Ok(outcome) => {
+                                let added = this.model.add_auto_redactions(&outcome.rects);
+                                if added > 0 {
+                                    this.selected = None;
+                                    this.discard_frame(window);
+                                }
+                                let note = if mode == PiiMode::Model && !outcome.used_ner { " (basic scan)" } else { "" };
+                                let label: SharedString = if added == 0 && outcome.total_detected > 0 {
+                                    "Already redacted".into()
+                                } else if added == 0 {
+                                    format!("No PII found{note}").into()
+                                } else if added == 1 {
+                                    format!("Redacted 1 item{note}").into()
+                                } else {
+                                    format!("Redacted {added} items{note}").into()
+                                };
+                                this.confirm(label, cx);
+                            }
+                            Err(error) => {
+                                if let Some(package) = crate::pii::package() {
+                                    let fallback = match mode {
+                                        PiiMode::Model => PiiMode::Basic,
+                                        PiiMode::Basic => PiiMode::Model,
+                                    };
+                                    this.pii_prompt = Some(PiiPrompt {
+                                        choice: fallback,
+                                        installed: package.installed(),
+                                        error: Some(error),
+                                    });
+                                    this.focus.focus(window);
+                                    cx.notify();
+                                } else {
+                                    this.confirm("Could not scan for PII", cx);
+                                }
+                            }
+                        }
+                    });
+                }).detach();
+            }
             Action::FormatMenu => {
                 if !self.format_menu {
                     self.commit_composition(window);
@@ -225,6 +376,7 @@ impl EditorView {
                 });
             }
             Action::Undo | Action::Redo => {
+                self.cancel_pii_scan();
                 self.drag = Drag::None;
                 if matches!(action, Action::Undo) {
                     self.finish_text(window);
@@ -248,6 +400,7 @@ impl EditorView {
             }
             Action::Actual => self.zoom = Some(1. / window.scale_factor()),
             Action::Rotate | Action::Flip | Action::Reset => {
+                self.cancel_pii_scan();
                 self.finish_text(window);
                 let oriented = self.model.orient().size();
                 let doc = self.model.edit();
@@ -346,6 +499,7 @@ impl EditorView {
                 self.model.commit();
             }
             Action::Forward | Action::Backward => {
+                self.cancel_pii_scan();
                 self.finish_text(window);
                 if let Some(index) = self.selected {
                     let len = self.model.doc().shapes.len();
@@ -360,6 +514,7 @@ impl EditorView {
                 }
             }
             Action::Duplicate => {
+                self.cancel_pii_scan();
                 self.finish_text(window);
                 if let Some(index) = self.selected {
                     let offset = pt(10., 10.);
@@ -373,6 +528,7 @@ impl EditorView {
             }
             Action::Delete => {
                 if let Some(index) = self.selected.take() {
+                    self.cancel_pii_scan();
                     if self.typing.take().is_some() {
                         window.reset_ime();
                     }
@@ -488,6 +644,20 @@ impl EditorView {
                 "enter" | "space" => self.apply(Action::ReadText(choice), window, cx),
                 "tab" | "up" | "down" => prompt.choice = match choice {
                     OcrEngine::System => OcrEngine::Paddle, OcrEngine::Paddle => OcrEngine::System,
+                },
+                _ => {}
+            }
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(prompt) = &mut self.pii_prompt {
+            let choice = prompt.choice;
+            match key {
+                "escape" => self.pii_prompt = None,
+                "enter" | "space" => self.apply(Action::RunAutoPii(choice), window, cx),
+                "tab" | "up" | "down" => prompt.choice = match choice {
+                    PiiMode::Basic => PiiMode::Model, PiiMode::Model => PiiMode::Basic,
                 },
                 _ => {}
             }
@@ -646,6 +816,7 @@ impl EditorView {
         let action = if ctrl {
             match key {
                 "c" if shift => Some(Action::CopyText),
+                "r" if shift => Some(Action::AutoPii),
                 "c" => Some(Action::Copy),
                 "v" => Some(Action::Paste),
                 "s" if shift => Some(Action::SaveAs),

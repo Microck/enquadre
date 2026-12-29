@@ -105,11 +105,18 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --profile dist-windows --locked
+      - run: cargo test -p enquadre-pii --profile dist-windows --locked
       - run: cargo build --profile dist-windows --locked --target ${{ matrix.target }}
+      - run: cargo build -p enquadre-pii --profile dist-windows --locked --target ${{ matrix.target }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: windows-exe-${{ matrix.arch }}
           path: target/${{ matrix.target }}/dist-windows/Enquadre.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-pii-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/dist-windows/enquadre-pii.exe
           if-no-files-found: error
 
   # Signs both Windows architectures together (once for Enquadre.exe, once for Setup.exe) so tag
@@ -139,6 +146,14 @@ jobs:
         with:
           name: windows-exe-arm64
           path: unsigned-exe/arm64
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-pii-x64
+          path: pii-exe/x64
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-pii-arm64
+          path: pii-exe/arm64
       - name: Check SignPath configuration
         id: signpath
         env:
@@ -183,11 +198,13 @@ jobs:
           foreach ($arch in @("x64", "arm64")) {
             $prefix = "enquadre-$env:VERSION-windows-$arch"
             $exe = (Resolve-Path "$exeRoot/$arch/Enquadre.exe").Path
+            $pii = (Resolve-Path "pii-exe/$arch/enquadre-pii.exe").Path
             $portable = "portable-$arch"
             New-Item -ItemType Directory $portable | Out-Null
             Copy-Item $exe "$portable/"
             Copy-Item $license "$portable/LICENSE.txt"
             Compress-Archive "$portable/*" "dist/$prefix-portable.zip"
+            Compress-Archive $pii "dist/enquadre-pii-$env:VERSION-windows-$arch.zip"
             makensis -V3 "-DVERSION=$env:VERSION" "-DARCH=$arch" "-DEXE=$exe" "-DLICENSE=$license" `
               "-DICON=$icon" "-DOUTPUT=$PWD\unsigned-setup\$prefix-Setup.exe" `
               packaging/windows/installer.nsi
@@ -276,7 +293,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --profile dist --locked
+      - run: cargo test -p enquadre-pii --profile dist --locked
       - run: cargo build --profile dist --locked --target ${{ matrix.target }}
+      - run: cargo build -p enquadre-pii --profile dist --locked --target ${{ matrix.target }}
       - run: pipx install dmgbuild==1.6.7
       - name: Bundle, sign and notarize
         # Only release tags sign and notarize; other builds stay ad-hoc signed and fast.
@@ -293,7 +312,9 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-macos-${{ matrix.arch }}
-          path: dist/macos/*.dmg
+          path: |
+            dist/macos/*.dmg
+            dist/macos/enquadre-pii-*.tar.gz
           if-no-files-found: error
 
   linux:
@@ -337,8 +358,11 @@ jobs:
           sed -i 's/::libc::ENOATTR;/::libc::ENODATA;/' "$RUNNER_TEMP/xattr-0.2.3/src/sys/mod.rs"
           echo "XATTR=--config patch.crates-io.xattr.path=\"$RUNNER_TEMP/xattr-0.2.3\"" >> "$GITHUB_ENV"
       - run: cargo test --profile dist $XATTR
+      - run: cargo test -p enquadre-pii --profile dist --locked
       - run: cargo build --profile dist $XATTR
+      - run: cargo build -p enquadre-pii --profile dist --locked
       - run: packaging/linux/package.sh "$VERSION" ${{ matrix.arch }}
+      - run: tar -czf "dist/linux/enquadre-pii-$VERSION-linux-${{ matrix.arch }}.tar.gz" -C target/dist enquadre-pii
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-linux-${{ matrix.arch }}
