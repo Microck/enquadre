@@ -357,10 +357,10 @@ jobs:
           cp -r "$src" "$RUNNER_TEMP/xattr-0.2.3"
           sed -i 's/::libc::ENOATTR;/::libc::ENODATA;/' "$RUNNER_TEMP/xattr-0.2.3/src/sys/mod.rs"
           echo "XATTR=--config patch.crates-io.xattr.path=\"$RUNNER_TEMP/xattr-0.2.3\"" >> "$GITHUB_ENV"
-      - run: cargo test --profile dist $XATTR
       - run: cargo test -p enquadre-pii --profile dist --locked
-      - run: cargo build --profile dist $XATTR
       - run: cargo build -p enquadre-pii --profile dist --locked
+      - run: cargo test --profile dist $XATTR
+      - run: cargo build --profile dist $XATTR
       - run: packaging/linux/package.sh "$VERSION" ${{ matrix.arch }}
       - run: tar -czf "dist/linux/enquadre-pii-$VERSION-linux-${{ matrix.arch }}.tar.gz" -C target/dist enquadre-pii
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -44,6 +44,15 @@ impl OcrBox {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    pub fn pad(self, px: f32, max_w: f32, max_h: f32) -> Self {
+        Self {
+            x0: (self.x0 - px).clamp(0., max_w),
+            y0: (self.y0 - px).clamp(0., max_h),
+            x1: (self.x1 + px).clamp(0., max_w),
+            y1: (self.y1 + px).clamp(0., max_h),
+        }
+    }
 
     pub fn is_valid(self) -> bool {
         self.x1 > self.x0 && self.y1 > self.y0
@@ -553,6 +562,14 @@ mod tests {
                 ("123".to_owned(), 16, 3),
             ]
         );
+    }
+
+    #[test]
+    fn ocr_box_pad_expands_and_clamps_to_bounds() {
+        let mid = OcrBox::from_xywh(10., 20., 40., 15.).pad(1.5, 100., 80.);
+        assert_eq!(mid, OcrBox { x0: 8.5, y0: 18.5, x1: 51.5, y1: 36.5 });
+        let edge = OcrBox::from_xywh(0.5, 1.0, 99.0, 78.5).pad(1.5, 100., 80.);
+        assert_eq!(edge, OcrBox { x0: 0., y0: 0., x1: 100., y1: 80. });
     }
 
     #[test]

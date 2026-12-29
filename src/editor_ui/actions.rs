@@ -313,9 +313,15 @@ impl EditorView {
                                     this.selected = None;
                                     this.discard_frame(window);
                                 }
-                                let note = if mode == PiiMode::Model && !outcome.used_ner { " (basic scan)" } else { "" };
+                                let note = if outcome.ocr_unavailable {
+                                    " (QR only; text OCR unavailable)"
+                                } else if mode == PiiMode::Model && !outcome.used_ner {
+                                    " (basic scan)"
+                                } else {
+                                    ""
+                                };
                                 let label: SharedString = if added == 0 && outcome.total_detected > 0 {
-                                    "Already redacted".into()
+                                    format!("Already redacted{note}").into()
                                 } else if added == 0 {
                                     format!("No PII found{note}").into()
                                 } else if added == 1 {

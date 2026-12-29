@@ -1225,7 +1225,7 @@ pub fn filter_ner_spans(text: &str, spans: Vec<PiiSpan>) -> Vec<PiiSpan> {
                 let after_path_sep = prev_ctx.ends_with("::") || prev_ctx.ends_with(": :");
                 if !slice.contains(' ')
                     && (after_path_sep
-                        || slice.contains('_')
+                        || (span.category == PiiCategory::Person && slice.contains('_'))
                         || slice.contains("::")
                         || slice.ends_with("()"))
                 {
@@ -1381,7 +1381,7 @@ pub fn build_indexed_text(ocr: &OcrResult) -> (String, Vec<(usize, usize, usize,
 }
 
 /// Projects character spans back onto OCR word/character boxes, using exact OcrChar quads
-/// when available and proportional sub-word boxes when a span sits strictly inside a compound word.
+/// when available and failing safe to the full word box otherwise.
 pub fn project_spans_to_boxes(
     ocr: &OcrResult,
     word_index: &[(usize, usize, usize, usize)],
@@ -1453,22 +1453,10 @@ fn sub_word_box(word: &OcrWord, local_start: usize, local_end: usize) -> Option<
             return Some(b);
         }
     }
-    let total_chars = word.text.chars().count();
-    if total_chars == 0 {
-        return None;
-    }
-    let start_chars = word.text[..local_start].chars().count();
-    let end_chars = word.text[..local_end].chars().count();
-    let w = word.bbox.x1 - word.bbox.x0;
-    let x0 = word.bbox.x0 + w * (start_chars as f32 / total_chars as f32);
-    let x1 = word.bbox.x0 + w * (end_chars as f32 / total_chars as f32);
-    let sub = OcrBox {
-        x0,
-        y0: word.bbox.y0,
-        x1,
-        y1: word.bbox.y1,
-    };
-    sub.is_valid().then_some(sub)
+    // Without per-character boxes, character-count interpolation can under-cover secrets in
+    // proportional fonts (for example a narrow prefix before wide glyphs); fail safe to the
+    // full word box so no leading or trailing secret characters remain visible.
+    word.bbox.is_valid().then_some(word.bbox)
 }
 
 /// 2D horizontal OCR row stitching for credit card numbers split across separate OCR lines/columns
@@ -1831,5 +1819,47 @@ mod tests {
         let boxes = project_spans_to_boxes(&ocr, &idx, &spans);
         assert_eq!(boxes.len(), 1);
         assert_eq!(boxes[0].bbox, OcrBox { x0: 40., y0: 10., x1: 240., y1: 30. });
+    }
+
+    #[test]
+    fn sub_word_secret_without_char_boxes_fails_safe_to_full_word_box() {
+        let raw = "api_key=AKIAIOSFODNN7EXAMPLE";
+        let word_box = OcrBox { x0: 12., y0: 10., x1: 220., y1: 30. };
+        let ocr = OcrResult {
+            width: 300,
+            height: 50,
+            lines: vec![OcrLine {
+                text: raw.into(),
+                bbox: word_box,
+                confidence: Some(0.95),
+                words: vec![OcrWord {
+                    text: raw.into(),
+                    bbox: word_box,
+                    confidence: Some(0.95),
+                    chars: Vec::new(),
+                }],
+            }],
+        };
+        let (text, idx) = build_indexed_text(&ocr);
+        let spans = scan_deterministic(&text);
+        let boxes = project_spans_to_boxes(&ocr, &idx, &spans);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].bbox, word_box);
+    }
+
+    #[test]
+    fn ner_filter_keeps_underscore_usernames_and_drops_snake_case_person() {
+        let text = "Handle @marcos_dev and john_doe with var user_id";
+        let h1 = text.find("@marcos_dev").unwrap();
+        let h2 = text.find("john_doe").unwrap();
+        let v = text.find("user_id").unwrap();
+        let ner = vec![
+            PiiSpan { start: h1, end: h1 + "@marcos_dev".len(), category: PiiCategory::Username, deterministic: false },
+            PiiSpan { start: h2, end: h2 + "john_doe".len(), category: PiiCategory::Username, deterministic: false },
+            PiiSpan { start: v, end: v + "user_id".len(), category: PiiCategory::Person, deterministic: false },
+        ];
+        let fused = merge_hybrid(text, Vec::new(), ner);
+        let kept: Vec<&str> = fused.iter().map(|s| &text[s.start..s.end]).collect();
+        assert_eq!(kept, vec!["@marcos_dev", "john_doe"]);
     }
 }

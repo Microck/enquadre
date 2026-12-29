@@ -8,7 +8,7 @@ pub mod pack;
 pub use detect::PiiCategory;
 pub use pack::package;
 
-use crate::edit::{Kind, Layout, Orient, Rect, Shape, map_detection_box};
+use crate::edit::{Kind, Layout, Orient, Rect, RedactStyle, Shape, map_detection_box};
 use crate::ocr::OcrBox;
 use crate::settings::{OcrEngine, PiiMode};
 use image::RgbaImage;
@@ -26,6 +26,8 @@ pub struct ScanOutcome {
     pub total_detected: usize,
     pub used_ner: bool,
     pub qr_count: usize,
+    /// True when text OCR was unavailable and only QR detection ran through the helper.
+    pub ocr_unavailable: bool,
 }
 
 /// Runs PII detection on a clean `render_for_detection()` image and returns source-space rects
@@ -51,15 +53,12 @@ pub fn scan_image(
         }
 
         let pkg = pack::package();
-        let (model_dir, helper_path) = match mode {
-            PiiMode::Model => {
-                let model_dir = pack::model_installed().then(pack::model_folder);
-                let helper = pkg
-                    .and_then(|p| p.helper_executable(false, Some(cancel)).ok())
-                    .or_else(|| pack::find_local_helper(None));
-                (model_dir, helper)
-            }
-            PiiMode::Basic => (None, pack::find_local_helper(None)),
+        let helper_path = pkg
+            .and_then(|p| p.helper_executable(false, Some(cancel)).ok())
+            .or_else(|| pack::find_local_helper(None));
+        let model_dir = match mode {
+            PiiMode::Model => pack::model_installed().then(pack::model_folder),
+            PiiMode::Basic => None,
         };
 
         if cancel.load(Ordering::Relaxed) {
@@ -121,23 +120,27 @@ pub fn scan_image(
                     ocr_result = Some(ocr);
                 }
                 Err(err) => {
-                    // If system OCR is missing (e.g., Linux without Tesseract), still check QR
-                    // if helper is present, or surface the honest OCR error.
-                    if let Some(helper) = helper_path.as_deref()
-                        && let Some(pdir) = paddle_dir.as_deref()
-                        && let Ok(out) = pack::run_helper(
+                    // System OCR failed (for example Linux without Tesseract). Fall back to
+                    // PaddleOCR via the helper if not already attempted, or still run QR-only
+                    // detection when the helper is installed.
+                    if let Some(helper) = helper_path.as_deref() {
+                        let fallback_paddle = if use_paddle_helper { None } else { paddle_dir.as_deref() };
+                        let fallback_model = fallback_paddle.and(model_dir.as_deref());
+                        if let Ok(out) = pack::run_helper(
                             helper,
                             image,
-                            model_dir.as_deref(),
-                            Some(pdir),
+                            fallback_model,
+                            fallback_paddle,
                             None,
                             Some(cancel),
-                        )
-                    {
-                        used_ner = model_dir.is_some();
-                        ocr_result = out.ocr;
-                        ner_spans = out.ner_spans;
-                        qr_boxes = out.qr_boxes;
+                        ) {
+                            if fallback_paddle.is_some() {
+                                used_ner = fallback_model.is_some();
+                                ocr_result = out.ocr;
+                                ner_spans = out.ner_spans;
+                            }
+                            qr_boxes = out.qr_boxes;
+                        }
                     }
                     if ocr_result.is_none() {
                         ocr_error = Some(err);
@@ -150,27 +153,25 @@ pub fn scan_image(
             return Err("Scan cancelled.".into());
         }
 
-        let Some(ocr) = ocr_result else {
+        if ocr_result.is_none() && qr_boxes.is_empty() {
             return Err(ocr_error.unwrap_or_else(|| "Text recognition is unavailable on this device.".into()));
-        };
+        }
 
-        let (text, word_index) = detect::build_indexed_text(&ocr);
-        let det_spans = detect::scan_deterministic(&text);
-        let fused = detect::merge_hybrid(&text, det_spans, ner_spans);
+        let ocr_unavailable = ocr_result.is_none();
+        let mut all_boxes = Vec::new();
+        if let Some(ocr) = ocr_result {
+            let (text, word_index) = detect::build_indexed_text(&ocr);
+            let det_spans = detect::scan_deterministic(&text);
+            let fused = detect::merge_hybrid(&text, det_spans, ner_spans);
 
-        let mut all_boxes = detect::project_spans_to_boxes(&ocr, &word_index, &fused);
-        all_boxes.extend(detect::scan_ocr_2d(&ocr));
+            all_boxes.extend(detect::project_spans_to_boxes(&ocr, &word_index, &fused));
+            all_boxes.extend(detect::scan_ocr_2d(&ocr));
+        }
         let qr_count = qr_boxes.len();
         all_boxes.extend(qr_boxes);
         let merged = detect::merge_boxes(all_boxes);
 
-        let existing_redacts: Vec<Rect> = existing_shapes
-            .iter()
-            .filter_map(|s| match s.kind {
-                Kind::Redact(r, _, _, false) => Some(r),
-                _ => None,
-            })
-            .collect();
+        let existing_redacts = existing_opaque_redacts(existing_shapes);
 
         let mut rects = Vec::with_capacity(merged.len());
         let mut total_detected = 0usize;
@@ -198,6 +199,7 @@ pub fn scan_image(
             total_detected,
             used_ner,
             qr_count,
+            ocr_unavailable,
         })
     };
     let result = run();
@@ -215,16 +217,70 @@ pub fn scan_image(
     result
 }
 
+fn existing_opaque_redacts(shapes: &[Shape]) -> Vec<Rect> {
+    shapes
+        .iter()
+        .filter_map(|s| match s.kind {
+            Kind::Redact(r, RedactStyle::Black, _, false) => Some(r),
+            _ => None,
+        })
+        .collect()
+}
+
 fn already_covered(candidate: Rect, existing: &[Rect]) -> bool {
-    let cand_area = (candidate.w * candidate.h).max(1.);
+    const EPS: f32 = 0.01;
     existing.iter().any(|r| {
-        let ix0 = candidate.x.max(r.x);
-        let iy0 = candidate.y.max(r.y);
-        let ix1 = candidate.right().min(r.right());
-        let iy1 = candidate.bottom().min(r.bottom());
-        if ix1 <= ix0 || iy1 <= iy0 {
-            return false;
-        }
-        ((ix1 - ix0) * (iy1 - iy0)) / cand_area >= 0.75
+        r.x <= candidate.x + EPS
+            && r.y <= candidate.y + EPS
+            && r.right() + EPS >= candidate.right()
+            && r.bottom() + EPS >= candidate.bottom()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn redact_shape(rect: Rect, style: RedactStyle, outside: bool) -> Shape {
+        Shape {
+            crop_with_source: false,
+            kind: Kind::Redact(rect, style, 0.5, outside),
+            color: [0; 3],
+            size: 0.,
+        }
+    }
+
+    #[test]
+    fn only_complete_opaque_black_coverage_suppresses_redaction() {
+        let target = Rect { x: 10., y: 20., w: 100., h: 20. };
+
+        // Blur, Pixelate, and inverted ("outside") black shapes never count as opaque coverage.
+        let non_opaque = vec![
+            redact_shape(target, RedactStyle::Blur, false),
+            redact_shape(target, RedactStyle::Pixelate, false),
+            redact_shape(target, RedactStyle::Black, true),
+        ];
+        let existing = existing_opaque_redacts(&non_opaque);
+        assert!(existing.is_empty());
+        assert!(!already_covered(target, &existing));
+
+        // Partial opaque black coverage (80% width) must not suppress the full target.
+        let partial = existing_opaque_redacts(&[redact_shape(
+            Rect { x: 10., y: 20., w: 80., h: 20. },
+            RedactStyle::Black,
+            false,
+        )]);
+        assert!(!already_covered(target, &partial));
+
+        // Exact or strictly enclosing opaque black coverage suppresses duplicates.
+        let exact = existing_opaque_redacts(&[redact_shape(target, RedactStyle::Black, false)]);
+        assert!(already_covered(target, &exact));
+
+        let enclosing = existing_opaque_redacts(&[redact_shape(
+            Rect { x: 5., y: 15., w: 120., h: 30. },
+            RedactStyle::Black,
+            false,
+        )]);
+        assert!(already_covered(target, &enclosing));
+    }
 }
