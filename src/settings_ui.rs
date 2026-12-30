@@ -1079,9 +1079,10 @@ impl Render for SettingsView {
             .child(
                 div()
                     .id("settings-body")
+                    .min_w_0()
                     .min_h_0()
                     .flex_1()
-                    .overflow_y_scroll()
+                    .overflow_scroll()
                     .child(div().flex().gap(px(GUTTER)).child(column().child(shortcuts).child(capture)).child(right)),
             )
             .child(
