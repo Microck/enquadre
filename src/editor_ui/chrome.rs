@@ -667,6 +667,13 @@ impl EditorView {
                     .text_color(rgb(if active { TEXT } else { SUBTLE }))
                     .when(active, |s| s.bg(rgb(RAISED)))
                     .when(!active, |s| s.hover(|s| s.bg(rgba(HOVER))))
+                    .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                        if *hovered {
+                            this.arm_pii_prewarm_hover(window, cx);
+                        } else {
+                            this.cancel_pii_hover_debounce();
+                        }
+                    }))
                     .child(icon_svg("scan-text.svg", 14., if active { TEXT } else { SUBTLE }))
                     .child(label)
                     .into_any_element(),

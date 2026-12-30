@@ -399,6 +399,9 @@ pub fn run_helper(
     }
     let mut png = Vec::new();
     crate::render::write_png(image, &mut png).map_err(|e| e.to_string())?;
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err("Scan cancelled.".into());
+    }
     let header = serde_json::json!({
         "version": 1,
         "model_dir": model_dir.and_then(|p| p.to_str()),
@@ -442,11 +445,14 @@ pub fn run_helper(
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = write_thread.join();
+            let _ = stdout_thread.join();
+            let _ = stderr_thread.join();
             return Err("Scan cancelled.".into());
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => return Err(format!("PII helper failed: {e}")),
         }
     };

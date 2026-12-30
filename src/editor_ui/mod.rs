@@ -668,6 +668,10 @@ pub struct EditorView {
     /// Independent generation and cancellation token for single-flight PII scans.
     pii_request: usize,
     pii_cancel: Option<Arc<AtomicBool>>,
+    /// Shared per-editor OCR/PII detection cache and in-flight hover pre-warm state.
+    pii_cache: crate::pii::PiiCache,
+    /// Document snapshot recorded when a click promotes an in-flight hover pre-warm.
+    pii_prewarm_doc: Option<crate::edit::Document>,
     /// Copy shows a short confirmation ("Copied", "Copied text", "Copied #RRGGBB") briefly; the
     /// counter ignores timers from earlier copies.
     copied: Option<(usize, SharedString)>,
@@ -753,6 +757,8 @@ impl EditorView {
             pii_status: None,
             pii_request: 0,
             pii_cancel: None,
+            pii_cache: crate::pii::PiiCache::default(),
+            pii_prewarm_doc: None,
             copied: None,
             copies: 0,
             copy_request: 0,
@@ -844,6 +850,17 @@ impl EditorView {
             cancel.store(true, Ordering::Relaxed);
         }
         self.pii_status = None;
+        self.pii_cache.clear_prewarm();
+        self.pii_prewarm_doc = None;
+    }
+
+    /// Cancels a pending hover-intent debounce or unpromoted silent hover pre-warm without
+    /// disturbing a user-clicked scan.
+    pub(super) fn cancel_pii_prewarm(&mut self) {
+        self.pii_cache.cancel_hover_debounce();
+        if self.pii_cache.has_unpromoted_prewarm() {
+            self.cancel_pii_scan();
+        }
     }
 
     /// Closes the editor window, answering the star reminder if it shows.
@@ -1024,6 +1041,8 @@ impl EditorView {
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pii_cache
+            .prune_for_key(crate::pii::DetectionKey::for_editor(&self.model));
         self.discard_frame(window);
         cx.notify();
     }
@@ -1219,6 +1238,9 @@ impl EditorView {
         self.sampling_return = None;
         self.hover_sample = None;
         self.picker = None;
+        if tool != Tool::Redact {
+            self.cancel_pii_prewarm();
+        }
         self.tool = tool;
         self.editing_fill = false;
         self.store_prefs();
@@ -1227,6 +1249,12 @@ impl EditorView {
 
     // ---- geometry --------------------------------------------------------------------------
 
+}
+
+impl Drop for EditorView {
+    fn drop(&mut self) {
+        self.cancel_pii_scan();
+    }
 }
 
 impl Render for EditorView {

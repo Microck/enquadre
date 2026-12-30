@@ -6,6 +6,7 @@
 //! the UI thread.
 
 use image::RgbaImage;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Axis-aligned bounding box in pixel coordinates (top-left origin).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,6 +132,18 @@ pub fn recognize(image: &RgbaImage) -> Result<String, String> {
 
 /// Structured lines and word boxes in the coordinate space of `image`.
 pub fn recognize_structured(image: &RgbaImage) -> Result<OcrResult, String> {
+    recognize_structured_cancellable(image, None)
+}
+
+/// Structured lines and word boxes in the coordinate space of `image`, checking `cancel` before
+/// heavy work and killing the Linux `tesseract` child immediately when cancelled.
+pub fn recognize_structured_cancellable(
+    image: &RgbaImage,
+    cancel: Option<&AtomicBool>,
+) -> Result<OcrResult, String> {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err("Scan cancelled.".into());
+    }
     let span = crate::debug::span("ocr.system");
     let (src_w, src_h) = image.dimensions();
     let enlarged;
@@ -146,7 +159,14 @@ pub fn recognize_structured(image: &RgbaImage) -> Result<OcrResult, String> {
     } else {
         image
     };
-    let mut result = platform::recognize(input);
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        span.finish_with(|| format!("{src_w}x{src_h} cancelled=true"));
+        return Err("Scan cancelled.".into());
+    }
+    let mut result = platform::recognize(input, cancel);
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        result = Err("Scan cancelled.".into());
+    }
     if let Ok(ocr) = &mut result
         && did_enlarge
     {
@@ -313,7 +333,10 @@ mod platform {
         Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
     };
 
-    pub fn recognize(image: &RgbaImage) -> Result<OcrResult, String> {
+    pub fn recognize(
+        image: &RgbaImage,
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<OcrResult, String> {
         let error = |e: windows::core::Error| e.message().to_string();
         // Runs on a worker thread, which needs the Windows Runtime before using it.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
@@ -422,7 +445,10 @@ mod platform {
         OcrBox::from_xywh(x0, y0, bw, bh).pad(1.5, w, h)
     }
 
-    pub fn recognize(image: &RgbaImage) -> Result<OcrResult, String> {
+    pub fn recognize(
+        image: &RgbaImage,
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<OcrResult, String> {
         let (w, h) = image.dimensions();
         let (wf, hf) = (w as f32, h as f32);
         let mut png = Vec::new();
@@ -494,12 +520,20 @@ mod platform {
 mod platform {
     use super::{OcrResult, parse_tesseract_tsv};
     use image::RgbaImage;
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
-    pub fn recognize(image: &RgbaImage) -> Result<OcrResult, String> {
+    pub fn recognize(image: &RgbaImage, cancel: Option<&AtomicBool>) -> Result<OcrResult, String> {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err("Scan cancelled.".into());
+        }
         let mut png = Vec::new();
         crate::render::write_png(image, &mut png).map_err(|e| e.to_string())?;
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err("Scan cancelled.".into());
+        }
         let mut child = Command::new("tesseract")
             .args(["-", "-", "--psm", "6", "tsv"])
             .stdin(Stdio::piped())
@@ -507,17 +541,42 @@ mod platform {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| "Text recognition needs Tesseract: install the tesseract-ocr package.".to_owned())?;
-        child
-            .stdin
-            .take()
-            .ok_or("tesseract has no input")?
-            .write_all(&png)
-            .map_err(|e| e.to_string())?;
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        if !out.status.success() {
+        let mut stdin = child.stdin.take().ok_or("tesseract has no input")?;
+        let write_thread = std::thread::spawn(move || stdin.write_all(&png));
+        let mut stdout_pipe = child.stdout.take().ok_or("tesseract has no output")?;
+        let stdout_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout_pipe.read_to_end(&mut buf);
+            buf
+        });
+
+        let status = loop {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = write_thread.join();
+                let _ = stdout_thread.join();
+                return Err("Scan cancelled.".into());
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = write_thread.join();
+                    let _ = stdout_thread.join();
+                    return Err(e.to_string());
+                }
+            }
+        };
+
+        let _ = write_thread.join();
+        let stdout = stdout_thread.join().unwrap_or_default();
+        if !status.success() {
             return Err("tesseract could not read the image".into());
         }
-        let tsv = String::from_utf8_lossy(&out.stdout);
+        let tsv = String::from_utf8_lossy(&stdout);
         Ok(parse_tesseract_tsv(&tsv, image.width(), image.height()))
     }
 }
