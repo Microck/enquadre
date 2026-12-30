@@ -110,7 +110,6 @@ jobs:
         with:
           name: windows-exe-${{ matrix.arch }}
           path: target/${{ matrix.target }}/dist-windows/Enquadre.exe
-          retention-days: 1
           if-no-files-found: error
 
   # Signs both Windows architectures together (once for Enquadre.exe, once for Setup.exe) so tag
@@ -192,6 +191,7 @@ jobs:
             makensis -V3 "-DVERSION=$env:VERSION" "-DARCH=$arch" "-DEXE=$exe" "-DLICENSE=$license" `
               "-DICON=$icon" "-DOUTPUT=$PWD\unsigned-setup\$prefix-Setup.exe" `
               packaging/windows/installer.nsi
+            if ($LASTEXITCODE -ne 0) { throw "makensis failed for $arch (exit $LASTEXITCODE)" }
           }
       - name: Upload unsigned installers for SignPath
         id: upload-unsigned-setup
