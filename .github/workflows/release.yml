@@ -12,6 +12,12 @@
 # APPLE_API_KEY (App Store Connect .p8 contents), APPLE_API_KEY_ID, APPLE_API_ISSUER.
 # Only tag builds receive them; other builds, and builds without them, are ad-hoc signed.
 #
+# Windows Authenticode signing runs via SignPath.io when SIGNPATH_API_TOKEN is configured:
+# `v*` tag builds use the `release-signing` policy (manual approval + SignPath Foundation cert);
+# other builds use `test-signing` (auto-approved self-signed test cert) to exercise the pipeline.
+# Both x64 and arm64 Enquadre.exe binaries are signed before packaging, then both NSIS Setup.exe
+# installers are signed after packaging (two SignPath requests total per run).
+#
 # Nothing is rebuilt between approval and publication, so the approved installer is the one users get.
 # The approval steps are in docs/release-approval.md.
 #
@@ -77,7 +83,7 @@ jobs:
             exit 1
           fi
 
-  windows:
+  windows-build:
     needs: version
     strategy:
       fail-fast: false
@@ -92,8 +98,6 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -102,23 +106,150 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --profile dist-windows --locked
       - run: cargo build --profile dist-windows --locked --target ${{ matrix.target }}
-      - name: Installer and portable zip
-        shell: pwsh
-        run: |
-          $prefix = "enquadre-$env:VERSION-windows-${{ matrix.arch }}"
-          $exe = (Resolve-Path target/${{ matrix.target }}/dist-windows/Enquadre.exe).Path
-          New-Item -ItemType Directory dist, portable | Out-Null
-          Copy-Item $exe portable/
-          Copy-Item LICENSE portable/LICENSE.txt
-          Compress-Archive portable/* "dist/$prefix-portable.zip"
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
-          $env:PATH += ";${env:ProgramFiles(x86)}\NSIS"
-          makensis -V3 "-DVERSION=$env:VERSION" "-DARCH=${{ matrix.arch }}" "-DEXE=$exe" "-DLICENSE=$((Resolve-Path LICENSE).Path)" `
-            "-DICON=$((Resolve-Path assets/logo/enquadre.ico).Path)" "-DOUTPUT=$PWD\dist\$prefix-Setup.exe" `
-            packaging/windows/installer.nsi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: release-windows-${{ matrix.arch }}
+          name: windows-exe-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/dist-windows/Enquadre.exe
+          if-no-files-found: error
+
+  # Signs both Windows architectures together (once for Enquadre.exe, once for Setup.exe) so tag
+  # releases need two SignPath approvals instead of four, and both portable and installed copies
+  # carry valid Authenticode signatures.
+  windows:
+    needs: [version, windows-build]
+    runs-on: windows-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SIGNPATH_ORGANIZATION_ID: 3092d2fd-041d-4d02-9f73-5e5ccde3ae3c
+      SIGNPATH_PROJECT_SLUG: enquadre
+      SIGNPATH_SIGNING_POLICY: ${{ startsWith(github.ref, 'refs/tags/v') && 'release-signing' || 'test-signing' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-exe-x64
+          path: unsigned-exe/x64
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-exe-arm64
+          path: unsigned-exe/arm64
+      - name: Check SignPath configuration
+        id: signpath
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        shell: pwsh
+        run: |
+          $enabled = if ($env:SIGNPATH_API_TOKEN) { "true" } else { "false" }
+          "enabled=$enabled" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Upload unsigned executables for SignPath
+        id: upload-unsigned-exe
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unsigned-windows-exe
+          path: unsigned-exe
+          retention-days: 1
+          if-no-files-found: error
+      - name: Sign Windows executables with SignPath
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_SIGNING_POLICY }}
+          artifact-configuration-slug: windows-exe
+          github-artifact-id: ${{ steps.upload-unsigned-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-exe
+          parameters: |
+            version: ${{ toJSON(env.VERSION) }}
+      - name: Package portable zips and NSIS installers
+        shell: pwsh
+        run: |
+          $exeRoot = if (Test-Path signed-exe) { "signed-exe" } else { "unsigned-exe" }
+          New-Item -ItemType Directory dist, unsigned-setup | Out-Null
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
+          $env:PATH += ";${env:ProgramFiles(x86)}\NSIS"
+          $license = (Resolve-Path LICENSE).Path
+          $icon = (Resolve-Path assets/logo/enquadre.ico).Path
+          foreach ($arch in @("x64", "arm64")) {
+            $prefix = "enquadre-$env:VERSION-windows-$arch"
+            $exe = (Resolve-Path "$exeRoot/$arch/Enquadre.exe").Path
+            $portable = "portable-$arch"
+            New-Item -ItemType Directory $portable | Out-Null
+            Copy-Item $exe "$portable/"
+            Copy-Item $license "$portable/LICENSE.txt"
+            Compress-Archive "$portable/*" "dist/$prefix-portable.zip"
+            makensis -V3 "-DVERSION=$env:VERSION" "-DARCH=$arch" "-DEXE=$exe" "-DLICENSE=$license" `
+              "-DICON=$icon" "-DOUTPUT=$PWD\unsigned-setup\$prefix-Setup.exe" `
+              packaging/windows/installer.nsi
+            if ($LASTEXITCODE -ne 0) { throw "makensis failed for $arch (exit $LASTEXITCODE)" }
+          }
+      - name: Upload unsigned installers for SignPath
+        id: upload-unsigned-setup
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unsigned-windows-setup
+          path: unsigned-setup
+          retention-days: 1
+          if-no-files-found: error
+      - name: Sign Windows installers with SignPath
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_SIGNING_POLICY }}
+          artifact-configuration-slug: windows-setup
+          github-artifact-id: ${{ steps.upload-unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-setup
+          parameters: |
+            version: ${{ toJSON(env.VERSION) }}
+      - name: Stage installers into dist
+        shell: pwsh
+        run: |
+          $setupRoot = if (Test-Path signed-setup) { "signed-setup" } else { "unsigned-setup" }
+          Copy-Item "$setupRoot/*.exe" dist/
+      - name: Verify Authenticode signatures
+        if: steps.signpath.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $files = @(
+            "signed-exe/x64/Enquadre.exe",
+            "signed-exe/arm64/Enquadre.exe",
+            "dist/enquadre-$env:VERSION-windows-x64-Setup.exe",
+            "dist/enquadre-$env:VERSION-windows-arm64-Setup.exe"
+          )
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature -FilePath $f
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "<none>" }
+            $tsa = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { "<none>" }
+            Write-Host "$f : Status=$($sig.Status) Signer=$subject TSA=$tsa"
+            if (-not $sig.SignerCertificate) {
+              throw "$f has no Authenticode signature"
+            }
+            if ($sig.Status -in @("NotSigned", "HashMismatch", "NotSupportedFileFormat")) {
+              throw "$f signature check failed: $($sig.Status)"
+            }
+            if ($env:SIGNPATH_SIGNING_POLICY -eq "release-signing" -and $sig.Status -ne "Valid") {
+              throw "$f must have a Valid signature for release-signing (got $($sig.Status): $($sig.StatusMessage))"
+            }
+          }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-windows
           path: dist/*
           if-no-files-found: error
 
