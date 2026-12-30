@@ -14,8 +14,8 @@ use crate::settings::{self, OcrEngine, PiiMode, Quick, Settings, Trigger};
 use crate::shortcuts::{accelerator, hotkey_label, quick_accelerator, shortcut_conflict};
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardEntry, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
-    Window, div, px, rgb, rgba, size,
+    App, Bounds, ClipboardEntry, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Pixels,
+    SharedString, Window, div, point, px, rgb, rgba, size,
 };
 
 /// Two columns side by side: the shortcut and capture screen on the left, saving, after-capture
@@ -1076,11 +1076,17 @@ impl Render for SettingsView {
             .font_family(UI_FONT)
             .text_size(px(14.))
             .text_color(rgb(TEXT))
-            .child(div().flex().gap(px(GUTTER)).child(column().child(shortcuts).child(capture)).child(right))
-            .child(div().flex_1())
+            .child(
+                div()
+                    .id("settings-body")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(div().flex().gap(px(GUTTER)).child(column().child(shortcuts).child(capture)).child(right)),
+            )
             .child(
                 // The version, so bug reports can say which build they came from.
-                div().flex().items_center().justify_between().child(
+                div().flex_none().flex().items_center().justify_between().child(
                     div().text_size(px(12.)).text_color(rgb(SUBTLE)).child(concat!("Enquadre ", env!("CARGO_PKG_VERSION"))),
                 ).child(
                     Self::small_button("file")
@@ -1142,7 +1148,7 @@ pub fn run() {
             crate::unix::apply_mac_activation_policy(settings::load().dock_icon);
             crate::unix::observe_dock_icon_changes(crate::unix::sync_mac_child_dock_policy);
         }
-        let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
+        let bounds = settings_window_bounds(cx.primary_display().map(|d| d.bounds()));
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions { title: Some("Enquadre settings".into()), ..Default::default() }),
@@ -1188,5 +1194,56 @@ pub fn run() {
         cx.activate(true);
     });
     wait_for_standalone_update();
+}
+
+/// Reserve vertical headroom for the OS titlebar and taskbar/dock so the Settings footer never
+/// extends behind the taskbar on compact (for example 1366x768) displays.
+const WORK_AREA_MARGIN: f32 = 96.;
+
+fn settings_window_bounds(display: Option<Bounds<Pixels>>) -> Bounds<Pixels> {
+    let Some(area) = display else {
+        return Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(WIDTH), px(HEIGHT)),
+        };
+    };
+    let disp_h = f32::from(area.size.height);
+    let max_h = (disp_h - WORK_AREA_MARGIN).max(disp_h.min(480.));
+    let h = HEIGHT.min(max_h);
+    let w = WIDTH.min(f32::from(area.size.width).max(320.));
+    let top_inset = f32::from(area.origin.y);
+    let usable_bottom = top_inset + (disp_h - WORK_AREA_MARGIN * 0.5).max(h);
+    let mut bounds = Bounds::centered_at(area.center(), size(px(w), px(h)));
+    let bottom = f32::from(bounds.origin.y) + h;
+    if bottom > usable_bottom {
+        bounds.origin.y = px((usable_bottom - h).max(top_inset));
+    }
+    bounds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_window_clamps_above_taskbar_on_768p_and_keeps_full_height_on_1080p() {
+        let small = settings_window_bounds(Some(Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1366.), px(768.)),
+        }));
+        assert!(f32::from(small.size.height) <= 672., "{small:?}");
+        assert!(f32::from(small.origin.y) >= 0., "{small:?}");
+        assert!(
+            f32::from(small.origin.y) + f32::from(small.size.height) <= 720.,
+            "footer would sit behind bottom taskbar: {small:?}"
+        );
+
+        let full = settings_window_bounds(Some(Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1920.), px(1080.)),
+        }));
+        assert_eq!(f32::from(full.size.height), HEIGHT);
+        assert_eq!(f32::from(full.size.width), WIDTH);
+    }
 }
 

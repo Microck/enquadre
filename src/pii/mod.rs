@@ -171,8 +171,6 @@ pub fn scan_image(
         all_boxes.extend(qr_boxes);
         let merged = detect::merge_boxes(all_boxes);
 
-        let existing_redacts = existing_opaque_redacts(existing_shapes);
-
         let mut rects = Vec::with_capacity(merged.len());
         let mut total_detected = 0usize;
         for item in merged {
@@ -188,7 +186,7 @@ pub fn scan_image(
                 continue;
             };
             total_detected += 1;
-            if already_covered(source_rect, &existing_redacts) {
+            if already_covered(source_rect, existing_shapes) {
                 continue;
             }
             rects.push(source_rect);
@@ -217,29 +215,50 @@ pub fn scan_image(
     result
 }
 
-fn existing_opaque_redacts(shapes: &[Shape]) -> Vec<Rect> {
-    shapes
-        .iter()
-        .filter_map(|s| match s.kind {
-            Kind::Redact(r, RedactStyle::Black, _, false) => Some(r),
-            _ => None,
-        })
-        .collect()
+fn rect_contains(outer: Rect, inner: Rect) -> bool {
+    const EPS: f32 = 0.01;
+    outer.x <= inner.x + EPS
+        && outer.y <= inner.y + EPS
+        && outer.right() + EPS >= inner.right()
+        && outer.bottom() + EPS >= inner.bottom()
 }
 
-fn already_covered(candidate: Rect, existing: &[Rect]) -> bool {
-    const EPS: f32 = 0.01;
-    existing.iter().any(|r| {
-        r.x <= candidate.x + EPS
-            && r.y <= candidate.y + EPS
-            && r.right() + EPS >= candidate.right()
-            && r.bottom() + EPS >= candidate.bottom()
-    })
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Returns true only when an existing opaque `Black` redaction completely contains `candidate`
+/// and no later pasted image layer or neighbor-sampling filter paints over it.
+fn already_covered(candidate: Rect, shapes: &[Shape]) -> bool {
+    for shape in shapes.iter().rev() {
+        match shape.kind {
+            Kind::Redact(r, RedactStyle::Black, _, false) if rect_contains(r, candidate) => {
+                return true;
+            }
+            Kind::Image(r, _) if rects_overlap(r, candidate) => {
+                return false;
+            }
+            Kind::Redact(r, style, _, false)
+                if style != RedactStyle::Black && rects_overlap(r, candidate) =>
+            {
+                return false;
+            }
+            Kind::Redact(r, style, _, true)
+                if style != RedactStyle::Black && !rect_contains(r, candidate) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edit::Layer;
+    use std::sync::Arc;
 
     fn redact_shape(rect: Rect, style: RedactStyle, outside: bool) -> Shape {
         Shape {
@@ -250,8 +269,17 @@ mod tests {
         }
     }
 
+    fn image_shape(rect: Rect) -> Shape {
+        Shape {
+            crop_with_source: false,
+            kind: Kind::Image(rect, Layer(Arc::new(RgbaImage::new(4, 4)))),
+            color: [0; 3],
+            size: 0.,
+        }
+    }
+
     #[test]
-    fn only_complete_opaque_black_coverage_suppresses_redaction() {
+    fn only_complete_unobscured_opaque_black_coverage_suppresses_redaction() {
         let target = Rect { x: 10., y: 20., w: 100., h: 20. };
 
         // Blur, Pixelate, and inverted ("outside") black shapes never count as opaque coverage.
@@ -260,27 +288,54 @@ mod tests {
             redact_shape(target, RedactStyle::Pixelate, false),
             redact_shape(target, RedactStyle::Black, true),
         ];
-        let existing = existing_opaque_redacts(&non_opaque);
-        assert!(existing.is_empty());
-        assert!(!already_covered(target, &existing));
+        assert!(!already_covered(target, &non_opaque));
 
         // Partial opaque black coverage (80% width) must not suppress the full target.
-        let partial = existing_opaque_redacts(&[redact_shape(
+        let partial = [redact_shape(
             Rect { x: 10., y: 20., w: 80., h: 20. },
             RedactStyle::Black,
             false,
-        )]);
+        )];
         assert!(!already_covered(target, &partial));
 
         // Exact or strictly enclosing opaque black coverage suppresses duplicates.
-        let exact = existing_opaque_redacts(&[redact_shape(target, RedactStyle::Black, false)]);
+        let exact = [redact_shape(target, RedactStyle::Black, false)];
         assert!(already_covered(target, &exact));
 
-        let enclosing = existing_opaque_redacts(&[redact_shape(
+        let enclosing = [redact_shape(
             Rect { x: 5., y: 15., w: 120., h: 30. },
             RedactStyle::Black,
             false,
-        )]);
+        )];
         assert!(already_covered(target, &enclosing));
+
+        // A later pasted image layer overlapping the black box invalidates earlier coverage.
+        let uncovered_by_image = [
+            redact_shape(target, RedactStyle::Black, false),
+            image_shape(Rect { x: 50., y: 15., w: 80., h: 30. }),
+        ];
+        assert!(!already_covered(target, &uncovered_by_image));
+
+        // A non-overlapping image layer elsewhere leaves coverage intact.
+        let disjoint_image = [
+            redact_shape(target, RedactStyle::Black, false),
+            image_shape(Rect { x: 200., y: 200., w: 40., h: 40. }),
+        ];
+        assert!(already_covered(target, &disjoint_image));
+
+        // A topmost black redaction added above the image layer restores coverage.
+        let re_covered = [
+            redact_shape(target, RedactStyle::Black, false),
+            image_shape(Rect { x: 50., y: 15., w: 80., h: 30. }),
+            redact_shape(target, RedactStyle::Black, false),
+        ];
+        assert!(already_covered(target, &re_covered));
+
+        // A later Blur painted over an earlier Black redaction invalidates coverage.
+        let blurred_over = [
+            redact_shape(target, RedactStyle::Black, false),
+            redact_shape(Rect { x: 0., y: 10., w: 120., h: 40. }, RedactStyle::Blur, false),
+        ];
+        assert!(!already_covered(target, &blurred_over));
     }
 }

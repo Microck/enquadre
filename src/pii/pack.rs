@@ -209,6 +209,7 @@ impl Package {
     /// Downloads and verifies the model pack and, if not already bundled beside Enquadre,
     /// the signed `enquadre-pii` helper binary.
     pub fn install(&self, cancel: Option<&AtomicBool>) -> Result<(), String> {
+        let _lock = PackLock::acquire()?;
         self.install_model(cancel)?;
         self.helper_executable(true, cancel)?;
         Ok(())
@@ -257,13 +258,14 @@ impl Package {
 
     /// Removes the installed PII model pack and any downloaded helper folder.
     pub fn remove(&self) -> Result<(), String> {
+        let _lock = PackLock::acquire()?;
         let folder = model_folder();
         if folder.exists() {
             fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
         }
         let helper_dir = self.helper_folder();
         if helper_dir.exists() {
-            let _ = fs::remove_dir_all(&helper_dir);
+            fs::remove_dir_all(&helper_dir).map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -566,4 +568,53 @@ fn parse_helper_response(bytes: &[u8]) -> Result<HelperOutput, String> {
         ner_spans,
         qr_boxes,
     })
+}
+
+/// Exclusive cross-process lock held across PII package installs and removals so an editor
+/// download and a Settings removal cannot race on model or helper directories.
+struct PackLock {
+    _file: fs::File,
+}
+
+impl PackLock {
+    fn acquire() -> Result<Self, String> {
+        Self::acquire_at(&crate::settings::file().with_file_name("pii-pack.lock"))
+    }
+
+    fn acquire_at(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Could not prepare PII package lock: {e}"))?;
+        }
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("Could not open PII package lock: {e}"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(fs::TryLockError::WouldBlock) => {
+                Err("Another PII model install or removal is already in progress.".to_owned())
+            }
+            Err(fs::TryLockError::Error(err)) => {
+                Err(format!("Could not lock PII package state: {err}"))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_lock_rejects_concurrent_operations_and_releases_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("pii-pack.lock");
+        let first = PackLock::acquire_at(&lock_path).expect("first lock succeeds");
+        assert!(PackLock::acquire_at(&lock_path).is_err(), "second lock must fail while held");
+        drop(first);
+        PackLock::acquire_at(&lock_path).expect("lock succeeds after release");
+    }
 }

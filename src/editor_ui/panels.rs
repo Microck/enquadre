@@ -378,7 +378,15 @@ impl EditorView {
         if let Some(error) = &prompt.error {
             menu = menu.child(div().text_size(px(12.)).text_color(rgb(0xff8a8a)).child(error.clone()));
         }
-        let model_label = crate::pii::package().unwrap().label(prompt.installed);
+        let model_label = crate::pii::package()
+            .map(|package| package.label(prompt.installed))
+            .unwrap_or_else(|| {
+                if prompt.installed {
+                    "Use PII model".into()
+                } else {
+                    "Download PII model".into()
+                }
+            });
         for (id, mode, title, hint) in [
             (
                 "pii-basic",

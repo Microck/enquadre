@@ -149,6 +149,7 @@ impl EditorView {
                     return self.apply(Action::ReadText(engine), window, cx);
                 }
                 self.format_menu = false;
+                self.pii_prompt = None;
                 self.ocr_prompt = Some(OcrPrompt { choice: OcrEngine::System, installed: package.installed(), error: None });
                 self.focus.focus(window);
             }
@@ -184,6 +185,7 @@ impl EditorView {
                                         OcrEngine::System => OcrEngine::Paddle,
                                         OcrEngine::Paddle => OcrEngine::System,
                                     };
+                                    this.pii_prompt = None;
                                     this.ocr_prompt = Some(OcrPrompt { choice: fallback, installed: package.installed(), error: Some(error) });
                                     this.focus.focus(window);
                                 } else {
@@ -255,6 +257,7 @@ impl EditorView {
                                 this.pii_status = None;
                                 this.pii_cancel = None;
                                 if let Some(package) = crate::pii::package() {
+                                    this.ocr_prompt = None;
                                     this.pii_prompt = Some(PiiPrompt {
                                         choice: PiiMode::Basic,
                                         installed: package.installed(),
@@ -262,7 +265,7 @@ impl EditorView {
                                     });
                                     this.focus.focus(window);
                                 } else {
-                                    this.confirm("Could not download PII model", cx);
+                                    this.confirm(error, cx);
                                 }
                                 cx.notify();
                             });
@@ -337,6 +340,7 @@ impl EditorView {
                                         PiiMode::Model => PiiMode::Basic,
                                         PiiMode::Basic => PiiMode::Model,
                                     };
+                                    this.ocr_prompt = None;
                                     this.pii_prompt = Some(PiiPrompt {
                                         choice: fallback,
                                         installed: package.installed(),
@@ -345,7 +349,7 @@ impl EditorView {
                                     this.focus.focus(window);
                                     cx.notify();
                                 } else {
-                                    this.confirm("Could not scan for PII", cx);
+                                    this.confirm(error, cx);
                                 }
                             }
                         }
@@ -572,6 +576,7 @@ impl EditorView {
             && !self.format_menu
             && !self.shortcuts
             && self.ocr_prompt.is_none()
+            && self.pii_prompt.is_none()
             && self.sampling_return.is_none()
             && !self.hex_focus.is_focused(window)
         {
@@ -643,20 +648,7 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if let Some(prompt) = &mut self.ocr_prompt {
-            let choice = prompt.choice;
-            match key {
-                "escape" => self.ocr_prompt = None,
-                "enter" | "space" => self.apply(Action::ReadText(choice), window, cx),
-                "tab" | "up" | "down" => prompt.choice = match choice {
-                    OcrEngine::System => OcrEngine::Paddle, OcrEngine::Paddle => OcrEngine::System,
-                },
-                _ => {}
-            }
-            cx.notify();
-            cx.stop_propagation();
-            return;
-        }
+        // Check pii_prompt before ocr_prompt to match paint z-order (pii_panel renders last).
         if let Some(prompt) = &mut self.pii_prompt {
             let choice = prompt.choice;
             match key {
@@ -664,6 +656,20 @@ impl EditorView {
                 "enter" | "space" => self.apply(Action::RunAutoPii(choice), window, cx),
                 "tab" | "up" | "down" => prompt.choice = match choice {
                     PiiMode::Basic => PiiMode::Model, PiiMode::Model => PiiMode::Basic,
+                },
+                _ => {}
+            }
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(prompt) = &mut self.ocr_prompt {
+            let choice = prompt.choice;
+            match key {
+                "escape" => self.ocr_prompt = None,
+                "enter" | "space" => self.apply(Action::ReadText(choice), window, cx),
+                "tab" | "up" | "down" => prompt.choice = match choice {
+                    OcrEngine::System => OcrEngine::Paddle, OcrEngine::Paddle => OcrEngine::System,
                 },
                 _ => {}
             }

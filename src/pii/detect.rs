@@ -350,9 +350,10 @@ fn scan_secret_prefixes(text: &str, push: &mut impl FnMut(usize, usize, PiiCateg
         }
 
         if rest[0].is_ascii_digit() {
-            let digits = take_while(rest, |c| c.is_ascii_digit());
+            let digits = take_while(&rest[..rest.len().min(11)], |c| c.is_ascii_digit());
             if (8..=10).contains(&digits) && digits < rest.len() && rest[digits] == b':' {
-                let tail = take_while(&rest[digits + 1..], |c| {
+                let s2 = &rest[digits + 1..];
+                let tail = take_while(&s2[..s2.len().min(36)], |c| {
                     c.is_ascii_alphanumeric() || c == b'_' || c == b'-'
                 });
                 if tail == 35 && right_boundary(b, i + digits + 1 + tail) {
@@ -366,9 +367,11 @@ fn scan_secret_prefixes(text: &str, push: &mut impl FnMut(usize, usize, PiiCateg
 
         if matches!(rest[0], b'M' | b'N') {
             let is_tok = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
-            let p1 = take_while(rest, is_tok);
+            // Cap fixed-length prefix scans so repeated "M_" inputs stay linear-time.
+            let p1 = take_while(&rest[..rest.len().min(27)], is_tok);
             if (24..=26).contains(&p1) && p1 < rest.len() && rest[p1] == b'.' {
-                let p2 = take_while(&rest[p1 + 1..], is_tok);
+                let s2 = &rest[p1 + 1..];
+                let p2 = take_while(&s2[..s2.len().min(7)], is_tok);
                 let dot2 = p1 + 1 + p2;
                 if p2 == 6 && dot2 < rest.len() && rest[dot2] == b'.' {
                     let p3 = take_while(&rest[dot2 + 1..], is_tok);
@@ -1110,6 +1113,7 @@ fn scan_phones(text: &str, push: &mut impl FnMut(usize, usize, PiiCategory)) {
         let mut has_plus = false;
         let mut has_sep = false;
         let mut sep_run = 0usize;
+        let mut best_valid_end: Option<usize> = None;
         while j < n {
             let c = b[j];
             if c == b'+' && j == i {
@@ -1121,6 +1125,11 @@ fn scan_phones(text: &str, push: &mut impl FnMut(usize, usize, PiiCategory)) {
                 if digits.len() > 15 {
                     break;
                 }
+                // Retain the longest valid boundary so an adjacent second phone number does not
+                // invalidate the first one when the combined digit run exceeds 15.
+                if is_valid_phone(text, i, last_digit_end, &digits, has_plus, has_sep) {
+                    best_valid_end = Some(last_digit_end);
+                }
             } else if matches!(c, b' ' | b'-' | b'.' | b'(' | b')') && sep_run < 2 {
                 if !digits.is_empty() || c == b'(' {
                     has_sep = true;
@@ -1131,61 +1140,86 @@ fn scan_phones(text: &str, push: &mut impl FnMut(usize, usize, PiiCategory)) {
             }
             j += 1;
         }
-        if last_digit_end <= i
-            || (last_digit_end < n && (is_alnum_byte(b[last_digit_end]) || b[last_digit_end] == b'.'))
+        if let Some(end) = best_valid_end {
+            push(i, end, PiiCategory::Phone);
+            i = end;
+            continue;
+        }
+        if last_digit_end > i
+            && (last_digit_end == n || !(is_alnum_byte(b[last_digit_end]) || b[last_digit_end] == b'.'))
         {
-            i += 1;
-            continue;
-        }
-        let raw = &text[i..last_digit_end];
-        let is_ssn_shape = raw.len() == 11
-            && raw.as_bytes()[3] == b'-'
-            && raw.as_bytes()[6] == b'-'
-            && digits.len() == 9;
-        if raw.parse::<Ipv4Addr>().is_ok() || is_ssn_shape {
-            i = last_digit_end;
-            continue;
-        }
-
-        let is_es = {
-            let nat = if let Some(d) = digits.strip_prefix("0034") {
-                Some(d)
-            } else if digits.len() == 11 && digits.starts_with("34") && (has_plus || has_sep) {
-                Some(&digits[2..])
-            } else if !has_plus && digits.len() == 9 {
-                Some(digits.as_str())
-            } else {
-                None
-            };
-            nat.is_some_and(|d| {
-                d.len() == 9 && matches!(d.as_bytes()[0], b'6' | b'7' | b'8' | b'9')
-            })
-        };
-
-        let is_us = {
-            let nat = if digits.len() == 11 && digits.starts_with('1') && (has_plus || has_sep) {
-                Some(&digits[1..])
-            } else if !has_plus && digits.len() == 10 && has_sep {
-                Some(digits.as_str())
-            } else {
-                None
-            };
-            nat.is_some_and(|d| {
-                d.len() == 10
-                    && (b'2'..=b'9').contains(&d.as_bytes()[0])
-                    && (b'2'..=b'9').contains(&d.as_bytes()[3])
-            })
-        };
-
-        let is_e164 = has_plus && (8..=15).contains(&digits.len()) && (has_sep || digits.len() >= 10);
-
-        if is_es || is_us || is_e164 {
-            push(i, last_digit_end, PiiCategory::Phone);
-            i = last_digit_end;
-            continue;
+            let raw = &text[i..last_digit_end];
+            let is_ssn_shape = raw.len() == 11
+                && raw.as_bytes()[3] == b'-'
+                && raw.as_bytes()[6] == b'-'
+                && digits.len() == 9;
+            if raw.parse::<Ipv4Addr>().is_ok() || is_ssn_shape {
+                i = last_digit_end;
+                continue;
+            }
         }
         i += 1;
     }
+}
+
+fn is_valid_phone(
+    text: &str,
+    start: usize,
+    end: usize,
+    digits: &str,
+    has_plus: bool,
+    has_sep: bool,
+) -> bool {
+    let b = text.as_bytes();
+    let n = b.len();
+    if end <= start || (end < n && (is_alnum_byte(b[end]) || b[end] == b'.')) {
+        return false;
+    }
+    let raw = &text[start..end];
+    let is_ssn_shape = raw.len() == 11
+        && raw.as_bytes()[3] == b'-'
+        && raw.as_bytes()[6] == b'-'
+        && digits.len() == 9;
+    if raw.parse::<Ipv4Addr>().is_ok() || is_ssn_shape {
+        return false;
+    }
+
+    let is_es = {
+        let nat = if let Some(d) = digits.strip_prefix("0034") {
+            Some(d)
+        } else if digits.len() == 11 && digits.starts_with("34") && (has_plus || has_sep) {
+            Some(&digits[2..])
+        } else if !has_plus && digits.len() == 9 {
+            Some(digits)
+        } else {
+            None
+        };
+        nat.is_some_and(|d| {
+            d.len() == 9 && matches!(d.as_bytes()[0], b'6' | b'7' | b'8' | b'9')
+        })
+    };
+
+    let is_us = {
+        let nat = if digits.len() == 11 && digits.starts_with('1') && (has_plus || has_sep) {
+            Some(&digits[1..])
+        } else if !has_plus && digits.len() == 10 && has_sep {
+            Some(digits)
+        } else {
+            None
+        };
+        nat.is_some_and(|d| {
+            d.len() == 10
+                && (b'2'..=b'9').contains(&d.as_bytes()[0])
+                && (b'2'..=b'9').contains(&d.as_bytes()[3])
+        })
+    };
+
+    let is_e164 = has_plus
+        && (8..=15).contains(&digits.len())
+        && (has_sep || digits.len() >= 10)
+        && (!(digits.starts_with('1') || digits.starts_with("34")) || digits.len() == 11);
+
+    is_es || is_us || is_e164
 }
 
 fn take_while(bytes: &[u8], pred: impl Fn(u8) -> bool) -> usize {
@@ -1945,5 +1979,37 @@ mod tests {
         assert_eq!(merged.len(), 1, "{merged:?}");
         assert_eq!(merged[0].bbox, OcrBox { x0: 0., y0: 0., x1: 140., y1: 22. });
         assert_eq!(merged[0].category, PiiCategory::Secret);
+    }
+
+    #[test]
+    fn detects_adjacent_space_separated_phone_numbers() {
+        let es = "612345678 698765432";
+        let es_hits = found(es, &scan_deterministic(es));
+        assert_eq!(
+            es_hits,
+            vec![(PiiCategory::Phone, "612345678"), (PiiCategory::Phone, "698765432")]
+        );
+
+        let us = "415-555-0198 650-555-0199";
+        let us_hits = found(us, &scan_deterministic(us));
+        assert_eq!(
+            us_hits,
+            vec![(PiiCategory::Phone, "415-555-0198"), (PiiCategory::Phone, "650-555-0199")]
+        );
+
+        let intl = "+34 612 345 678 698 765 431";
+        let intl_hits = found(intl, &scan_deterministic(intl));
+        assert_eq!(
+            intl_hits,
+            vec![(PiiCategory::Phone, "+34 612 345 678"), (PiiCategory::Phone, "698 765 431")]
+        );
+    }
+
+    #[test]
+    fn repeated_m_underscore_token_input_stays_linear_and_detects_trailing_token() {
+        let token = format!("{}.{}.{}", "M".repeat(24), "AbCdEf", "x".repeat(30));
+        let input = format!("{} {}", "M_".repeat(8000), token);
+        let hits = found(&input, &scan_deterministic(&input));
+        assert_eq!(hits, vec![(PiiCategory::Secret, token.as_str())]);
     }
 }
