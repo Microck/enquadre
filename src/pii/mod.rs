@@ -34,25 +34,32 @@ pub struct DetectionKey {
     pub turns: u8,
     pub flip: bool,
     pub crop: Option<[u32; 4]>,
+    pub source_clip: Option<[u32; 4]>,
 }
 
 fn f32_bits(v: f32) -> u32 {
     if v == 0.0 { 0 } else { v.to_bits() }
 }
 
+fn rect_bits(r: Rect) -> [u32; 4] {
+    [f32_bits(r.x), f32_bits(r.y), f32_bits(r.w), f32_bits(r.h)]
+}
+
 impl DetectionKey {
-    pub fn from_parts(orient: Orient, crop: Option<Rect>) -> Self {
+    pub fn from_parts(orient: Orient, crop: Option<Rect>, source_clip: Option<Rect>) -> Self {
         Self {
             source_w: f32_bits(orient.width),
             source_h: f32_bits(orient.height),
             turns: orient.turns % 4,
             flip: orient.flip,
-            crop: crop.map(|r| [f32_bits(r.x), f32_bits(r.y), f32_bits(r.w), f32_bits(r.h)]),
+            crop: crop.map(rect_bits),
+            source_clip: source_clip.map(rect_bits),
         }
     }
 
     pub fn for_editor(editor: &crate::edit::Editor) -> Self {
-        Self::from_parts(editor.orient(), editor.doc().crop)
+        let doc = editor.doc();
+        Self::from_parts(editor.orient(), doc.crop, doc.source_clip)
     }
 }
 
@@ -75,6 +82,9 @@ pub struct CachedPiiScan {
     pub used_ner: bool,
     pub qr_count: usize,
     pub ocr_unavailable: bool,
+    /// False when the optional helper failed or OCR was unavailable so callers never cache a
+    /// partial scan (missing NER or QR detections) across later clicks.
+    pub complete: bool,
 }
 
 impl CachedPiiScan {
@@ -313,7 +323,15 @@ fn rect_intersection_area(a: Rect, b: Rect) -> f32 {
     (x1 - x0).max(0.) * (y1 - y0).max(0.)
 }
 
-fn covered_by_black_redaction(box_px: OcrBox, orient: Orient, layout: Layout, blacks: &[Rect]) -> bool {
+/// Fail-closed check: returns true when any positive-area portion of `box_px` overlaps an opaque
+/// `Black` redaction (or fails to map back into source coordinates), ensuring partial redactions
+/// over charless System OCR words or individual characters never restore hidden source text.
+fn intersects_black_redaction(
+    box_px: OcrBox,
+    orient: Orient,
+    layout: Layout,
+    blacks: &[Rect],
+) -> bool {
     let out_rect = Rect {
         x: box_px.x0,
         y: box_px.y0,
@@ -321,18 +339,14 @@ fn covered_by_black_redaction(box_px: OcrBox, orient: Orient, layout: Layout, bl
         h: box_px.y1 - box_px.y0,
     };
     let Some(src) = map_detection_box(out_rect, orient, layout, 0.) else {
-        return false;
+        return true;
     };
-    let area = (src.w * src.h).max(1e-3);
-    let center = src.center();
-    blacks.iter().any(|&b| {
-        b.contains(center, 0.) || rect_intersection_area(src, b) / area >= 0.25
-    })
+    blacks.iter().any(|&b| rect_intersection_area(src, b) > 0.)
 }
 
 /// Extracts plain text from a cached clean `OcrResult` while excluding any words or characters
-/// covered by active opaque `Black` redaction shapes so `Auto PII` -> `Copy text` is instant
-/// and never leaks redacted secrets.
+/// intersecting active opaque `Black` redaction shapes so `Auto PII` -> `Copy text` is instant
+/// and never leaks fully or partially redacted secrets.
 pub fn visible_plain_text(
     ocr: &OcrResult,
     orient: Orient,
@@ -353,7 +367,7 @@ pub fn visible_plain_text(
     let mut visible_lines = Vec::with_capacity(ocr.lines.len());
     for line in &ocr.lines {
         if line.words.is_empty() {
-            if !covered_by_black_redaction(line.bbox, orient, layout, &blacks) {
+            if !intersects_black_redaction(line.bbox, orient, layout, &blacks) {
                 visible_lines.push(line.text.clone());
             }
             continue;
@@ -364,14 +378,14 @@ pub fn visible_plain_text(
                 let kept: String = word
                     .chars
                     .iter()
-                    .filter(|ch| !covered_by_black_redaction(ch.bbox, orient, layout, &blacks))
+                    .filter(|ch| !intersects_black_redaction(ch.bbox, orient, layout, &blacks))
                     .map(|ch| ch.ch)
                     .collect();
                 let trimmed = kept.trim();
                 if !trimmed.is_empty() {
                     kept_words.push(trimmed.to_owned());
                 }
-            } else if !covered_by_black_redaction(word.bbox, orient, layout, &blacks) {
+            } else if !intersects_black_redaction(word.bbox, orient, layout, &blacks) {
                 kept_words.push(word.text.clone());
             }
         }
@@ -465,7 +479,7 @@ pub fn scan_image(
     ocr_engine: Option<OcrEngine>,
     cancel: &AtomicBool,
 ) -> Result<ScanOutcome, String> {
-    let key = DetectionKey::from_parts(target.orient, None);
+    let key = DetectionKey::from_parts(target.orient, None, target.layout.source_clip);
     scan_image_with_cache(target, key, mode, ocr_engine, None, cancel).map(|(out, _)| out)
 }
 
@@ -513,6 +527,7 @@ pub fn scan_image_with_cache(
         let mut qr_boxes = Vec::new();
         let mut ocr_error: Option<String> = None;
         let mut used_ner = false;
+        let mut helper_failed = false;
 
         // Fast path: reuse a matching cached OcrResult (e.g. from Copy text or OCR-only pre-warm)
         // so OCR is skipped completely and only NER + QR run if the helper is installed.
@@ -522,7 +537,7 @@ pub fn scan_image_with_cache(
             if let Some(helper) = helper_path.as_deref() {
                 let (indexed_text, _) = detect::build_indexed_text(&ocr);
                 let text_arg = model_dir.as_ref().map(|_| indexed_text.as_str());
-                if let Ok(out) = pack::run_helper(
+                match pack::run_helper(
                     helper,
                     image,
                     model_dir.as_deref(),
@@ -530,9 +545,12 @@ pub fn scan_image_with_cache(
                     text_arg,
                     Some(cancel),
                 ) {
-                    used_ner = model_dir.is_some();
-                    ner_spans = out.ner_spans;
-                    qr_boxes = out.qr_boxes;
+                    Ok(out) => {
+                        used_ner = model_dir.is_some();
+                        ner_spans = out.ner_spans;
+                        qr_boxes = out.qr_boxes;
+                    }
+                    Err(_) => helper_failed = true,
                 }
             }
             ocr_result = Some((eng, ocr));
@@ -556,7 +574,10 @@ pub fn scan_image_with_cache(
                     ner_spans = out.ner_spans;
                     qr_boxes = out.qr_boxes;
                 }
-                Err(err) => ocr_error = Some(err),
+                Err(err) => {
+                    helper_failed = true;
+                    ocr_error = Some(err);
+                }
             }
         }
 
@@ -567,7 +588,7 @@ pub fn scan_image_with_cache(
                     let (indexed_text, _) = detect::build_indexed_text(&ocr);
                     if let Some(helper) = helper_path.as_deref() {
                         let text_arg = model_dir.as_ref().map(|_| indexed_text.as_str());
-                        if let Ok(out) = pack::run_helper(
+                        match pack::run_helper(
                             helper,
                             image,
                             model_dir.as_deref(),
@@ -575,9 +596,12 @@ pub fn scan_image_with_cache(
                             text_arg,
                             Some(cancel),
                         ) {
-                            used_ner = model_dir.is_some();
-                            ner_spans = out.ner_spans;
-                            qr_boxes = out.qr_boxes;
+                            Ok(out) => {
+                                used_ner = model_dir.is_some();
+                                ner_spans = out.ner_spans;
+                                qr_boxes = out.qr_boxes;
+                            }
+                            Err(_) => helper_failed = true,
                         }
                     }
                     ocr_result = Some((OcrEngine::System, Arc::new(ocr)));
@@ -644,6 +668,7 @@ pub fn scan_image_with_cache(
             used_ner,
             qr_count,
             ocr_unavailable,
+            complete: !helper_failed && !ocr_unavailable,
         };
         let outcome = cached_scan.to_outcome(orient, layout, existing_shapes, ocr_result);
         Ok((outcome, cached_scan))
@@ -850,6 +875,7 @@ mod tests {
             used_ner: false,
             qr_count: 0,
             ocr_unavailable: false,
+            complete: true,
         });
 
         // Exact hit on matching key + engine; miss on mismatched engine.
@@ -885,6 +911,44 @@ mod tests {
         cache.prune_for_key(k_crop);
         assert!(cache.cached_ocr(k0, OcrEngine::System).is_none());
         assert!(cache.cached_scan(k0, PiiMode::Basic, Some(OcrEngine::System)).is_none());
+
+        // Expanding a cropped canvas back to full dimensions via a pasted image layer and deleting
+        // that layer leaves crop=None with a smaller source_clip. Reset clears source_clip and
+        // reveals outer source pixels, so DetectionKey must change and prune both caches.
+        editor.edit().shapes.push(image_shape(Rect { x: 0., y: 0., w: 400., h: 200. }));
+        editor.commit_placement(0).expect("placement expands canvas");
+        editor.edit().shapes.pop();
+        editor.commit();
+        assert!(editor.doc().crop.is_none());
+        assert!(editor.doc().source_clip.is_some());
+        let k_clipped = DetectionKey::for_editor(&editor);
+        assert_ne!(k_clipped, k0);
+        cache.store_ocr(k_clipped, OcrEngine::System, ocr);
+        cache.store_scan(CachedPiiScan {
+            key: k_clipped,
+            mode: PiiMode::Basic,
+            ocr_engine: Some(OcrEngine::System),
+            boxes: vec![],
+            used_ner: false,
+            qr_count: 0,
+            ocr_unavailable: false,
+            complete: true,
+        });
+
+        {
+            let doc = editor.edit();
+            doc.turns = 0;
+            doc.flip = false;
+            doc.crop = None;
+            doc.source_clip = None;
+        }
+        editor.commit();
+        let k_reset = DetectionKey::for_editor(&editor);
+        assert_ne!(k_reset, k_clipped);
+        assert_eq!(k_reset, k0);
+        cache.prune_for_key(k_reset);
+        assert!(cache.cached_ocr(k_clipped, OcrEngine::System).is_none());
+        assert!(cache.cached_scan(k_clipped, PiiMode::Basic, Some(OcrEngine::System)).is_none());
     }
 
     #[test]
@@ -938,12 +1002,32 @@ mod tests {
                 }],
             }],
         };
-        let secret_box = [redact_shape(
+        // Partial black redaction covering only the leading 20% of a charless System OCR word
+        // (center NOT covered) must still exclude the entire word so hidden prefixes never leak.
+        let partial_prefix = [redact_shape(
+            Rect { x: 80., y: 20., w: 38., h: 20. },
+            RedactStyle::Black,
+            false,
+        )];
+        let visible_partial = visible_plain_text(&ocr, orient, layout, &partial_prefix);
+        assert_eq!(visible_partial, "Email:\nTicket 4821");
+        assert!(!visible_partial.contains("marcos"));
+
+        // Per-character quads drop any intersecting character (even a 1px overlap on '=') while
+        // preserving disjoint prefix characters cleanly.
+        let exact_secret_box = [redact_shape(
+            Rect { x: 50., y: 17., w: 63., h: 22. },
+            RedactStyle::Black,
+            false,
+        )];
+        assert_eq!(visible_plain_text(&char_ocr, orient, layout, &exact_secret_box), "KEY=");
+
+        let overlapping_secret_box = [redact_shape(
             Rect { x: 49., y: 17., w: 64., h: 22. },
             RedactStyle::Black,
             false,
         )];
-        assert_eq!(visible_plain_text(&char_ocr, orient, layout, &secret_box), "KEY=");
+        assert_eq!(visible_plain_text(&char_ocr, orient, layout, &overlapping_secret_box), "KEY");
 
         // Text-altering shapes (Text, Image, Blur, filled Rectangle) disable cache reuse.
         assert!(!can_use_ocr_cache(&[image_shape(Rect { x: 0., y: 0., w: 10., h: 10. })]));
@@ -1036,6 +1120,7 @@ mod tests {
             used_ner: false,
             qr_count: 0,
             ocr_unavailable: false,
+            complete: true,
         };
 
         // First click: 1 new box inserted.
@@ -1128,6 +1213,7 @@ mod tests {
             used_ner: true,
             qr_count: 0,
             ocr_unavailable: false,
+            complete: true,
         });
         assert_eq!(
             cache.arm_hover_debounce(key, PiiMode::Model, Some(OcrEngine::Paddle)),

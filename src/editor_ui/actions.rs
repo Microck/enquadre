@@ -692,7 +692,9 @@ impl EditorView {
                             if let Some((eng, ocr)) = &outcome.ocr {
                                 this.pii_cache.store_ocr(det_key, *eng, ocr.clone());
                             }
-                            this.pii_cache.store_scan(cached_scan.clone());
+                            if cached_scan.complete {
+                                this.pii_cache.store_scan(cached_scan.clone());
+                            }
                         }
                         if should_apply {
                             if !matches!(this.drag, Drag::None)
