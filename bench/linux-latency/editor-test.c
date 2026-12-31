@@ -92,6 +92,20 @@ int main(void) {
     W = DisplayWidth(d, DefaultScreen(d));
     H = DisplayHeight(d, DefaultScreen(d));
     Window root = DefaultRootWindow(d);
+    Window target = XCreateSimpleWindow(d, root, 0, 0, W, H, 0, 0, 0);
+    XMapWindow(d, target);
+    unsigned long colors[] = {0x32ba75, 0x8340d0, 0xea7231};
+    assert(!marker_visible(d, root, target, colors));
+    paint_marker(d, target, colors);
+    assert(marker_visible(d, root, target, colors));
+    colors[1] += 0x030000;
+    assert(!marker_visible(d, root, target, colors));
+    Window cover = XCreateSimpleWindow(d, root, 0, 0, W, H, 0, 0, 0);
+    XMapWindow(d, cover);
+    paint_marker(d, cover, colors);
+    assert(!marker_visible(d, root, target, colors));
+    XDestroyWindow(d, cover);
+    XDestroyWindow(d, target);
     // These real windows sit below the target, making the remainder of the scan measurable.
     for (int i = 0; i < 256; i++) {
         Window w = XCreateSimpleWindow(d, root, 0, 0, 20, 20, 0, 0, 0);

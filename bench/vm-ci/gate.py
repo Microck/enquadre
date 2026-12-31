@@ -253,6 +253,8 @@ def measurements(tool, platform, name):
         for row in samples(run["editors"], 11, "editor"):
             require(row["closed"] is True, "editor did not close")
             if "editor_ms" not in excluded:
+                if platform == "linux":
+                    require(row.get("how") == "pixels", "missing Linux editor pixel evidence")
                 latency = positive(row["ms"], "editor opening")
                 if row["run"]:
                     values["editor_ms"].append(latency)

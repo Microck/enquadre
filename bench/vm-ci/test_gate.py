@@ -36,7 +36,7 @@ def tool(value):
             "after_close_delay_seconds": 3, "content_check": True, "cleanup_verified": True,
             "captures": [{"run": i, "frozen": value, "closed": "escape"} for i in range(21)],
             "idle": [{"run": i, "mib": value, "processes": 1} for i in range(12)],
-            "editors": [{"run": i, "ms": value, "editor_mb": value,
+            "editors": [{"run": i, "ms": value, "how": "pixels", "editor_mb": value,
                          "after_mb": value, "closed": True} for i in range(11)],
         }],
     }
@@ -406,6 +406,13 @@ class EnvironmentTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
+    def test_linux_rejects_window_only_timing(self):
+        for index in (0, 1):
+            entry = tool(10)
+            entry["runs"][0]["editors"][index]["how"] = "window"
+            with self.assertRaisesRegex(ValueError, "pixel evidence"):
+                measurements(entry, "linux", "enquadre")
+
     def test_complete_comparable_run_leads_all_26_cells(self):
         report = evaluate(*evidence(), COMMIT)
         self.assertTrue(report["passed"])
