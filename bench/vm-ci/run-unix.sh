@@ -18,18 +18,13 @@ case "$platform" in
   macos)
     bash bench/mac-latency/build.sh
     harness=bench/mac-latency/MacBench.app
+    caffeinate -du -w "$$" &
+    "$harness/Contents/MacOS/mac-latency" input --steps keys:esc
     swift - <<'SWIFT'
 import AppKit
-func inspectDock() {
-    for w in CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]] where w["kCGWindowOwnerName"] as? String == "Dock" {
-        print(w["kCGWindowName"] ?? "", w["kCGWindowLayer"] ?? "", w["kCGWindowBounds"] ?? "")
-    }
+for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as! [[String: Any]] where w["kCGWindowOwnerName"] as? String == "Dock" {
+    print(w["kCGWindowName"] ?? "", w["kCGWindowLayer"] ?? "", w["kCGWindowAlpha"] ?? "")
 }
-inspectDock()
-let screen = CGDisplayBounds(CGMainDisplayID())
-CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: screen.midX, y: screen.midY), mouseButton: .left)?.post(tap: .cghidEventTap)
-Thread.sleep(forTimeInterval: 0.5)
-inspectDock()
 SWIFT
     mkdir mount
     hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" "$package"
