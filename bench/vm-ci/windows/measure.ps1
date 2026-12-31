@@ -17,6 +17,7 @@ function Get-OwnedApps {
 }
 $env:ENQUADRE_BENCH_PROCESS_DIRECTORY = $installDir
 $env:ENQUADRE_BENCH_COMPOSED_EDITOR_PIXELS = '1'
+$env:ENQUADRE_BENCH_TRACE = "1"
 $capture = Join-Path $Root 'capture-latency.exe'
 $editor = $capture
 if (Test-Path $Output) { throw 'Refusing to overwrite an existing run' }
