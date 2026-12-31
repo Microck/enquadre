@@ -12,7 +12,7 @@ Enquadre runs offline. On Windows the tray idles at {PLATFORM_HEADLINE_STATS.win
 <Cards>
   <Card title="Install" href="/docs/install/">Download the build for your system and set your shortcut.</Card>
   <Card title="Capture" href="/docs/capture/">Select a region or a window, then copy, save or edit it.</Card>
-  <Card title="Edit" href="/docs/editor/">Add arrows, text, redaction, numbered steps and a background frame.</Card>
+  <Card title="Edit" href="/docs/editor/">Add arrows, text, manual or automatic PII redaction, OCR text copy, numbered steps, and a background frame.</Card>
   <Card title="After capture" href="/docs/after-capture/">Run your own command after every capture, for example an upload.</Card>
 </Cards>
 
@@ -23,3 +23,5 @@ The tray is plain native code with no UI framework loaded, which is why it stays
 The editor and the settings window are [GPUI](https://www.gpui.rs) processes that the tray starts from the same executable. Each process exits when you close its window.
 
 On Windows, the tray starts an editor process in the background when a capture begins, so **Edit** opens at once. **Copy**, **Save**, and **Escape** close that editor process unused. On macOS and Linux, the capture screen runs in the GPUI process as well.
+
+Optional helpers for PaddleOCR and Auto PII also run as short-lived local processes and exit as soon as a scan finishes, so idle memory stays unchanged.

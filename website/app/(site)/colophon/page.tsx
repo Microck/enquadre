@@ -14,6 +14,7 @@ const ROWS: { label: string; value: string; href?: string }[] = [
   { label: 'Typefaces', value: 'Inter & Ioskeley Mono', href: 'https://rsms.me/inter' },
   { label: 'Icons', value: 'Hugeicons Free (MIT) & Lucide', href: 'https://hugeicons.com' },
   { label: 'Editor layout', value: 'Inspired by edit.here (MIT)', href: 'https://github.com/opencoredev/edit.here' },
+  { label: 'Optional PII model', value: 'newmean-ai/pii-small (Apache-2.0)', href: 'https://huggingface.co/newmean-ai/pii-small' },
   { label: 'License', value: 'AGPLv3', href: `${REPO_URL}/blob/main/LICENSE` },
 ];
 
@@ -30,8 +31,8 @@ export default function ColophonPage() {
         <a href="https://github.com/Microck" target="_blank" rel="noopener noreferrer">
           Microck
         </a>{' '}
-        as one Rust crate: native OS code for the tray, short-lived GPUI processes for the editor
-        and settings.
+        in Rust: native OS code for the tray, short-lived GPUI processes for the editor and
+        settings, and an optional standalone helper binary for local PII detection.
       </p>
 
       <div className="colophon-table">

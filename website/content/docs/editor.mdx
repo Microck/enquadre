@@ -1,6 +1,6 @@
 ---
 title: Editor
-description: Mark up a capture with arrows, text, redaction, crop, numbered steps and a frame.
+description: Mark up a capture with arrows, text, manual or automatic PII redaction, OCR, crop, numbered steps, and a frame.
 ---
 
 To open the editor, use one of these:
@@ -24,14 +24,14 @@ Text, Shapes, Arrow, and Pen share a foreground color and size. The last color s
 - **Text** has separate **Text** and **Background** colors. Choose **No background** for transparent text boxes.
 - **Shapes** (the square icon) draws rectangles, circles, and straight lines. Choose a shape below the dock, then drag. Hold **Shift** while drawing a rectangle to make a square.
 - Rectangles and circles start with an outline. Choose **Stroke** or **Fill**, then pick a color. Choose **No fill** to leave the inside transparent.
-- **Redact** covers an area with pixels, blur, or black, and includes **Auto PII** to detect and cover sensitive text automatically. Use black to hide content completely. Pixels and blur can leave content readable.
+- **Redact** covers an area (or everything outside it with **Outside**) with pixels, blur, or black, and includes **Auto PII** to detect and cover sensitive data automatically. Use black to hide content completely. Pixels and blur can leave content readable.
 - **Crop** has Free, 1:1, 4:3, 16:9 and 9:16 presets.
 - **Frame** adds a background, padding, rounded corners, and a shadow. The background is one of ten presets, a custom color, or none. **Copy** and **Save** include the frame.
 - **Spotlight** dims everything outside a box.
 - **Numbered step** places numbered markers. Each click adds the next number.
 - **Color picker** samples any pixel from the image with a zoomed loupe, sets it as the active drawing color, and copies its `#RRGGBB` hex code.
 
-The editor remembers your last tool, colors, sizes, and export format. The export menu also sets the JPEG quality. WebP export is lossless.
+The editor remembers your last tool, colors, sizes, and export format. The export menu also sets the JPEG quality. WebP export is lossless. PNG and WebP exports zero hidden RGB values under fully transparent pixels so masked areas do not leak underneath transparency.
 
 ## Copy text
 
@@ -39,18 +39,20 @@ The editor remembers your last tool, colors, sizes, and export format. The expor
 
 The first time you use **Copy text**, choose your system engine or **Download PaddleOCR**. The button shows the download size for your device. Enquadre reads the current capture and remembers your choice. You can also set your default engine directly under **Settings → Text recognition** and download PaddleOCR there or on first use.
 
-PaddleOCR runs offline after installation. The optional download is available on x64 Windows and on x64 or Arm64 macOS and Linux with glibc. On Windows, the worker requires the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). Flatpak and other unsupported installations use the system engine. Windows uses Windows.Media.Ocr, macOS uses Vision, and Linux uses Tesseract (installed separately).
+PaddleOCR runs offline after installation. The optional download is available on x64 Windows and on x64 or Arm64 macOS and Linux with glibc. On Windows, the worker requires the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). Flatpak and other unsupported installations use the system engine. Windows uses Windows.Media.Ocr, macOS uses Vision, and Linux uses Tesseract (installed separately). Text covered by solid black redactions or opaque annotations is excluded when copying text.
 
 ## Auto-redact PII
 
-**Auto PII** in the Redact bar (or **Ctrl+Shift+R**) scans the capture locally and covers detected sensitive data with solid black boxes. Every box stays editable afterward, and one **Ctrl+Z** undoes the entire batch.
+**Auto PII** in the Redact bar (or **Ctrl+Shift+R**, **Cmd+Shift+R** on macOS) scans the capture locally and covers detected sensitive data with solid black boxes. Solid black is used by default because pixelation and blur can leave characters recoverable. Every box stays editable afterward so you can move, resize, restyle, or delete individual items, and one **Ctrl+Z** undoes the entire batch.
 
-The first time you run **Auto PII**, choose **Use basic scan** or **Download PII model** (about 12.7 MB total for the local model and helper; the button shows the exact download size for your device):
+The first time you run **Auto PII**, choose **Use basic scan** or **Download PII model** (12.7 MB total for the 9.7 MB model files plus the optional helper archive, or 9.7 MB if the helper is already beside Enquadre; the button shows the exact download size for your device):
 
-- **Basic scan** works immediately with no download. It detects emails, phone numbers, payment cards, IBANs, Spanish IDs, US SSNs, IP addresses, API keys, and bearer tokens from recognized text.
-- **PII model** downloads the local `newmean-ai/pii-small` model and helper once, then runs offline. It adds detection for person names, street addresses, account handles, QR codes, and 1D barcodes.
+- **Basic scan** works immediately with no download using local OCR and deterministic rules. It detects emails, phone numbers, Luhn-validated payment cards and inline CVVs, IBANs, Spanish national and tax IDs (DNI, NIE, CIF), US Social Security numbers, IPv4 and IPv6 addresses, private key headers, API keys, bearer tokens, URI credentials, and password or secret assignments.
+- **PII model** downloads the pinned `newmean-ai/pii-small` Q4 model (Apache-2.0) and the short-lived `enquadre-pii` helper once, then runs completely offline. It adds local named-entity recognition for person names, street addresses, account handles, dates of birth, and additional ID or financial numbers, plus QR codes and 1D barcodes (Code 128, Code 39, EAN-13, EAN-8, UPC-A, and UPC-E).
 
-Change your default mode, download the model, or remove it anytime under **Settings → Auto-redact**. The Flatpak runtime does not include Tesseract or optional downloads, so **Auto PII** is unavailable in the Flatpak; use the AppImage or the tarball.
+The `enquadre-pii` helper reads the capture over stdin without writing an unredacted temporary file to disk, then exits as soon as it returns the boxes so idle memory returns to zero. When PaddleOCR is installed and **Text recognition** is not overridden to system OCR, the helper reuses the installed PaddleOCR `small` models for character-level boxes without a second OCR download.
+
+The optional PII model download is available on x64 and Arm64 Windows, macOS, and Linux with glibc. Change your default mode, download the model, or remove both the model and helper folders anytime under **Settings → Auto-redact** (or set `pii-mode basic` or `pii-mode model` in `settings.txt`). The Flatpak runtime does not include Tesseract or optional downloads, so **Auto PII** is unavailable in the Flatpak; use the AppImage or the tarball.
 
 ## Shortcuts
 

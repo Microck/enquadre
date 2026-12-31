@@ -3,7 +3,7 @@ title: Building
 description: Build Enquadre from source and preview the editor on Linux.
 ---
 
-Enquadre is one Rust crate. Install Rust with rustup, then run:
+Enquadre builds as the default Rust crate in this repository (the optional `pii/` workspace member builds the separate `enquadre-pii` helper binary). Install Rust with rustup, then run:
 
 ```sh
 git clone https://github.com/Microck/enquadre.git
@@ -13,6 +13,8 @@ cargo test --release
 ```
 
 Release packages use whole-program optimization. Build with `--profile dist-windows` on Windows or `--profile dist` on macOS and Linux to reproduce the packaged binary.
+
+To build the optional local PII helper binary alongside a source build, run `cargo build -p enquadre-pii --release --locked` and place `enquadre-pii` next to `Enquadre` (or set `ENQUADRE_PII_BIN` to its path).
 
 ## Windows
 
@@ -70,7 +72,7 @@ A `"shot <file.png>"` step saves the window at that point. The script lists the 
 
 With `ENQUADRE_TRACE=1` set, Enquadre prints timestamps to stderr at four points: the shortcut arrives, the desktop capture finishes, the capture screen appears, and the capture screen paints.
 
-For fuller day-to-day lag analysis, launch Enquadre with `--debug` or `--debug=<path>`. When enabled, Enquadre writes a JSONL trace of capture phases, slow paint or render frames (8 ms or longer), editor handoff, compositing, export encoding, OCR, and child processes (`--editor`, `--capture`, `--settings`) to `debug.jsonl` in the settings folder or the given path without blocking the UI thread. Without the flag, debug logging stays off and spawns no background writer or files.
+For fuller day-to-day lag analysis, launch Enquadre with `--debug` or `--debug=<path>`. When enabled, Enquadre writes a JSONL trace of capture phases, slow paint or render frames (8 ms or longer), editor handoff, compositing, export encoding, OCR, PII scans, and child processes (`--editor`, `--capture`, `--settings`) to `debug.jsonl` in the settings folder or the given path without blocking the UI thread. Without the flag, debug logging stays off and spawns no background writer or files.
 
 ## Releases
 
@@ -83,7 +85,7 @@ To publish a release:
 
 The release workflow, `.github/workflows/release.yml`, rejects a tag that does not match `Cargo.toml`. For a matching tag, the workflow does these things:
 
-- It tests and builds Enquadre on every platform.
+- It tests and builds Enquadre and the optional `enquadre-pii` helper on every platform.
 - It packages the Windows installer and portable zip with NSIS from `packaging/windows/`.
 - It signs, notarizes, and packages the macOS disk images.
 - It packages the Linux AppImage, Flatpak, and tarball with `packaging/linux/package.sh`.

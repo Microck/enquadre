@@ -1,6 +1,6 @@
 ---
 title: Linux
-description: Tray hosts, Wayland shortcuts, multi-monitor capture and OCR on Linux.
+description: Tray hosts, Wayland shortcuts, multi-monitor capture, OCR, and Auto PII on Linux.
 ---
 
 ## Tray
@@ -38,8 +38,10 @@ To quick save into another folder, grant the Flatpak access to that folder:
 flatpak override --user --filesystem=<folder> dev.micr.enquadre
 ```
 
-The Flatpak runtime does not include `tesseract`, so **Copy text** does not work in the Flatpak. For OCR, use the AppImage or the tarball.
+The Flatpak sandbox has no network access and does not include `tesseract`, so **Copy text** and **Auto PII** do not work in the Flatpak. For OCR or Auto PII, use the AppImage or the tarball.
 
-## OCR
+## OCR and Auto PII
 
-**Copy text** in the editor runs `tesseract`. To use **Copy text**, install the `tesseract-ocr` package from your distribution.
+**Copy text** and **Auto PII** (Basic scan) use `tesseract` by default on Linux. Install the `tesseract-ocr` package from your distribution, or download offline PaddleOCR under **Settings → Text recognition** (available on amd64 and arm64 glibc builds).
+
+For full local PII detection (person names, street addresses, account handles, dates of birth, QR codes, and 1D barcodes), download the optional PII model (12.7 MB, amd64 and arm64 glibc) under **Settings → Auto-redact**. When both PaddleOCR and the PII model are installed, the `enquadre-pii` helper reuses the installed PaddleOCR models automatically.

@@ -17,7 +17,7 @@ Every release also includes `SHA256SUMS.txt` and its minisign signature, `SHA256
 minisign -Vm SHA256SUMS.txt -P RWQoTOD5d12SRNF8podL/UL5TdcLwy/B3X8R1ZCs5Wu36gtrV7Gm8wjK
 ```
 
-In-app updates check both the signature and the hash before they install anything.
+In-app updates check both the signature and the hash before they install anything. The optional `enquadre-pii` helper archives published with each release are listed in `SHA256SUMS.txt` as well. On macOS the helper binary is signed with an Apple Developer ID, and on Windows and Linux it is not code-signed.
 
 For Windows, the plan is free code signing provided by [SignPath.io](https://about.signpath.io/), with a certificate by [SignPath Foundation](https://signpath.org/). Enquadre is not approved for that program yet, so no Windows release carries the signature today.
 

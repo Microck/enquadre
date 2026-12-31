@@ -10,7 +10,7 @@ import { RelatedLinks } from '@/components/site/SitePrimitives';
 export const metadata: Metadata = {
   title: 'Features',
   description:
-    'Window and region capture, GPUI annotation editor, redaction, mesh frames, offline OCR, and after-capture hooks.',
+    'Window and region capture, GPUI annotation editor, manual and automatic PII redaction, mesh frames, offline OCR, and after-capture hooks.',
 };
 
 export default function FeaturesPage() {
@@ -18,7 +18,7 @@ export default function FeaturesPage() {
     <article className="article">
       <header className="docs-header">
         <h1>Features</h1>
-        <p className="tagline">Capture, annotate, extract text, and wire your own hooks.</p>
+        <p className="tagline">Capture, annotate, auto-redact PII, extract text, and wire your own hooks.</p>
       </header>
 
       <section id="capture">
@@ -35,7 +35,7 @@ export default function FeaturesPage() {
       </section>
 
       <section id="workflow">
-        <h2>OCR and automation</h2>
+        <h2>OCR, Auto PII, and hooks</h2>
         <WorkflowVisualGrid />
       </section>
 
@@ -49,13 +49,15 @@ export default function FeaturesPage() {
               <div><span className="shortcut-keys"><code>Arrows</code></span><span>Move 1 px (10 px with Ctrl)</span></div>
               <div><span className="shortcut-keys"><code>Shift+Arrows</code></span><span>Resize selection</span></div>
               <div><span className="shortcut-keys"><code>R</code> <code>W</code> <code>M</code></span><span>Last region, snap, magnifier</span></div>
+              <div><span className="shortcut-keys"><code>G</code> <code>C</code></span><span>Crosshair guides, copy pixel hex</span></div>
             </div>
           </div>
           <div className="shortcut-col">
             <h3>Editor</h3>
             <div className="shortcut-list">
-              <div><span className="shortcut-keys"><code>1-9</code> <code>S</code> <code>N</code></span><span>Switch annotation tools</span></div>
+              <div><span className="shortcut-keys"><code>1-9</code> <code>S</code> <code>N</code> <code>I</code></span><span>Switch tools and color picker</span></div>
               <div><span className="shortcut-keys"><code>Ctrl+Shift+C</code></span><span>Copy text (OCR)</span></div>
+              <div><span className="shortcut-keys"><code>Ctrl+Shift+R</code></span><span>Auto-redact PII</span></div>
               <div><span className="shortcut-keys"><code>]</code> <code>F</code> <code>0</code></span><span>Rotate 90°, flip, reset</span></div>
               <div><span className="shortcut-keys"><code>Ctrl+V</code> <code>Ctrl+D</code></span><span>Paste layer or duplicate</span></div>
             </div>

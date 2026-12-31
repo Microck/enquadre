@@ -131,7 +131,7 @@ export const PRIMARY_NAV: NavItem[] = [
     toc: [
       { id: 'capture', label: 'Capture' },
       { id: 'editor', label: 'Annotation editor' },
-      { id: 'workflow', label: 'OCR and automation' },
+      { id: 'workflow', label: 'OCR, PII, and hooks' },
       { id: 'shortcuts', label: 'Shortcuts and config' },
     ],
   },
@@ -658,7 +658,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'What is enquadre?',
         answer: [
-          'A free, offline Rust screenshot tool for Windows, macOS, and Linux with region and window capture, a separate GPUI annotation editor, and offline OCR.',
+          'A free, offline Rust screenshot tool for Windows, macOS, and Linux with region and window capture, a separate GPUI annotation editor, offline OCR, and local PII auto-redaction.',
         ],
       },
       {
@@ -668,9 +668,9 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         ],
       },
       {
-        question: 'Will you add screen recording, cloud storage, or AI features?',
+        question: 'Will you add screen recording, cloud storage, or an AI suite?',
         answer: [
-          'No. Updates stay focused on bug fixes, lower latency, smaller binaries, and small daily polish.',
+          'No. Enquadre stays a focused offline screenshot tool with updates aimed at bug fixes, lower latency, smaller binaries, and small daily polish. Optional local utilities like PaddleOCR and Auto PII run only on demand, stay out of the tray process, and never upload captures.',
         ],
       },
     ],
@@ -682,7 +682,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'How does enquadre idle at 1.4 MiB on Windows?',
         answer: [
-          'The tray runs in plain native OS code with no UI framework loaded, and the GPUI editor runs in a separate process that releases the screenshot when closed.',
+          'The tray runs in plain native OS code with no UI framework loaded, and the GPUI editor runs in a separate process that releases the screenshot when closed. Optional OCR and PII helpers run only during a scan and exit immediately afterward, adding zero idle memory.',
         ],
       },
       {
@@ -706,7 +706,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'Does enquadre send telemetry or upload captures?',
         answer: [
-          'No. Enquadre runs offline by default with no account, analytics, or built-in uploads.',
+          'No. Enquadre runs offline by default with no account, analytics, or built-in uploads. Optional PaddleOCR and PII model downloads happen only when you opt in, and all recognition and auto-redaction run locally on your machine.',
         ],
       },
       {
@@ -749,6 +749,13 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         question: 'How does offline OCR work?',
         answer: [
           'Press Ctrl+Shift+C (Cmd+Shift+C on macOS) in the editor to copy text using system OCR or an optional 32 MB offline PaddleOCR download.',
+        ],
+      },
+      {
+        question: 'How does Auto PII redaction work?',
+        answer: [
+          'Press Ctrl+Shift+R (Cmd+Shift+R on macOS) or click Auto PII in the Redact bar. Basic scan runs immediately with no download using local OCR and deterministic rules for emails, phone numbers, payment cards, IBANs, Spanish IDs, US SSNs, IP addresses, API keys, URI credentials, and bearer tokens.',
+          'An optional 12.7 MB local download adds the pinned newmean-ai/pii-small model (Apache-2.0) and the short-lived enquadre-pii helper (verified by SHA-256 and minisign) to also detect person names, street addresses, account handles, dates of birth, QR codes, and 1D barcodes offline. Auto-redacted boxes default to solid black, stay editable, and undo in one Ctrl+Z. Auto PII is unavailable in the Flatpak sandbox; use the AppImage or tarball on Linux.',
         ],
       },
     ],

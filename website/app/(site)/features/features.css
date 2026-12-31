@@ -1278,7 +1278,112 @@
   color: #fafafa;
 }
 
-/* Card 8: Miniature Alloy settings.txt + live after-capture hook runner */
+/* Card 8: Miniature GPUI Editor Auto PII redaction flow */
+.feat-pii-canvas {
+  position: relative;
+  flex: 1;
+  padding: 8px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle, rgba(85, 85, 93, 0.45) 1px, transparent 1.2px) 8px 8px / 16px 16px,
+    #161619;
+  overflow: hidden;
+}
+
+.feat-pii-canvas.is-sweeping .feat-ocr-beam {
+  animation: featOcrSweep 820ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
+.feat-pii-shot {
+  width: 100%;
+  border-radius: 5px;
+  background: #f6f5f7;
+  border: 1px solid #dfdde2;
+  padding: 6px 8px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.feat-pii-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--docs-mono);
+  font-size: 9px;
+  line-height: 1.2;
+}
+
+.feat-pii-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.feat-pii-k {
+  color: #71717a;
+  flex-shrink: 0;
+}
+
+.feat-pii-v {
+  padding: 1.5px 5px;
+  border-radius: 2px;
+  color: #27272a;
+  background: transparent;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.feat-pii-v.is-black {
+  color: transparent;
+  background: #09090b;
+  user-select: none;
+}
+
+.feat-pii-qr {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 1px solid #e4e1e7;
+  color: #16161a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.feat-pii-qr::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #09090b;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.feat-pii-qr.is-black::after {
+  opacity: 1;
+}
+
+.feat-card-wide {
+  grid-column: 1 / -1;
+}
+
+.feat-card-wide .feat-stage-capture {
+  height: 196px;
+}
+
+/* Card 9: Miniature Alloy settings.txt + live after-capture hook runner */
 .feat-hook-win {
   position: relative;
   flex: 1;

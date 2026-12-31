@@ -25,6 +25,7 @@
 2. **snap or drag** a window, inner pane, or custom region, then nudge by 1 px with arrow keys.
 3. **copy, save, or annotate** with arrows, text, redaction, numbered steps, spotlight, and mesh frames.
 4. **copy text offline** with `Ctrl+Shift+C` using system ocr or optional PaddleOCR.
+5. **auto-redact pii locally** with `Ctrl+Shift+R` in the redact bar using the built-in basic scan or an optional offline model (12.7 MB) with qr and 1d barcode detection.
 
 turn on **quick copy** or **quick save** in settings to finish on mouse release with no floating bar, or try the interactive preview on [enquadre.micr.dev](https://enquadre.micr.dev/).
 
@@ -41,8 +42,8 @@ measured on one setup per platform using the code released in 0.1.17. see [bench
 ## why it stays light
 
 - **plain native tray.** runs with no ui framework loaded, so windows idle memory stays at 1.4 MiB.
-- **separate gpui editor.** runs separately from the tray and releases the screenshot on close.
-- **offline by default.** no account, no cloud drive, and no telemetry. direct installs check `enquadre.micr.dev/latest.json` daily and can install verified updates in place (disable in settings; package managers skip it).
+- **separate gpui editor.** runs separately from the tray and releases the screenshot on close; optional ocr and pii helpers exit right after each scan so idle ram stays unchanged.
+- **offline by default.** no account, no cloud drive, and no telemetry. direct installs check `enquadre.micr.dev/latest.json` daily and can install verified updates in place (disable in settings; package managers skip it). optional PaddleOCR and pii model downloads only happen when you opt in, and everything runs locally.
 - **finished scope.** updates fix bugs, cut latency or footprint, and add small quality-of-life refinements instead of growing into a 500 MB recorder or cloud suite.
 
 ## install
@@ -56,7 +57,7 @@ download from [releases](https://github.com/Microck/enquadre/releases/latest) (v
 | linux (amd64, arm64) | AppImage, Flatpak, or `.tar.xz` | `Ctrl+Shift+F9` (X11) |
 
 - **macos.** grant screen recording permission in the first-launch welcome window.
-- **linux.** needs a statusnotifieritem tray host. on wayland, bind `Enquadre --capture` in desktop keyboard settings ([linux docs](https://enquadre.micr.dev/docs/linux/)).
+- **linux.** needs a statusnotifieritem tray host. on wayland, bind `Enquadre --capture` in desktop keyboard settings ([linux docs](https://enquadre.micr.dev/docs/linux/)). the Flatpak sandbox has no tesseract or optional downloads, so use the AppImage or tarball for ocr and auto-redact pii.
 
 ## after capture
 
@@ -77,6 +78,7 @@ after curl -s -F file=@{file} https://example.com/upload
 | capture | `r` / `w` / `m` / `g` / `c` | last region, window snap, magnifier, crosshair guides, copy pixel hex |
 | editor | `1-9` / `s` / `n` / `i` | switch annotation tools and color picker |
 | editor | `Ctrl+Shift+C` | copy text (ocr) |
+| editor | `Ctrl+Shift+R` | auto-redact pii (basic scan or local model) |
 
 full shortcut lists live in the [capture](https://enquadre.micr.dev/docs/capture/) and [editor](https://enquadre.micr.dev/docs/editor/) docs. plain-text `settings.txt` lives in `%LOCALAPPDATA%\Enquadre` (windows), `~/Library/Application Support/Enquadre` (macos), or `~/.config/Enquadre` (linux).
 
@@ -96,6 +98,6 @@ use `--profile dist` for release sizing. windows needs the msvc toolchain and wi
 
 ## credits and license
 
-editor layout inspired by [edit.here](https://github.com/opencoredev/edit.here) (mit). icons from [hugeicons](https://hugeicons.com) free icons (mit); capture sounds from [cuelume](https://github.com/danielwh2/cuelume) (mit); inter and [ioskeley mono](https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0) fonts under the sil open font license.
+editor layout inspired by [edit.here](https://github.com/opencoredev/edit.here) (mit). icons from [hugeicons](https://hugeicons.com) free icons (mit); capture sounds from [cuelume](https://github.com/danielwh2/cuelume) (mit); optional pii model from [newmean-ai/pii-small](https://huggingface.co/newmean-ai/pii-small) (Apache-2.0) and secret patterns adapted from Betterleaks/Gitleaks (mit); inter and [ioskeley mono](https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0) fonts under the sil open font license.
 
 copyright (c) 2026 Microck. licensed under the [GNU Affero General Public License, version 3 only](LICENSE). third-party components keep their own licenses.
