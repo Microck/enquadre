@@ -5,7 +5,7 @@ shift
 case "$package" in
   flameshot) name=Flameshot; args=(--app /usr/bin/flameshot --trigger-command 'flameshot gui' --action overlay) ;;
   ksnip) name=ksnip; args=(--app /usr/bin/ksnip --trigger-command 'ksnip -r' --action release) ;;
-  kde-spectacle) set -- qml-module-org-kde-kirigami2 qml-module-qtquick-layouts qml-module-qtquick-controls2 qml-module-qtquick-shapes; name=Spectacle; args=(--app /usr/bin/spectacle --trigger-command 'spectacle -r' --on-demand --action overlay) ;;
+  kde-spectacle) set -- qml-module-org-kde-kirigami2 qml-module-qtquick-layouts qml-module-qtquick-controls2 qml-module-qtquick-shapes; name=Spectacle; args=(--app /usr/bin/spectacle --trigger-command 'spectacle --background --region' --on-demand --action overlay) ;;
   shutter) set -- desktop-file-utils; name=Shutter; args=(--app /usr/bin/shutter --trigger-command 'shutter -s' --resident-arg=--min_at_startup --action preview:ctrl+e --confirm return --preview-title-suffix ' - Shutter' --editor-title-suffix ' - Shutter DrawingTool') ;;
   *) exit 2 ;;
 esac

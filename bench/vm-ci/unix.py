@@ -158,23 +158,46 @@ def main():
     capture = [*identity, *trigger]
     if not mac:
         capture += ["--gap", "2500", "--window", "2500"]
+    # Shutter presents its main window even on Escape by default. Keep the fixture
+    # visible for capture checks and enable the preview again for editor trials.
+    shutter = app == Path("/usr/bin/shutter")
+    preferences = Path.home() / ".shutter/settings.xml"
+
+    def start_capture():
+        if shutter:
+            preferences.write_bytes(original.replace(b'present_after="1"', b'present_after=""'))
+        start()
+
+    def start_editor():
+        stop(app)
+        if shutter:
+            preferences.write_bytes(original)
+        start()
+
     try:
         if mac:
             permission = measure("permissions", "check", 1)[0]
             if not all(permission.get(key) for key in ("accessibility", "screen_recording")):
                 raise RuntimeError("MacBench needs Accessibility and Screen Recording permission")
-        start()
+        if shutter:
+            start()
+            stop(app)
+            original = preferences.read_bytes()
+            if original.count(b'present_after="1"') != 1:
+                raise RuntimeError("Shutter did not initialize its preview setting")
+        start_capture()
         measure("capture-proof", "pattern", 1, *capture, "--runs", 1)
+        if shutter:
+            start_editor()
         measure("editor-proof", "editor", 1, *editor, "--runs", 1)
         stop(app)
         if not args.probe_only:
-            start()
+            start_capture()
             time.sleep(180)
             if not args.on_demand:
                 measure("idle", "mem", 12, *identity, "--samples", 12, "--interval", 5)
             measure("capture", "pattern", 21, *capture, "--runs", 21)
-            stop(app)
-            start()
+            start_editor()
             measure("editor", "editor", 11, *editor, "--runs", 11)
         (output / "complete.txt").write_text("probe\n" if args.probe_only else "full\n")
     finally:
