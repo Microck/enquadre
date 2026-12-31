@@ -761,6 +761,7 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;
+                    window_ref.window.state.borrow_mut().renderer.x11_mapped().log_err();
                 }
                 state.update_refresh_loop(event.window);
             }

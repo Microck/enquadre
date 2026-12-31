@@ -35,6 +35,7 @@ pub(crate) enum Surface {
         window: u32,
         gc: u32,
         depth: u8,
+        mapped: bool,
     },
     #[cfg(all(not(target_os = "windows"), feature = "wayland"))]
     Wayland {
@@ -91,6 +92,7 @@ impl Surface {
             window,
             gc,
             depth,
+            mapped: false,
         })
     }
 
@@ -134,6 +136,7 @@ impl Surface {
                 window,
                 gc,
                 depth,
+                mapped,
             } => {
                 // PutImage requests must fit the server's negotiated maximum. Sending
                 // complete rows preserves scanline padding and physical window coordinates.
@@ -144,11 +147,20 @@ impl Surface {
                     "X11 frame row exceeds maximum request size"
                 );
                 let rows = (max_bytes / stride).min(u16::MAX as usize);
+                // PutImage to an unmapped window is discarded. Let the server
+                // paint the latest prepared frame as the window becomes visible.
+                let drawable = if *mapped {
+                    *window
+                } else {
+                    let pixmap = connection.generate_id()?;
+                    connection.create_pixmap(*depth, pixmap, *window, width.try_into()?, height.try_into()?)?;
+                    pixmap
+                };
                 for (i, chunk) in bytes.chunks(rows * stride).enumerate() {
                     connection
                         .put_image(
                             xproto::ImageFormat::Z_PIXMAP,
-                            *window,
+                            drawable,
                             *gc,
                             u16::try_from(width)?,
                             u16::try_from(chunk.len() / stride)?,
@@ -159,6 +171,12 @@ impl Surface {
                             chunk,
                         )?
                         .ignore_error();
+                }
+                if !*mapped {
+                    let attrs = xproto::ChangeWindowAttributesAux::new().background_pixmap(drawable);
+                    connection.change_window_attributes(*window, &attrs)?;
+                    // X retains the backing storage until the background changes.
+                    connection.free_pixmap(drawable)?;
                 }
                 connection.flush()?;
             }

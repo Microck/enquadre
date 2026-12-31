@@ -176,6 +176,22 @@ impl SoftwareRenderer {
         }
     }
 
+    #[cfg(all(not(target_os = "windows"), feature = "x11"))]
+    pub(crate) fn x11_mapped(&mut self) -> anyhow::Result<()> {
+        use x11rb::protocol::xproto::{ChangeWindowAttributesAux, ConnectionExt};
+
+        match &mut self.surface {
+            Surface::X11 { connection, window, mapped, .. } if !*mapped => {
+                *mapped = true;
+                // Later exposures must never restore the initial screenshot.
+                let attrs = ChangeWindowAttributesAux::new().background_pixmap(x11rb::NONE);
+                connection.change_window_attributes(*window, &attrs)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(crate) fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
         #[cfg(target_os = "windows")]
         if self.size != size {
