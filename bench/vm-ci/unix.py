@@ -165,7 +165,7 @@ def main():
 
     def start_capture():
         if shutter:
-            preferences.write_bytes(original.replace(b'present_after="1"', b'present_after=""'))
+            preferences.write_bytes(original.replace(b'present_after="1"', b'present_after="0"'))
         start()
 
     def start_editor():
@@ -186,6 +186,8 @@ def main():
             if original.count(b'present_after="1"') != 1:
                 raise RuntimeError("Shutter did not initialize its preview setting")
         start_capture()
+        if shutter:
+            subprocess.Popen(["bash","-c",'for i in {1..9}; do scrot "trial/screen-$i.png"; sleep 1; done'])
         measure("capture-proof", "pattern", 1, *capture, "--runs", 1)
         if shutter:
             start_editor()
