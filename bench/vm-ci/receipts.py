@@ -48,8 +48,13 @@ def run_receipt(folder, platform, excluded):
                 f"{folder}: missing interactive desktop restoration")
         restoration = (folder / "desktop-restored.txt").read_text(
             encoding="utf-8-sig").splitlines()
-        require("Input desktop Default" in restoration and "Benchmark desktop present 0" in restoration,
-                f"{folder}: owner desktop restoration failed")
+        if "vm" in environment:
+            require(restoration and restoration[0].split("\t")[::2] == ["session", "Default"]
+                    and restoration[1:] == environment["display"],
+                    f"{folder}: hosted console changed during measurement")
+        else:
+            require("Input desktop Default" in restoration and "Benchmark desktop present 0" in restoration,
+                    f"{folder}: owner desktop restoration failed")
         app, *observers = (entry["Hash"].lower() for entry in hashes)
     else:
         app, *observers = hashes.values()

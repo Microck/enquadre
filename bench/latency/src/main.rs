@@ -700,7 +700,7 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
             for (i, step) in prep.iter().chain(std::iter::once(last)).enumerate() {
                 let is_last = i == prep.len();
                 match *step {
-                    Ok(k) => { if is_last { up = tool_windows(&processes(&names)); asked = now() } press(&[k]) }
+                    Ok(k) => { if is_last { up = tool_windows(&processes(&names)); asked = now() } press(&[k]); }
                     Err((x, y)) => {
                         mouse(x, y, width, height, None);
                         std::thread::sleep(Duration::from_millis(50));

@@ -57,8 +57,8 @@ ConvertTo-Json -InputObject $inventory | Set-Content "$root/inventory.json"
 try {
     & "$PSScriptRoot/measure.ps1" -Root $root -Output $output -ProbeOnly:$ProbeOnly
 } finally {
-    & "$root/display-audit.exe" | Tee-Object -FilePath "$root/final.tsv"
-    if ($LASTEXITCODE -or (Compare-Object (Get-Content "$root/display-pin.tsv") (Get-Content "$root/final.tsv") -CaseSensitive)) {
+    & "$root/display-audit.exe" | Tee-Object -FilePath "$output/desktop-restored.txt"
+    if ($LASTEXITCODE -or (Compare-Object (Get-Content "$root/display-pin.tsv") (Get-Content "$output/desktop-restored.txt") -CaseSensitive)) {
         throw 'Console or display changed during measurement'
     }
 }

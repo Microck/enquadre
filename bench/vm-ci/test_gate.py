@@ -372,7 +372,7 @@ class EnvironmentTests(unittest.TestCase):
                 (folder / "environment.json").write_text(json.dumps(environment))
                 for marker in ("complete.txt", "cleanup.txt"):
                     (folder / marker).touch()
-                (folder / "desktop-restored.txt").write_text("Input desktop Default\nBenchmark desktop present 0\n")
+                (folder / "desktop-restored.txt").write_text("\n".join(["session\t2\tDefault", *environment["display"]]))
                 run = tool(20)["runs"][0]
                 for filename, rows in (("capture.jsonl", run["captures"]), ("editor.jsonl", run["editors"])):
                     (folder / filename).write_text("".join(json.dumps(row) + "\n" for row in rows))
