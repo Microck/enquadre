@@ -3,6 +3,7 @@
 
 import argparse
 import gzip
+import hashlib
 import json
 import math
 import re
@@ -16,6 +17,8 @@ ROSTER = {
     "linux": ("Flameshot", "ksnip", "Spectacle", "Shutter"),
 }
 PLATFORMS = tuple(ROSTER)
+WINDOWS_RUNS = 3
+CAPTURE_PROTOCOL = "marker-v1"
 EXCLUSIONS = {
     "windows": {name: {"editor_ms"} for name in
                 ("Flameshot", "Lightshot", "Snipaste", "PixPin", "Snow Shot")},
@@ -125,9 +128,70 @@ def environments_match(reference, measured, platform):
 def samples(rows, count, label):
     require(isinstance(rows, list) and len(rows) == count,
             f"{label}: expected {count} trials")
-    require([row["run"] for row in rows] == list(range(count)),
+    require(all(type(row["run"]) is int and row["run"] == index for index, row in enumerate(rows)),
             f"{label}: missing or duplicate trial IDs")
     return rows
+
+
+def capture_sources():
+    root = Path(__file__).resolve().parents[1] / "latency"
+    sources = [root / "Cargo.toml", root / "Cargo.lock", *sorted((root / "src").rglob("*.rs"))]
+    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sources}
+
+
+def validate_windows_series(tool, environment, name):
+    runs = tool["runs"]
+    require(len(runs) == WINDOWS_RUNS,
+            f"{name}: expected {WINDOWS_RUNS} independent Windows runs using {CAPTURE_PROTOCOL}. "
+            "Remeasure with the current observer.")
+    owners = {Path(file["path"]).name.casefold() for file in tool["package"]["installed_files"]
+              if file["sha256"] == tool["executable_sha256"]}
+    expected_job = {"enquadre": "qualify-enquadre", "Snagit": "snagit-voxl"}.get(name, "benchmark")
+    jobs, machines = set(), set()
+    for run in runs:
+        observed = run["environment"]
+        require(environments_match(environment, observed, "windows"),
+                f"{name}: repeated run machine, OS, display or harness differs")
+        runner = observed["vm"]["runner"]
+        job, machine = runner["GITHUB_RUN_ID"], runner["RUNNER_NAME"]
+        require(runner["GITHUB_JOB"] == expected_job, f"{name}: wrong Windows qualification job")
+        require(isinstance(job, str) and job.isdecimal() and machine
+                and job not in jobs and machine not in machines,
+                f"{name}: reused Windows job or VM")
+        jobs.add(job)
+        machines.add(machine)
+        for row in run["captures"]:
+            label = f"{name} run {job} press {row['run']}"
+            require(row.get("protocol") == CAPTURE_PROTOCOL, f"{label}: obsolete capture observer")
+            exe, _, window = row["top"].partition("/")
+            require(window and exe.casefold() in owners, f"{label}: wrong capture window")
+            frozen = positive(row["frozen"], label)
+            first = positive(row["first_read_ms"], label)
+            source = row["source_frame_ms"]
+            confirmed = positive(row["confirmed_ms"], label)
+            count = row["stable_samples"]
+            gap = positive(row["max_gap_ms"], label)
+            # Observer timestamps and gaps are rounded independently to 0.001 ms.
+            require(type(source) in (float, int) and -150 <= source < first < frozen
+                    and round(frozen - first - gap, 3) <= 0.001
+                    and 2500 - gap - 0.001 <= confirmed <= 2500 and round(confirmed - frozen, 3) >= 300
+                    and type(count) is int and count >= 5 and gap <= 100
+                    and (count - 2) * (gap + 0.001) >= confirmed - frozen,
+                    f"{label}: missing sustained capture evidence")
+
+
+def windows_capture_metrics(presses):
+    return {"first_ms": presses[0], "warm_ms": statistics.median(presses[1:])}
+
+
+def windows_capture_runs(tool):
+    results = []
+    for run in tool["runs"]:
+        presses = [row["frozen"] for row in run["captures"]]
+        results.append({"run_id": run["environment"]["vm"]["runner"]["GITHUB_RUN_ID"],
+                        **windows_capture_metrics(presses), "presses_ms": presses})
+    return results
 
 
 def measurements(tool, platform, name):
@@ -163,8 +227,14 @@ def measurements(tool, platform, name):
         captures = samples(run["captures"], 21, "capture")
         for row in captures:
             require(row["closed"] in allowed_closures, "capture did not close normally")
-            latency = positive(row["frozen"], "frozen capture")
-            values["first_ms" if row["run"] == 0 else "warm_ms"].append(latency)
+        presses = [positive(row["frozen"], "frozen capture") for row in captures]
+        if platform == "windows":
+            # Give each VM one vote, regardless of how its 20 presses cluster.
+            for metric, value in windows_capture_metrics(presses).items():
+                values[metric].append(value)
+        else:
+            values["first_ms"].append(presses[0])
+            values["warm_ms"].extend(presses[1:])
         if "idle_mib" not in excluded:
             for row in samples(run["idle"], 12, "idle memory"):
                 require(row["processes"] > 0, "resident app absent during idle sample")
@@ -184,27 +254,44 @@ def measurements(tool, platform, name):
             if metric not in excluded}
 
 
-def compare_platform(platform, reference, measured):
-    require(environments_match(reference["environment"], measured["environment"], platform),
-            f"{platform}: machine, OS, display or harness differs")
+def baseline_measurements(platform, reference):
     require(reference["qualified"] is True, f"{platform}: baseline is not qualified")
     missing = set(ROSTER[platform]) - set(reference["competitors"])
     extra = set(reference["competitors"]) - set(ROSTER[platform])
     require(not missing and not extra,
             f"{platform}: missing competitors {sorted(missing)}, unexpected competitors {sorted(extra)}")
-    metrics = METRICS_BY_PLATFORM[platform]
+    if platform == "windows":
+        require(reference.get("capture_sources") == capture_sources(),
+                "Windows capture observer changed. Refresh the stored competitor baseline "
+                "as described in docs/performance/windows-capture.md.")
+    competitors = {}
+    for name, tool in reference["competitors"].items():
+        if platform == "windows":
+            validate_windows_series(tool, reference["environment"], name)
+        competitors[name] = measurements(tool, platform, name)
+    return competitors
+
+
+def compare_platform(platform, reference, measured):
+    require(environments_match(reference["environment"], measured["environment"], platform),
+            f"{platform}: machine, OS, display or harness differs")
+    competitors = baseline_measurements(platform, reference)
+    if platform == "windows":
+        validate_windows_series(measured["enquadre"], reference["environment"], "enquadre")
     actual = measurements(measured["enquadre"], platform, "enquadre")
-    competitors = {
-        name: measurements(tool, platform, name)
-        for name, tool in reference["competitors"].items()
-    }
+    if platform == "windows":
+        candidate_runs = windows_capture_runs(measured["enquadre"])
     rows = {}
-    for metric in metrics:
+    for metric in METRICS_BY_PLATFORM[platform]:
         eligible = [(values[metric], name) for name, values in competitors.items() if metric in values]
         require(eligible, f"{platform}/{metric}: no eligible competitor")
         threshold, leader = min(eligible)
         rows[metric] = {"candidate": actual[metric], "competitor": leader,
                         "threshold": threshold, "passed": actual[metric] < threshold}
+        if platform == "windows" and metric in ("first_ms", "warm_ms"):
+            competitor_runs = windows_capture_runs(reference["competitors"][leader])
+            rows[metric]["candidate_runs"] = [run[metric] for run in candidate_runs]
+            rows[metric]["competitor_runs"] = [run[metric] for run in competitor_runs]
     return rows
 
 

@@ -3,13 +3,21 @@
 
 import argparse
 import hashlib
-from functools import cache
 import json
 import subprocess
 import tempfile
+from functools import cache
 from pathlib import Path
 
-from gate import environment_identity, evaluate, load_json, measurements
+from gate import (
+    CAPTURE_PROTOCOL,
+    WINDOWS_RUNS,
+    environment_identity,
+    evaluate,
+    load_json,
+    measurements,
+    windows_capture_runs,
+)
 
 
 def gh(*args):
@@ -48,6 +56,13 @@ def assemble(unix, windows, root, release_commit, tree, version):
             identity = {"environment": environment_identity(reference["environment"], name),
                         "tools": {tool: [receipt["version"], receipt["executable_sha256"]]
                                   for tool, receipt in reference["competitors"].items()}}
+            if name == "windows":
+                identity.update(protocol=CAPTURE_PROTOCOL, runs=WINDOWS_RUNS)
+                tools = {"enquadre": measured["enquadre"], **reference["competitors"]}
+                platforms[name]["capture_protocol"] = CAPTURE_PROTOCOL
+                platforms[name]["capture_runs"] = {
+                    tool: windows_capture_runs(receipt) for tool, receipt in tools.items()
+                }
             platforms[name]["competitor_versions"] = {tool: receipt["version"] for tool, receipt in reference["competitors"].items()}
             platforms[name]["comparison_id"] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
             platforms[name]["competitors"] = {

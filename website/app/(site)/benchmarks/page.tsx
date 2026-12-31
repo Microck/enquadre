@@ -6,7 +6,7 @@ import { REPO_URL, BENCHMARK_SOURCE } from '@/lib/site/data';
 export const metadata: Metadata = {
   title: { absolute: 'Benchmarks: enquadre vs. 12 screenshot tools' },
   description:
-    'Shortcut-to-capture latency, idle memory, editor memory, and download size for enquadre and 12 other screenshot tools measured on the same machine.',
+    'Shortcut-to-capture latency, idle memory, editor memory, and download size for enquadre and 12 other screenshot tools under matching conditions.',
 };
 
 export default function BenchmarksPage() {
@@ -15,7 +15,7 @@ export default function BenchmarksPage() {
       <header className="docs-header">
         <h1>Benchmarks</h1>
         <p className="tagline">
-          Capture latency, idle memory, and install size measured on one machine per platform
+          Capture latency, idle memory, and install size measured on a fixed setup per platform
         </p>
       </header>
 
@@ -32,12 +32,22 @@ export default function BenchmarksPage() {
       <section id="methodology">
         <h2>Methodology</h2>
         <ol>
-          <li>Start one tool at default settings and dismiss any welcome window.</li>
-          <li>Let the tool sit idle for 3 minutes, then sample private RAM every 5 seconds for 1 minute.</li>
-          <li>Trigger the capture shortcut 21 times and stop the clock when the frame freezes.</li>
+          <li>Run one tool at a time on the same configuration for each platform.</li>
+          <li>Wait three minutes, then sample private memory every five seconds for one minute.</li>
+          <li>Record the first shortcut press separately and take the median of the next 20 presses.</li>
         </ol>
+        <p>
+          Windows capture timing includes the time to confirm a frozen screenshot. The current
+          observer reads a changing marker twice under the tool’s window and checks that it stays
+          fixed for at least 300 ms. The timer stops at the second read. Older releases used a
+          single run and could stop early when the desktop stopped sending frames.
+        </p>
+        <p>
+          Routine checks measure enquadre against stored results for the same setup. The release
+          gate requires a win in every measured category. Ties and incomplete runs block release.
+        </p>
         <p className="docs-note">
-          Harnesses and raw runs live in{' '}
+          The benchmark code lives in{' '}
           <a href={`${REPO_URL}/tree/main/bench`} target="_blank" rel="noopener noreferrer">
             bench/
           </a>{' '}

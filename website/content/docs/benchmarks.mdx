@@ -3,7 +3,7 @@ title: Benchmarks
 description: How fast enquadre and other screenshot tools show their capture screen on Windows, macOS and Linux, and how much memory they use at idle.
 ---
 
-Each platform was measured the same way: a test program fills the screen with its own pattern, presses the tool's shortcut, and stops the clock when the tool's frozen screenshot is on screen. The scripts and the raw numbers for every press are in [`bench/`](https://github.com/Microck/enquadre/tree/main/bench). Times are the median of presses 2 to 21. **First press** is press 1, after the tool has sat idle for 3 minutes.
+The observer presses the shortcut and watches a changing pattern on the desktop. **First press** records the first capture after the idle period. **Capture** measures repeat presses. Each run contributes the median of presses 2 through 21.
 
 ## Current measurements
 
@@ -11,31 +11,33 @@ import { BenchmarkTables } from '@/components/site/BenchmarksClient';
 
 <BenchmarkTables />
 
-These tables use the same qualified release results as the benchmark page. Windows runs on an AMD EPYC 4565P with four logical processors, Windows Server 2025 and a 1920 × 1080 display. macOS runs in a Darwin 27.2 Arm64 VM; Linux runs in a Debian 13 Arm64 X11 VM at 1920 × 1080.
+These tables use the same qualified release results as the benchmark page. Windows runs on an AMD EPYC 4565P with four logical processors, Windows Server 2025 and a 1920 × 1080 display. macOS runs in a Darwin 27.2 Arm64 VM. Linux runs in a Debian 13 Arm64 X11 VM at 1920 × 1080.
 
 For standalone editors, timing starts on mouse release and ends when the captured image and editor controls appear. Warm time is the median of ten trials after the first. Private memory is sampled three seconds after opening and closing. Overlay editors have no separate editor-open time.
 
 ## How each tool was measured
 
-Each tool ran alone, with its default settings and shortcut, from a fresh start:
+Each tool runs alone with a configured shortcut. The following steps apply to each run.
 
 1. The script starts the tool and closes a first-run welcome window if the tool opens one.
 2. The tool sits idle for 3 minutes.
 3. The script samples the tool's memory every 5 seconds for 1 minute.
 4. The test program presses the tool's shortcut 21 times, with a pause between presses, and presses Esc after each.
 
-The test program covers the screen with a still gray area and a square that changes brightness on every frame. It reads only those two small areas of each frame, so nothing else on the screen is read. A tool's capture screen counts as shown when the square stops changing for good, because the tool is now showing a frozen copy of the screen. A tool that draws over the live screen never stops the square, and does not count. On Windows the frames come from DXGI desktop duplication, on macOS from ScreenCaptureKit, and on Linux from the X server.
+The [Windows observer](https://github.com/Microck/enquadre/blob/main/docs/performance/windows-capture.md) draws a numbered marker each refresh. The same tool window must cover both test points while the same marker appears in two consecutive reads. Time includes the second read. The observer then checks that the marker stays fixed for at least 300 ms through the end of the observation. It rejects blank overlays, missed presses and missing samples.
 
-**Memory at idle** is each tool's private memory summed over its processes: the Memory column in Task Manager on Windows and in Activity Monitor on macOS, and the private pages in `/proc` on Linux. The table shows the median of the 12 samples.
+For releases using this observer, the Windows table shows the median and range across three separate VMs per tool for both first and repeat presses. The release JSON includes all 21 times for each VM in press order. Historical Windows results used one run and inferred a freeze from the last changing frame. That method could stop early. The two methods cannot be compared directly.
+
+The macOS observer uses ScreenCaptureKit and the Linux observer reads the X server. Each checks that a moving pattern freezes.
+
+**Memory at idle** is each tool's private memory summed over its processes: the Memory column in Task Manager on Windows and in Activity Monitor on macOS, and the private pages in `/proc` on Linux. Each run contributes 12 samples. The table shows the median of all samples across the runs.
 
 **Download** is the size of each tool's Windows installer, or its zip when it has no installer.
-
-Earlier versions of this page stopped the clock at the first frame where a large part of the screen changed. That frame can show an empty or half-drawn window before the screenshot is in it, so those times were 20 to 200 ms lower for every tool.
 
 ## Notes on single tools
 
 - **Flameshot** 15 on a PC with more than one monitor first asks which monitor to capture and only shows its capture screen after a click. Its own "Capture Active Monitor" setting skips the question and captures the monitor under the pointer, as the other tools do, so that setting was turned on for the Windows run.
-- **Lightshot** ran on Delete, the key it was bound to on this PC. The key does not change the timing.
+- **Lightshot** uses F11 on the Windows VM.
 - **ShareX** opens a welcome window on its first start. The script closes it before the idle period, as a new user would.
 - **ksnip, Snipaste, PicPick and Snagit** lose memory steadily while they sit idle, as Windows trims them. Their idle numbers depend on timing more than the others'.
 - **XerahS** needs "Start minimized to tray" turned on, or closing its window quits it.
@@ -55,4 +57,4 @@ The Linux VM ran headless Sway 1.9 at 1920 × 1080 and 60 Hz. The first capture 
 
 The release's `benchmark-results.json` records the tested source commits, source tree, machine and observer identities. The qualification gate verifies complete trials and matching competitor environments before publication. Test packages are built from the release source tree; signed release packages are built separately, so their sizes can differ.
 
-The Linux competitors were remeasured together after the X11 observer correction for 0.1.17. Windows and macOS retain their comparable baseline results. Competitor results are refreshed only when the harness, machine, OS or tool version changes. The Wayland table retains its separate capture-only run.
+The Linux competitors were remeasured together after the X11 observer correction for 0.1.17. Routine checks run enquadre alone against stored competitor results. A change to the observer, machine or OS requires a fresh baseline. A change to a tool version requires a fresh measurement of that tool. Enquadre must beat the best eligible competitor in every category to pass the release gate. The Wayland table retains its separate capture-only run.

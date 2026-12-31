@@ -8,11 +8,11 @@ The website workflow downloads this asset from the newest release that has one, 
 
 ## Competitor comparisons
 
-Ordinary releases update Enquadre only. Windows and macOS retain the existing published competitor values while their comparison identity is unchanged. Linux uses the complete corrected-observer baseline published for 0.1.17. A comparison identity includes the machine, OS, display, observer hashes and competitor versions and executable hashes.
+Routine CI measures only enquadre. The release asset includes the stored competitor measurements, versions and comparison identity for each platform. That identity covers the machine, OS, display, observer hashes and competitor versions and executable hashes. The Windows identity also includes the capture protocol and run count.
 
-When that setup changes, remeasure every affected competitor before accepting the baseline. The canonical gate rejects mismatched environments. The publisher then includes the new baseline and the website updates those competitor rows together. A changed tool roster requires matching website row metadata; the build fails if a tool is missing.
+Windows qualification requires three separate VMs per tool. Follow the [Windows capture protocol](performance/windows-capture.md) to refresh the baseline once when the observer, machine or OS changes. For a tool update, replace only that tool's measurements. The website marks historical Windows capture times as unverified and excludes them from speed claims.
 
-No measurement thresholds are relaxed by publication. The test packages share the release source tree, but signing and packaging happen separately and may change download sizes.
+The gate rejects mismatched environments, incomplete trials and any tie or loss against the best eligible competitor. A changed tool roster requires matching website metadata. The test packages share the release source tree, but signing and packaging happen separately and may change download sizes.
 
 ## Required configuration
 
