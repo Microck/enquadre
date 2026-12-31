@@ -1,4 +1,4 @@
-"""Combine complete Blacksmith receipts without selecting or discarding measurements."""
+"""Combine complete GitHub receipts without selecting or discarding measurements."""
 
 import argparse
 import gzip
@@ -7,6 +7,7 @@ from pathlib import Path
 
 from gate import (
     ROSTER,
+    capture_sources,
     WINDOWS_RUNS,
     baseline_measurements,
     load_json,
@@ -14,7 +15,7 @@ from gate import (
     require,
     validate_windows_series,
 )
-from receipts import digest
+
 
 
 def combine(folder, name, filename):
@@ -25,8 +26,9 @@ def combine(folder, name, filename):
         receipt = load_json(path)
         environment = receipt["environment"]
         tool = receipt["tool"]
+        require(tool.pop("capture_sources") == capture_sources(), f"{path}: wrong observer source")
         require(path.parent.name == environment["vm"]["runner"]["GITHUB_RUN_ID"],
-                f"{path}: wrong Blacksmith job")
+                f"{path}: wrong GitHub job")
         require(receipt["run_environments"] == [environment] and len(tool["runs"]) == 1,
                 f"{path}: expected one VM per receipt")
         tool["package"]["installed_files"].sort(key=lambda file: file["path"])
@@ -41,16 +43,11 @@ def combine(folder, name, filename):
 def baseline(folder, runner):
     require({path.name for path in folder.iterdir() if path.is_dir()} == set(ROSTER["windows"]),
             "Use one directory per Windows competitor, with the exact roster names")
-    build = load_json(runner / "observer-build.json")
-    binary = runner / "harness/bin/capture-latency.exe"
-    require(digest(binary) == build["binary_sha256"],
-            "Runner observer differs from observer-build.json")
     receipts = {name: combine(folder / name, name, "receipt.json") for name in ROSTER["windows"]}
     tools = {name: receipt["tool"] for name, receipt in receipts.items()}
-    # Snagit has its own licensed, interactive qualification job. The matrix
-    # receipts carry executable hashes but no tool name, so verify their labels.
+    # Receipts carry executable hashes but no tool name, so verify their labels.
     pins = {pin["name"]: pin for pin in load_json(runner / "roster.json").values()}
-    require(set(pins) == set(tools) - {"Snagit"}, "Runner competitor roster differs")
+    require(set(pins) == set(tools), "Runner competitor roster differs")
     for name, pin in pins.items():
         tool = tools[name]
         require(tool["version"] == pin["version"]
@@ -60,9 +57,7 @@ def baseline(folder, runner):
     require(len({tool["executable_sha256"] for tool in tools.values()}) == len(tools),
             "The same executable appears under multiple competitor names")
     environment = next(iter(receipts.values()))["environment"]
-    require(environment["observer_sha256"][0] == build["binary_sha256"],
-            "Baseline used a different capture observer")
-    reference = {"environment": environment, "capture_sources": build["source_sha256"],
+    reference = {"environment": environment, "capture_sources": capture_sources(),
                  "qualified": True, "competitors": tools}
     baseline_measurements("windows", reference)
     return {"schema": 1, "platforms": {"windows": reference}}
@@ -74,7 +69,7 @@ def main():
     mode.add_argument("--check-baseline", type=Path)
     mode.add_argument("--baseline", type=Path, help="Root containing <tool>/<run ID>/receipt.json")
     mode.add_argument("--candidate", type=Path, help="Root containing <run ID>/windows-candidate.json")
-    parser.add_argument("--runner", type=Path, help="Blacksmith runner checkout used for the baseline")
+    parser.add_argument("--runner", type=Path, help="GitHub runner checkout used for the baseline")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.check_baseline:

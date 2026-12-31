@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROSTER = {
     "windows": ("ShareX", "ShareX 21", "Greenshot", "Flameshot", "Lightshot", "XerahS",
-                "Snipaste", "PixPin", "ksnip", "Snow Shot", "PicPick", "Snagit"),
+                "Snipaste", "PixPin", "ksnip", "Snow Shot", "PicPick"),
     "macos": ("Shottr", "CleanShot X"),
     "linux": ("Flameshot", "ksnip", "Spectacle", "Shutter"),
 }
@@ -136,7 +136,7 @@ def samples(rows, count, label):
 def capture_sources():
     root = Path(__file__).resolve().parents[1] / "latency"
     sources = [root / "Cargo.toml", root / "Cargo.lock", *sorted((root / "src").rglob("*.rs"))]
-    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_text(encoding="utf-8").encode()).hexdigest()
             for path in sources}
 
 
@@ -147,7 +147,7 @@ def validate_windows_series(tool, environment, name):
             "Remeasure with the current observer.")
     owners = {Path(file["path"]).name.casefold() for file in tool["package"]["installed_files"]
               if file["sha256"] == tool["executable_sha256"]}
-    expected_job = {"enquadre": "qualify-enquadre", "Snagit": "snagit-voxl"}.get(name, "benchmark")
+    expected_job = "qualify-enquadre" if name == "enquadre" else "benchmark"
     jobs, machines = set(), set()
     for run in runs:
         observed = run["environment"]

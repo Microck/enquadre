@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from gate import EXCLUSIONS, METRICS_BY_PLATFORM, environments_match, measurements, require
+from gate import EXCLUSIONS, METRICS_BY_PLATFORM, capture_sources, environments_match, measurements, require
 
 
 def load(path):
@@ -110,6 +110,8 @@ def main():
         "runs": [run for _, _, run in reads],
     }
     metrics = measurements(tool, args.platform, args.tool)
+    if args.platform == "windows":
+        tool["capture_sources"] = capture_sources()
     with args.output.open("x", encoding="utf-8") as output:
         json.dump({"environment": environment, "run_environments": [env for env, _, _ in reads],
                    "tool": tool, "metrics": metrics}, output, indent=2)

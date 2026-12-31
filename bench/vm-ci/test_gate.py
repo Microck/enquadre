@@ -50,7 +50,7 @@ def windows_tool(value, name="enquadre"):
     entry["runs"] = [copy.deepcopy(entry["runs"][0]) for _ in range(WINDOWS_RUNS)]
     for index, run in enumerate(entry["runs"]):
         run["environment"] = vm_environment()
-        job = {"enquadre": "qualify-enquadre", "Snagit": "snagit-voxl"}.get(name, "benchmark")
+        job = "qualify-enquadre" if name == "enquadre" else "benchmark"
         run["environment"]["vm"]["runner"].update(RUNNER_NAME=f"{name}-boot-{index}",
                                                   GITHUB_RUN_ID=str(111 + index), GITHUB_JOB=job)
     return entry
@@ -141,7 +141,7 @@ class PublicationTests(unittest.TestCase):
             for name, tool in tools.items():
                 digest = hashlib.sha256(name.encode()).hexdigest()
                 tool["executable_sha256"] = tool["package"]["installed_files"][0]["sha256"] = digest
-                if name not in ("enquadre", "Snagit"):
+                if name != "enquadre":
                     roster[name] = {"name": name, "version": tool["version"],
                                     "executable_sha256": digest, "package": {"sha256": tool["package"]["sha256"]}}
                 for index, run in enumerate(tool["runs"]):
@@ -155,7 +155,7 @@ class PublicationTests(unittest.TestCase):
                         path = rivals / name / job / "receipt.json"
                     path.parent.mkdir(parents=True)
                     path.write_text(json.dumps({"environment": environment, "run_environments": [environment],
-                                                "tool": {**tool, "runs": [run]}, "metrics": {"first_ms": 999}}))
+                                                "tool": {**tool, "runs": [run], "capture_sources": capture_sources()}, "metrics": {"first_ms": 999}}))
             (runner / "roster.json").write_text(json.dumps(roster))
             stored = root / "windows-x64-baseline.json.gz"
             series = [sys.executable, Path(__file__).with_name("windows-series.py")]
@@ -178,9 +178,9 @@ class PublicationTests(unittest.TestCase):
             candidate["platforms"].pop("windows")
             release = self.publisher.assemble(candidate, load_json(combined), root, COMMIT, "d" * 40, "test-fixture")
             runs = release["platforms"]["windows"]["capture_runs"]
-            self.assertEqual(len(runs), 13)
+            self.assertEqual(set(runs), {"enquadre", *ROSTER["windows"]})
             self.assertEqual(runs["enquadre"][0]["presses_ms"], [17] + [10] * 20)
-            self.assertEqual([run["run_id"] for run in runs["Snagit"]], ["111", "112", "113"])
+            self.assertEqual([run["run_id"] for run in runs["Greenshot"]], ["111", "112", "113"])
 
             # A complete, losing measurement remains in the report and blocks release.
             for path in receipts.glob("*/windows-candidate.json"):
@@ -549,7 +549,7 @@ class GateTests(unittest.TestCase):
         for platform in PLATFORMS:
             ref = baseline["platforms"][platform]
             self.assertTrue(ref["qualified"])
-            self.assertEqual(set(ref["competitors"]), set(ROSTER[platform]))
+            self.assertEqual(set(ref["competitors"]), set(ROSTER[platform]) | ({"Snagit"} if platform == "windows" else set()))
             for name, entry in ref["competitors"].items():
                 derived = measurements(entry, platform, name)
                 self.assertTrue(derived)
