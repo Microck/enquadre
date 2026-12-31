@@ -92,25 +92,31 @@ def main():
         str(path): hashlib.sha256(executable(path).read_bytes()).hexdigest()
         for path in (app, harness)
     }}
-    commands = {"display": ["system_profiler", "SPDisplaysDataType", "-json"]} if mac else {
-        "display": ["xrandr"], "renderer": ["glxinfo", "-B"]}
+
+    def describe(*command):
+        return subprocess.check_output(command, text=True, timeout=90)
+
+    if mac:
+        cpu = describe("sysctl", "-n", "machdep.cpu.brand_string").strip()
+        environment["display"] = describe("system_profiler", "SPDisplaysDataType", "-json")
+        # VirtualMac can report no GPUs even when CoreGraphics has an active display.
+        environment["display_bounds"] = describe(
+            "swift", "-e", "import CoreGraphics; let id = CGMainDisplayID(); "
+            "print(CGDisplayBounds(id), CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id))"
+        ).strip()
+    else:
+        cpu = next(line.split(":", 1)[1].strip() for line in describe("lscpu").splitlines()
+                   if line.startswith("Model name:"))
+        environment["display"] = describe("xrandr")
+        # llvmpipe reports free system memory as GPU memory. Keep device and driver identity.
+        environment["renderer"] = [
+            line for line in describe("glxinfo", "-B").splitlines()
+            if line.startswith(("OpenGL ", "direct rendering:", "    Device:"))
+        ]
     environment["host"] = {
         "image": os.environ["ImageOS"], "version": os.environ["ImageVersion"],
-        "processors": os.cpu_count(),
-        "cpu": (subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
-                if mac else next(line.split(":", 1)[1].strip() for line in
-                    subprocess.check_output(["lscpu"], text=True).splitlines() if line.startswith("Model name:"))),
+        "processors": os.cpu_count(), "cpu": cpu,
     }
-    for name, command in commands.items():
-        environment[name] = subprocess.check_output(command, text=True, timeout=30)
-    if mac:
-        environment["display_bounds"] = subprocess.check_output(
-            ["swift", "-e", "import CoreGraphics; print(CGDisplayBounds(CGMainDisplayID()), CGDisplayPixelsWide(CGMainDisplayID()), CGDisplayPixelsHigh(CGMainDisplayID()))"],
-            text=True, timeout=90).strip()
-    if not mac:
-        # llvmpipe reports free system memory as GPU memory. Keep the driver and device identity.
-        environment["renderer"] = [line for line in environment["renderer"].splitlines()
-                                   if line.startswith(("OpenGL ", "direct rendering:", "    Device:"))]
     (output / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
 
     def measure(name, mode, count, *options):
@@ -180,6 +186,8 @@ def main():
             if not all(permission.get(key) for key in ("accessibility", "screen_recording")):
                 raise RuntimeError("MacBench needs Accessibility and Screen Recording permission")
         if shutter:
+            if preferences.exists():
+                raise RuntimeError("Shutter qualification requires a fresh runner profile")
             start()
             stop(app)
             original = preferences.read_bytes()
