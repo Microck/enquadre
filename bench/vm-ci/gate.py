@@ -62,8 +62,8 @@ def environment_identity(environment, platform):
         return environment
     vm = environment["vm"]
     require(platform == "windows" and vm["schema"] == 1
-            and vm["provider"] == "blacksmith"
-            and vm["runner_label"] == "blacksmith-4vcpu-windows-2025",
+            and vm["provider"] == "github-hosted"
+            and vm["runner_label"] == "windows-2025",
             "unsupported ephemeral VM provider contract")
     for section, fields in (("cpu", ("Name", "NumberOfLogicalProcessors")),
                             ("os", ("Caption", "Version", "BuildNumber")),

@@ -93,8 +93,8 @@ def vm_environment():
             f"dxgi\t00000000:00004b7b\t0\t{output}\t1\t0,0,1920,1080\t1\tMicrosoft Basic Render Driver",
             f"selected-output\t{output}\t00000000:00004b7b\t0\t0,0,1920,1080\t1",
         ],
-        "vm": {"schema": 1, "provider": "blacksmith",
-               "runner_label": "blacksmith-4vcpu-windows-2025",
+        "vm": {"schema": 1, "provider": "github-hosted",
+               "runner_label": "windows-2025",
                "configured_memory_bytes": 14 * 1024**3,
                "image": {"ImageVersion": "20261208", "os_revision": 3037},
                "runner": {"RUNNER_NAME": "boot-one", "GITHUB_RUN_ID": "123"}},
@@ -157,7 +157,7 @@ class PublicationTests(unittest.TestCase):
                     path.write_text(json.dumps({"environment": environment, "run_environments": [environment],
                                                 "tool": {**tool, "runs": [run]}, "metrics": {"first_ms": 999}}))
             (runner / "roster.json").write_text(json.dumps(roster))
-            stored = root / "blacksmith-x64-baseline.json.gz"
+            stored = root / "windows-x64-baseline.json.gz"
             series = [sys.executable, Path(__file__).with_name("windows-series.py")]
             subprocess.run([*series, "--baseline", rivals, "--runner", runner, "--output", stored], check=True)
             subprocess.run([*series, "--check-baseline", stored], check=True)
@@ -204,7 +204,7 @@ class PublicationTests(unittest.TestCase):
         windows = {**candidate, "platforms": {"windows": candidate["platforms"]["windows"]}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("baseline.json.gz", "blacksmith-x64-baseline.json.gz"):
+            for name in ("baseline.json.gz", "windows-x64-baseline.json.gz"):
                 with gzip.open(root / name, "wt") as stream:
                     json.dump(baseline, stream)
             result = module.assemble(unix, windows, root, COMMIT, "d" * 40, "test-fixture")
@@ -320,7 +320,7 @@ class EnvironmentTests(unittest.TestCase):
         mutations = (
             lambda e: e["vm"].update(provider="unknown"),
             lambda e: e["vm"].update(schema=2),
-            lambda e: e["vm"].update(runner_label="blacksmith-2vcpu-windows-2025"),
+            lambda e: e["vm"].update(runner_label="windows-2022"),
             lambda e: e["vm"].pop("image"),
             lambda e: e["display"].pop(),
             lambda e: e["display"].append(e["display"][0]),
@@ -554,14 +554,14 @@ class GateTests(unittest.TestCase):
                 derived = measurements(entry, platform, name)
                 self.assertTrue(derived)
 
-    def test_committed_blacksmith_x64_baseline_covers_full_windows_roster(self):
-        baseline_path = Path(__file__).with_name("blacksmith-x64-baseline.json.gz")
+    def test_committed_windows_x64_baseline_covers_full_windows_roster(self):
+        baseline_path = Path(__file__).with_name("windows-x64-baseline.json.gz")
         baseline = load_json(baseline_path)
         self.assertEqual(baseline["schema"], 1)
         self.assertEqual(set(baseline["platforms"]), {"windows"})
         ref = baseline["platforms"]["windows"]
         self.assertTrue(ref["qualified"])
-        self.assertEqual(ref["environment"]["vm"]["runner_label"], "blacksmith-4vcpu-windows-2025")
+        self.assertEqual(ref["environment"]["vm"]["runner_label"], "windows-2025")
         self.assertEqual(set(ref["competitors"]), set(ROSTER["windows"]))
         for name, entry in ref["competitors"].items():
             derived = measurements(entry, "windows", name)

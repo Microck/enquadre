@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$Output)
 $ErrorActionPreference='Stop'
 $image=[ordered]@{}
-foreach ($name in @('ImageOS','ImageVersion','ImageRelease','IMAGE_VERSION','BLACKSMITH_IMAGE_VERSION')) {
+foreach ($name in @('ImageOS','ImageVersion','ImageRelease','IMAGE_VERSION')) {
     $value=[Environment]::GetEnvironmentVariable($name)
     if ($value) { $image[$name]=$value }
 }
@@ -14,6 +14,6 @@ foreach ($name in @('RUNNER_NAME','RUNNER_OS','RUNNER_ARCH','RUNNER_ENVIRONMENT'
 $modules=@(Get-CimInstance Win32_PhysicalMemory | Select-Object Capacity)
 $configured=if ($modules.Count) { [long](($modules | Measure-Object Capacity -Sum).Sum) } else { $null }
 [ordered]@{
-    schema=1;provider='blacksmith';runner_label='blacksmith-4vcpu-windows-2025'
+    schema=1;provider='github-hosted';runner_label='windows-2025'
     configured_memory_bytes=$configured;image=$image;runner=$runner
 } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $Output 'runner-environment.json')

@@ -1,0 +1,37 @@
+{
+  "ApplicationVersion": "0.35.0",
+  "Hotkeys": [
+    {
+      "HotkeyInfo": {
+        "Key": "F10",
+        "Modifiers": "Control, Shift",
+        "IsValid": true,
+        "IsOnlyModifiers": false,
+        "HasControl": true,
+        "HasAlt": false,
+        "HasShift": true,
+        "HasMeta": false
+      },
+      "PinnedToTray": false,
+      "Name": "Region capture",
+      "Id": "e24a6f6b-2b40-4593-83cd-04cf872d670e",
+      "Enabled": true,
+      "TaskSettings": {
+        "AfterCaptureJob": "AnnotateImage",
+        "Job": "RectangleRegion",
+        "CaptureSettings": {
+          "RegionCaptureOptions": {
+            "AnnotationOptions": {
+              "RememberWindowState": false,
+              "IsWindowMaximized": false,
+              "WindowWidth": 1280.0,
+              "WindowHeight": 720.0,
+              "ZoomToFitOnOpen": false
+            },
+            "ImageEditorStartMode": "AutoSize"
+          }
+        }
+      }
+    }
+  ]
+}

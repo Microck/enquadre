@@ -18,7 +18,7 @@ function Get-OwnedApps {
 $env:ENQUADRE_BENCH_PROCESS_DIRECTORY = $installDir
 $env:ENQUADRE_BENCH_COMPOSED_EDITOR_PIXELS = '1'
 $capture = Join-Path $Root 'capture-latency.exe'
-$editor = Join-Path $Root 'editor-process-observer.exe'
+$editor = $capture
 if (Test-Path $Output) { throw 'Refusing to overwrite an existing run' }
 if (Get-OwnedApps) { throw 'A task app is already running' }
 if ((Get-FileHash $app).Hash -ne $tool.executable_sha256) { throw 'Executable hash mismatch' }
@@ -26,11 +26,11 @@ New-Item -ItemType Directory $Output | Out-Null
 $keys = $tool.shortcut
 $expected = @(Get-Content (Join-Path $Root 'display-pin.tsv') | Select-Object -Skip 1)
 function Confirm-Display {
-    $audit = @(& (Join-Path $Root 'yoga-display-audit.exe'))
-    if ($audit[0] -notlike "session*`tDefault") { throw 'The active Blacksmith desktop is not Default' }
+    $audit = @(& (Join-Path $Root 'display-audit.exe'))
+    if ($audit[0] -notlike "session*`tDefault") { throw 'The active GitHub desktop is not Default' }
     $topology = @($audit | Select-Object -Skip 1)
     if ($LASTEXITCODE -or !$topology.Count -or (Compare-Object $expected $topology -CaseSensitive)) {
-        throw 'Blacksmith display no longer matches the qualified output'
+        throw 'GitHub display no longer matches the qualified output'
     }
     return $topology
 }
@@ -44,9 +44,9 @@ $environment = [ordered]@{
     cpu = (Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors)
     memory = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
     display = $display
-    desktop = 'Default console with existing owner apps preserved'
+    desktop = 'Default console'
     gpu = Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion
-    hashes = @($app, $capture, $editor, (Join-Path $Root 'editor-fixture.exe')) | ForEach-Object { Get-FileHash $_ | Select-Object Path, Hash }
+    hashes = @($app, $capture, (Join-Path $Root 'editor-fixture.exe')) | ForEach-Object { Get-FileHash $_ | Select-Object Path, Hash }
 }
 $environment | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $Output 'environment.json')
 & "$PSScriptRoot/runner-environment.ps1" -Output $Output
@@ -147,12 +147,6 @@ function Measure-Editor([int]$Count, [string]$Name) {
         } while ([DateTime]::UtcNow -lt $readyBy)
         if ($proof -notmatch "^\d+ $($size[0]) $($size[1])$") { throw 'Editor fixture did not cover the pinned output' }
         Confirm-Display | Out-Null
-        if ($env:ENQUADRE_DIAG_NO_DUPLICATION_ON_REVEAL) {
-            if (!$ProbeOnly) { throw 'Diagnostic reveal mode cannot produce a scored run' }
-            $liveOutput=Join-Path $Output 'live-editor'
-            New-Item -ItemType Directory -Force $liveOutput | Out-Null
-            Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',"$PSScriptRoot/diagnostics.ps1",'-Output',$liveOutput,'-DelaySeconds','5') | Out-Null
-        }
         $observerErrorPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
@@ -209,12 +203,6 @@ try {
     Set-Content (Join-Path $Output 'complete.txt') ([DateTime]::UtcNow.ToString('o'))
 } catch {
     $_ | Out-String | Set-Content (Join-Path $Output 'trial-error.txt')
-    powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File "$PSScriptRoot/diagnostics.ps1" -Output $Output
-    $logRoot=Join-Path $Output 'app-logs'
-    New-Item -ItemType Directory -Force $logRoot | Out-Null
-    Get-ChildItem (Join-Path $Root 'app') -Filter '*.log' -File -Recurse | ForEach-Object {
-        Copy-Item $_.FullName (Join-Path $logRoot ($_.FullName.Substring($appRoot.Length).Replace('\','_'))) -ErrorAction SilentlyContinue
-    }
     throw
 } finally {
     Stop-App

@@ -37,7 +37,7 @@ def assemble(unix, windows, root, release_commit, tree, version):
     platforms = {}
     for candidate, filename, names in (
         (unix, "baseline.json.gz", ("macos", "linux")),
-        (windows, "blacksmith-x64-baseline.json.gz", ("windows",)),
+        (windows, "windows-x64-baseline.json.gz", ("windows",)),
     ):
         baseline = load_json(root / filename)
         report = evaluate(baseline, candidate, candidate["commit"], platforms=names)

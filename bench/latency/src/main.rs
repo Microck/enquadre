@@ -111,15 +111,20 @@ fn describe(hwnd: isize) -> String {
     let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    let mut exe = [0u16; 260];
-    let mut len = exe.len() as u32;
-    let path = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
-        .ok()
-        .and_then(|p| unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(exe.as_mut_ptr()), &mut len) }.ok())
-        .map(|_| String::from_utf16_lossy(&exe[..len as usize]))
-        .unwrap_or_default();
+    let path = process_image_path(pid).unwrap_or_default();
     let name = path.rsplit('\\').next().unwrap_or("").to_string();
     format!("{name}/{}", String::from_utf16_lossy(&class[..n]))
+}
+
+fn process_image_path(pid: u32) -> Option<String> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    let result = unsafe {
+        QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len)
+    };
+    let _ = unsafe { windows::Win32::Foundation::CloseHandle(process) };
+    result.ok().map(|_| String::from_utf16_lossy(&path[..len as usize]))
 }
 
 /// A window's title, for the editor runs' log (escaped for JSON).
@@ -234,7 +239,6 @@ fn focus_own_console() -> bool {
 fn focus(window: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     unsafe {
-        if GetForegroundWindow() == window { return true }
         // Windows lets a process take the foreground after it receives input; a tap of Alt counts.
         let alt = |up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { dwExtraInfo: HARNESS_INPUT, wVk: VK_MENU, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } } };
         SendInput(&[alt(false), alt(true)], size_of::<INPUT>() as i32);
@@ -271,7 +275,81 @@ fn next_frame(dup: &IDXGIOutputDuplication, timeout_ms: u32) -> Option<(i64, u64
     Some((info.LastPresentTime, area))
 }
 
-fn duplicate_primary() -> windows::core::Result<(IDXGIOutputDuplication, u32, u32)> {
+const EDITOR_FIXTURE_GRID: u32 = 9;
+const EDITOR_FIXTURE_POINTS: u32 = EDITOR_FIXTURE_GRID * EDITOR_FIXTURE_GRID;
+
+// Witness for the shared checkerboard editor fixture. The sample comes
+// from the composed output and uses that frame's DXGI presentation timestamp.
+fn editor_fixture_frame(
+    dup: &IDXGIOutputDuplication,
+    context: &ID3D11DeviceContext,
+    staging: &ID3D11Texture2D,
+    editor: HWND,
+    capture: HWND,
+    width: u32,
+    height: u32,
+) -> Option<i64> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    if unsafe { IsWindowVisible(capture) }.as_bool() && is_composited_window(capture) {
+        std::thread::sleep(Duration::from_millis(1));
+        return None;
+    }
+    let mut bounds = RECT::default();
+    let mut origin = POINT::default();
+    unsafe { GetClientRect(editor, &mut bounds) }.ok()?;
+    if !unsafe { ClientToScreen(editor, &mut origin) }.as_bool()
+        || origin.x < 0 || origin.y < 0
+        || bounds.right <= 0 || bounds.bottom <= 0
+        || origin.x + bounds.right > width as i32 || origin.y + bounds.bottom > height as i32
+    {
+        return None;
+    }
+    let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+    let mut resource = None;
+    unsafe { dup.AcquireNextFrame(1, &mut info, &mut resource) }.ok()?;
+    let result = (|| {
+        if info.LastPresentTime == 0 {
+            return None;
+        }
+        let frame: ID3D11Texture2D = resource?.cast().ok()?;
+        for column in 0..EDITOR_FIXTURE_POINTS {
+            let x = origin.x as u32 + bounds.right as u32 * (1 + column % EDITOR_FIXTURE_GRID) / 10;
+            let y = origin.y as u32 + bounds.bottom as u32 * (1 + column / EDITOR_FIXTURE_GRID) / 10;
+            let cell = D3D11_BOX { left: x, top: y, front: 0, right: x + 1, bottom: y + 1, back: 1 };
+            unsafe { context.CopySubresourceRegion(staging, 0, column, 0, 0, &frame, 0, Some(&cell)) };
+        }
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe { context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }.ok()?;
+        let mut image_colors = [false; 2];
+        let mut top_chrome = 0;
+        let raw = unsafe {
+            std::slice::from_raw_parts(mapped.pData.cast::<u8>(), EDITOR_FIXTURE_POINTS as usize * 4)
+        };
+        for (index, pixel) in raw.chunks_exact(4).enumerate() {
+            match [pixel[2], pixel[1], pixel[0]] {
+                [56, 98, 152] => image_colors[0] = true,
+                [229, 235, 244] => image_colors[1] = true,
+                // Both fixture colors prove the captured image. Chrome at the
+                // top distinguishes the editor from the uncovered fixture.
+                _ if index < EDITOR_FIXTURE_GRID as usize => top_chrome += 1,
+                _ => {}
+            }
+        }
+        unsafe { context.Unmap(staging, 0) };
+        (image_colors.into_iter().all(|seen| seen) && top_chrome >= 3)
+            .then_some(info.LastPresentTime)
+    })();
+    let _ = unsafe { dup.ReleaseFrame() };
+    result
+}
+
+/// Desktop duplication of the primary display (the output whose desktop rectangle starts at
+/// (0, 0)), with its size in pixels and the Direct3D device it runs on (the editor observer reads
+/// the checkerboard through it).
+fn duplicate_primary() -> windows::core::Result<(IDXGIOutputDuplication, ID3D11Device, ID3D11DeviceContext, u32, u32)> {
     unsafe {
         // The primary display: the output whose desktop rectangle starts at (0, 0).
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
@@ -289,11 +367,12 @@ fn duplicate_primary() -> windows::core::Result<(IDXGIOutputDuplication, u32, u3
         }
         let (adapter, output) = found.expect("a primary display");
         let mut device = None;
-        D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut device), None, None)?;
+        let mut context = None;
+        D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
         let device = device.unwrap();
         let dup = output.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
         let mode = dup.GetDesc().ModeDesc;
-        Ok((dup, mode.Width, mode.Height))
+        Ok((dup, device, context.unwrap(), mode.Width, mode.Height))
     }
 }
 
@@ -316,6 +395,13 @@ fn wait_quiet(dup: &IDXGIOutputDuplication, frequency: i64, threshold: u64) {
 /// Ids of the running processes whose executable has one of these names (case-insensitive).
 fn processes(names: &[&str]) -> Vec<u32> {
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    static ROOT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| {
+        std::env::var("ENQUADRE_BENCH_PROCESS_DIRECTORY").ok().map(|path| {
+            assert!(std::path::Path::new(&path).is_absolute(), "process directory must be absolute");
+            format!(r"{}\", path.trim_end_matches('\\'))
+        })
+    });
     let mut ids = Vec::new();
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return ids };
@@ -324,7 +410,13 @@ fn processes(names: &[&str]) -> Vec<u32> {
         while more {
             let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
             let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-            if names.iter().any(|n| exe.eq_ignore_ascii_case(n)) {
+            if names.iter().any(|name| exe.eq_ignore_ascii_case(name))
+                && root.as_ref().is_none_or(|root| {
+                    process_image_path(entry.th32ProcessID).is_some_and(|path| {
+                        path.get(..root.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(root))
+                    })
+                })
+            {
                 ids.push(entry.th32ProcessID);
             }
             more = Process32NextW(snapshot, &mut entry).is_ok();
@@ -334,30 +426,25 @@ fn processes(names: &[&str]) -> Vec<u32> {
     ids
 }
 
-/// Task Manager's "Memory" column for these processes, in MB: the private working set, counted as
-/// the resident pages that no other process shares.
-fn private_mb(names: &[&str]) -> f64 {
-    use windows::Win32::System::ProcessStatus::QueryWorkingSet;
-    use windows::Win32::System::Threading::PROCESS_QUERY_INFORMATION;
-    let mut pages = 0u64;
+/// Measures the private working set of every selected process, including elevated helpers
+/// accessible with query-only process handles.
+fn private_mb(names: &[&str]) -> windows::core::Result<f64> {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2};
+    let mut bytes = 0usize;
     for pid in processes(names) {
-        let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) }) else { continue };
-        // The buffer is a page count followed by one usize per page; bit 8 of an entry marks a
-        // shared page. Grow it until the whole working set fits.
-        let mut buffer = vec![0usize; 1 << 16];
-        loop {
-            let ok = unsafe { QueryWorkingSet(process, buffer.as_mut_ptr() as *mut _, (buffer.len() * size_of::<usize>()) as u32) }.is_ok();
-            let count = buffer[0];
-            if ok && count < buffer.len() {
-                pages += buffer[1..=count].iter().filter(|&&e| e & 0x100 == 0).count() as u64;
-                break;
-            }
-            if count + 1 <= buffer.len() { break } // failed for another reason
-            buffer = vec![0usize; count + 4096];
-        }
-        let _ = unsafe { windows::Win32::Foundation::CloseHandle(process) };
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)? };
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            ..Default::default()
+        };
+        let result = unsafe {
+            GetProcessMemoryInfo(handle, std::ptr::from_mut(&mut counters).cast(), counters.cb)
+        };
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(handle) };
+        result?;
+        bytes += counters.PrivateWorkingSetSize;
     }
-    (pages * 4096) as f64 / (1024.0 * 1024.0)
+    Ok(bytes as f64 / 1_048_576.0)
 }
 
 /// Visible top-level windows of these processes that are at least 500 by 350 pixels and do not
@@ -373,6 +460,7 @@ fn tool_windows(pids: &[u32]) -> Vec<isize> {
         let mut r = RECT::default();
         if search.pids.contains(&pid)
             && unsafe { IsWindowVisible(hwnd) }.as_bool()
+            && is_composited_window(hwnd)
             && unsafe { GetWindowRect(hwnd, &mut r) }.is_ok()
             && r.right - r.left >= 500
             && r.bottom - r.top >= 350
@@ -385,6 +473,24 @@ fn tool_windows(pids: &[u32]) -> Vec<isize> {
     let mut search = Search { pids, found: Vec::new() };
     let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
     search.found
+}
+
+fn is_composited_window(hwnd: HWND) -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+
+    let mut cloaked = 0u32;
+    !unsafe { IsIconic(hwnd) }.as_bool()
+        && unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&mut cloaked as *mut u32).cast(),
+                size_of::<u32>() as u32,
+            )
+        }
+        .is_ok()
+        && cloaked == 0
 }
 
 /// Whether the window's rectangle covers the whole of the monitor it is on.
@@ -413,7 +519,7 @@ fn mouse(x: i32, y: i32, width: u32, height: u32, button: Option<bool>) {
 
 /// Editor open time and memory:
 ///
-///   enquadre-bench-latency editor <keys> <runs> <processes> <then> [on-close]
+///   enquadre-bench-latency editor <keys> <runs> <processes> <then> [on-close] [editor=<processes>]
 ///   processes: comma-joined executable names that make up the tool (ShareX.exe, Greenshot.exe)
 ///   then: "release" when the tool opens its editor as the drag ends, or the comma-joined steps that
 ///   ask for the editor on the capture screen, the last of which starts the clock: keys
@@ -423,6 +529,7 @@ fn mouse(x: i32, y: i32, width: u32, height: u32, button: Option<bool>) {
 ///   on-close: comma-joined keys that answer a question the tool asks when its editor is closed
 ///   (PicPick asks to save the image: tab,return picks "Don't save"), pressed only while a window of
 ///   the tool other than the editor is in front
+///   editor=: only these executables can satisfy editor visibility; all measured app processes still count for memory
 ///
 /// Each run presses the shortcut, waits for the capture screen, and drags a region over the middle
 /// of the screen. The clock starts when the tool is asked for its editor (the button released, or
@@ -444,13 +551,50 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
             None => Ok(step_key(k)),
         }).collect()
     };
-    let on_close: Vec<VIRTUAL_KEY> = args.get(6).map_or(Vec::new(), |k| k.split(',').map(step_key).collect());
-    let (dup, width, height) = duplicate_primary()?;
+    const EDITOR_OPTION_PREFIX: &str = "editor=";
+    let on_close: Vec<VIRTUAL_KEY> = args
+        .get(6)
+        .filter(|arg| !arg.starts_with(EDITOR_OPTION_PREFIX) && !arg.starts_with("editor-class="))
+        .map_or_else(Vec::new, |arg| arg.split(',').map(step_key).collect());
+    let editor_override = args
+        .get(6..)
+        .unwrap_or_default()
+        .iter()
+        .find_map(|arg| arg.strip_prefix(EDITOR_OPTION_PREFIX))
+        .map(|arg| {
+            let targets: Vec<&str> = arg.split(',').collect();
+            assert!(
+                targets.iter().all(|editor| names.iter().any(|app| app.eq_ignore_ascii_case(editor))),
+                "editor processes must be included in the measured app group",
+            );
+            targets
+        });
+    let editor_names = editor_override.as_deref().unwrap_or(&names);
+    let editor_class = args.get(6..).unwrap_or_default().iter().find_map(|arg| arg.strip_prefix("editor-class="));
+    let check_fixture = std::env::var_os("ENQUADRE_BENCH_COMPOSED_EDITOR_PIXELS").is_some();
+    if check_fixture {
+        use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
+    }
+    let (dup, device, context, width, height) = duplicate_primary()?;
+    let fixture_staging = if check_fixture {
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: EDITOR_FIXTURE_POINTS, Height: 1, MipLevels: 1, ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0,
+        };
+        let mut staging = None;
+        unsafe { device.CreateTexture2D(&desc, None, Some(&mut staging))? };
+        Some(staging.expect("Diagnostic fixture readback texture"))
+    } else {
+        None
+    };
     let mut frequency = 0;
     unsafe { QueryPerformanceFrequency(&mut frequency)? };
     let threshold = width as u64 * height as u64 / 4;
     let ms = |from: i64, to: i64| (to - from) as f64 * 1000.0 / frequency as f64;
-    println!("{{\"idle_mb\":{:.1}}}", private_mb(&names));
+    println!("{{\"idle_mb\":{:.1}}}", private_mb(&names)?);
     for run in 0..runs {
         mouse(width as i32 / 2, height as i32 / 2, width, height, None);
         wait_quiet(&dup, frequency, threshold);
@@ -465,11 +609,17 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
         press(&keys);
         // The capture screen: a new window covering half the display, or (for a tool that reuses
         // a window it keeps open, such as Flameshot) a frame that changes a quarter of the screen,
-        // with the tool's window in front; 0 stands for a capture screen with no window to name.
+        // with the tool's window in front. A capture-border redraw alone is not an overlay.
         let pressed = now();
         let mut capture = None;
         while capture.is_none() && ms(pressed, now()) < 5000.0 {
-            capture = large_windows(width, height).into_iter().find(|w| !before_large.contains(w));
+            let pids = processes(&names);
+            capture = large_windows(width, height).into_iter().find(|w| {
+                if before_large.contains(w) { return false; }
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(HWND(*w as *mut _), Some(&mut pid)) };
+                pids.contains(&pid)
+            });
             if capture.is_none()
                 && let Some((present, area)) = next_frame(&dup, 5)
                 && present > pressed + frequency * 15 / 1000
@@ -479,7 +629,7 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
                 let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
                 let mut pid = 0;
                 unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
-                capture = Some(if processes(&names).contains(&pid) { front.0 as isize } else { 0 });
+                if pids.contains(&pid) { capture = Some(front.0 as isize); }
             }
         }
         let Some(capture) = capture else {
@@ -504,7 +654,7 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
         mouse(x1, y1, width, height, Some(false));
         if overlay {
             std::thread::sleep(Duration::from_millis(3000));
-            let open_mb = private_mb(&names);
+            let open_mb = private_mb(&names)?;
             press(&[VK_ESCAPE]);
             let mut closed = false;
             let mut confirmed = false;
@@ -532,7 +682,7 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
                 }
             }
             std::thread::sleep(Duration::from_millis(3000));
-            let after_mb = private_mb(&names);
+            let after_mb = private_mb(&names)?;
             let label = if capture == 0 { "frame change".to_string() } else { describe(capture) };
             println!("{{\"run\":{run},\"window\":\"{label}\",\"editor_mb\":{open_mb:.1},\"after_mb\":{after_mb:.1},\"closed\":{closed},\"confirmed\":{confirmed}}}");
             continue;
@@ -550,7 +700,7 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
             for (i, step) in prep.iter().chain(std::iter::once(last)).enumerate() {
                 let is_last = i == prep.len();
                 match *step {
-                    Ok(k) => { if is_last { up = tool_windows(&processes(&names)); asked = now() } press(&[k]); }
+                    Ok(k) => { if is_last { up = tool_windows(&processes(&names)); asked = now() } press(&[k]) }
                     Err((x, y)) => {
                         mouse(x, y, width, height, None);
                         std::thread::sleep(Duration::from_millis(50));
@@ -575,10 +725,35 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
         let mut shown: Option<(i64, isize)> = None;
         while ms(asked, now()) < 10000.0 {
             if shown.is_none() {
-                let pids = processes(&names);
-                if let Some(w) = tool_windows(&pids).into_iter().find(|w| *w != capture && !before.contains(w) && !up.contains(w)) {
+                let pids = processes(editor_names);
+                if let Some(w) = tool_windows(&pids).into_iter().find(|&w| {
+                    w != capture && !before.contains(&w) && !up.contains(&w)
+                        && editor_class.is_none_or(|expected| {
+                            let mut class = [0; 128];
+                            let len = unsafe { GetClassNameW(HWND(w as *mut _), &mut class) } as usize;
+                            class[..len].iter().copied().eq(expected.encode_utf16())
+                        })
+                }) {
                     shown = Some((now(), w));
                 }
+            }
+            if let Some(texture) = fixture_staging.as_ref() {
+                if let Some((seen, window)) = shown {
+                    if let Some(present) = editor_fixture_frame(
+                        &dup, &context, texture, HWND(window as *mut _),
+                        HWND(capture as *mut _), width, height,
+                    ).filter(|&present| present >= asked) {
+                        eprintln!(
+                            "editor fixture run={run} composed_ms={:.1} observed_hwnd_ms={:.1}",
+                            ms(asked, present), ms(asked, seen),
+                        );
+                        result = Some(ms(asked, present));
+                        break;
+                    }
+                } else {
+                    let _ = next_frame(&dup, 1);
+                }
+                continue;
             }
             match (next_frame(&dup, 1), shown) {
                 (Some((present, _)), Some((s, _))) if present >= s => { result = Some(ms(asked, present)); break }
@@ -586,14 +761,14 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
                 _ => {}
             }
         }
-        let Some((_, window)) = shown else {
-            println!("{{\"run\":{run},\"miss\":\"no editor\"}}");
+        let (Some((_, window)), Some(result)) = (shown, result) else {
+            println!("{{\"run\":{run},\"miss\":\"no proven editor frame\"}}");
             press(&[VK_ESCAPE]);
             std::thread::sleep(Duration::from_millis(2000));
             continue;
         };
         std::thread::sleep(Duration::from_millis(3000));
-        let open_mb = private_mb(&names);
+        let open_mb = private_mb(&names)?;
         let label = describe(window);
         let name = title(window);
         let hwnd = HWND(window as *mut _);
@@ -619,8 +794,12 @@ fn editor(args: &[String]) -> windows::core::Result<()> {
             }
         }
         std::thread::sleep(Duration::from_millis(3000));
-        let after_mb = private_mb(&names);
-        println!("{{\"run\":{run},\"ms\":{:.1},\"window\":\"{label}\",\"title\":\"{name}\",\"editor_mb\":{open_mb:.1},\"after_mb\":{after_mb:.1},\"closed\":{closed},\"answered\":{answered}}}", result.unwrap());
+        let after_mb = private_mb(&names)?;
+        let delta_us = (now() - asked) as u128 * 1_000_000 / frequency as u128;
+        let asked_utc_us = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_micros().saturating_sub(delta_us);
+        let content_checked = fixture_staging.is_some();
+        println!("{{\"run\":{run},\"ms\":{result:.1},\"window\":\"{label}\",\"title\":\"{name}\",\"editor_mb\":{open_mb:.1},\"after_mb\":{after_mb:.1},\"closed\":{closed},\"answered\":{answered},\"content_checked\":{content_checked},\"asked_utc_us\":{asked_utc_us}}}");
     }
     Ok(())
 }
@@ -877,7 +1056,7 @@ fn floor() -> windows::core::Result<()> {
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, HWND_TOPMOST, MSG, SW_HIDE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WM_HOTKEY};
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let (_, width, height) = duplicate_primary()?;
+    let (_, _, _, width, height) = duplicate_primary()?;
     let window = open_window(w!("enquadre-bench floor"), 0, RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 }, false);
     unsafe {
         RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F11.0 as u32)?;
@@ -978,7 +1157,7 @@ fn main() -> windows::core::Result<()> {
         processes(&owners).contains(&pid)
     };
 
-    let (dup, width, height) = duplicate_primary()?;
+    let (dup, _, _, width, height) = duplicate_primary()?;
     let mut frequency = 0;
     unsafe { QueryPerformanceFrequency(&mut frequency)? };
     // The pointer rests mid-screen, as a person's would; tools that snap to windows see the desktop.
