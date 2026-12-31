@@ -8,4 +8,11 @@ for i in {1..50}; do
   sleep .1
 done
 xprop -root _NET_SUPPORTING_WM_CHECK | grep 'window id'
+# Shutter enumerates desktop windows at startup and requires a nonempty list.
+xmessage -iconic -buttons OK -title Desktop "Benchmark desktop" &
+for i in {1..50}; do
+  if xprop -root _NET_CLIENT_LIST_STACKING | grep -q "0x"; then break; fi
+  sleep .1
+done
+xprop -root _NET_CLIENT_LIST_STACKING | grep "0x"
 exec "$@"
