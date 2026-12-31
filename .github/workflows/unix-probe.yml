@@ -1,7 +1,7 @@
 name: Unix desktop qualification
 on:
   push:
-    branches: [ci/verified-linux-rivals]
+    branches: [ci/verified-linux-shutter]
 permissions:
   contents: read
   actions: read
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [flameshot, ksnip, kde-spectacle, shutter]
+        tool: [shutter]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 22
     env:
