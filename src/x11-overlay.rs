@@ -416,6 +416,17 @@ pub fn capture(
     let overlay = Overlay::new(sel, scale, quick, Buttons::saved());
     let anchor = ((origin.0 as f32 / scale) as i32, (origin.1 as f32 / scale) as i32);
     let (outcome, input_time) = select(&buffers, overlay, on_ready, |image, region| on_selection(image, region, anchor))?;
+    if matches!(outcome, Outcome::Edit(..)) {
+        c.ungrab_keyboard(CURRENT_TIME)?;
+        c.ungrab_pointer(CURRENT_TIME)?;
+        c.destroy_window(buffers.window)?;
+        c.flush()?;
+        // Diagnostic only. Isolate X server cleanup from map latency.
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(c);
+        });
+    }
     Ok((outcome, anchor, name, input_time))
 }
 

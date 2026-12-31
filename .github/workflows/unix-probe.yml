@@ -5,8 +5,65 @@ on:
 permissions:
   contents: read
   actions: read
+env:
+  BENCH_SHA: ${{ github.sha }}
+  VERSION: 0.1.23
+  ENQUADRE_UPDATE_PUBKEY: ${{ vars.ENQUADRE_UPDATE_PUBKEY }}
 jobs:
+  build-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ env.BENCH_SHA }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libwayland-dev libdbus-1-dev libpipewire-0.3-dev libgbm-dev libegl-dev libfontconfig-dev \
+            libfreetype-dev libvulkan-dev libxdo-dev libssl-dev clang xz-utils
+      - name: Patch xattr 0.2.3
+        run: |
+          cargo fetch --locked
+          src=(~/.cargo/registry/src/*/xattr-0.2.3)
+          cp -r "${src[0]}" "$RUNNER_TEMP/xattr-0.2.3"
+          sed -i 's/::libc::ENOATTR;/::libc::ENODATA;/' "$RUNNER_TEMP/xattr-0.2.3/src/sys/mod.rs"
+      - run: cargo build --profile dist --config "patch.crates-io.xattr.path=\"$RUNNER_TEMP/xattr-0.2.3\""
+      - name: Package tar.xz and record metadata
+        run: |
+          set -euo pipefail
+          app_id=dev.micr.enquadre
+          name="enquadre-$VERSION-linux-arm64"
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          stage="$temp/$name"
+          install -Dm755 target/dist/Enquadre "$stage/Enquadre"
+          install -Dm644 LICENSE "$stage/LICENSE"
+          install -Dm644 "packaging/linux/$app_id.desktop" "$stage/share/applications/$app_id.desktop"
+          install -Dm644 "packaging/linux/$app_id.metainfo.xml" "$stage/share/metainfo/$app_id.metainfo.xml"
+          install -Dm644 assets/logo/enquadre-256.png "$stage/share/icons/hicolor/256x256/apps/$app_id.png"
+          mkdir -p bench-dist
+          tar -cf - -C "$temp" "$name" | xz -T1 --arm64 --lzma2=preset=9e,dict=16MiB > "bench-dist/$name.tar.xz"
+          pkg_sha=$(sha256sum "bench-dist/$name.tar.xz" | awk '{print $1}')
+          exe_sha=$(sha256sum "$stage/Enquadre" | awk '{print $1}')
+          python3 - "$BENCH_SHA" "$VERSION" "$name.tar.xz" "$pkg_sha" "$exe_sha" <<'PY'
+          import json, sys
+          data = dict(zip(["commit", "version", "package_file", "package_sha256", "exe_sha256"], sys.argv[1:]))
+          open("bench-dist/metadata.json", "w").write(json.dumps(data, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bench-linux-arm64
+          path: bench-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
   desktop:
+    needs: build-linux-arm64
     strategy:
       fail-fast: false
       matrix:
@@ -26,31 +83,12 @@ jobs:
           lscpu | grep -E '^Model name: +Neoverse-N2$'
       - run: |
           sed -i '/double shown;/i\        struct timespec stamp; clock_gettime(CLOCK_REALTIME, \&stamp); fprintf(stderr, "asked %ld %f\\n", stamp.tv_sec * 1000000L + stamp.tv_nsec/1000, now_ms() - asked);' bench/linux-latency/editor.h
-          cat > "$RUNNER_TEMP/diagnostics.c" <<'EOF'
-          Window parent, root_return, *kids;
-          unsigned n;
-          XQueryTree(d, root, &root_return, &parent, &kids, &n);
-          for (unsigned j = 0; j < n; ++j) {
-              XWindowAttributes attr;
-              if (XGetWindowAttributes(d, kids[j], &attr) && attr.map_state == IsUnmapped && attr.width > 500 && is_tool(owner_pid(d, kids[j]), names)) {
-                  fprintf(stderr, "prepared %dx%d\n", attr.width, attr.height);
-                  Atom motif = XInternAtom(d, "_MOTIF_WM_HINTS", False);
-                  unsigned long hints[] = {2,0,0,0,0};
-                  XChangeProperty(d, kids[j], motif, motif, 32, PropModeReplace, (unsigned char *)hints, 5);
-              }
-          }
-          XFree(kids);
-          XSync(d, False);
-          EOF
-          sed -i "/char \*steps = strdup(action)/r $RUNNER_TEMP/diagnostics.c" bench/linux-latency/editor.h
           bash bench/vm-ci/setup-linux.sh
       - if: matrix.tool == 'enquadre'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: bench-linux-arm64
           path: pkg
-          run-id: 53026925885
-          github-token: ${{ github.token }}
       - if: matrix.tool == 'enquadre'
         run: |
           mkdir app
@@ -61,6 +99,11 @@ jobs:
           xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash bench/vm-ci/linux-desktop.sh bash -ec '
             app/*/Enquadre &
             sleep 3
-            "$RUNNER_TEMP/linux-latency" editor --procs Enquadre --keys ctrl+shift+F9 --action shift+Tab,return --runs 3 --out timings
+            "$RUNNER_TEMP/linux-latency" editor --procs Enquadre --keys ctrl+shift+F9 --action shift+Tab,return --runs 1 --out proof
+            kill $!
+            wait || true
+            app/*/Enquadre &
+            sleep 3
+            "$RUNNER_TEMP/linux-latency" editor --procs Enquadre --keys ctrl+shift+F9 --action shift+Tab,return --runs 4 --out timings
             cat timings
           '

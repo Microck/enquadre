@@ -368,13 +368,7 @@ impl X11WindowState {
 
         let visual_set = find_visuals(xcb, x_screen_index);
 
-        let visual = match visual_set.transparent {
-            Some(visual) => visual,
-            None => {
-                log::warn!("Unable to find a transparent visual",);
-                visual_set.inherit
-            }
-        };
+        let visual = visual_set.inherit;
         log::info!("Using {:?}", visual);
 
         let colormap = if visual.colormap != 0 {
@@ -636,7 +630,7 @@ impl X11WindowState {
                 handle,
                 background_appearance: WindowBackgroundAppearance::Opaque,
                 destroyed: false,
-                client_side_decorations_supported,
+                client_side_decorations_supported: true,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
                 edge_constraints: None,
