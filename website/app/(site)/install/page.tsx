@@ -163,6 +163,10 @@ flatpak run dev.micr.enquadre`}
             On Wayland, bind <code>Enquadre --capture</code> in desktop keyboard settings (see{' '}
             <a href="/docs/linux/">Linux docs</a>).
           </li>
+          <li>
+            Flatpak runs offline without bundled Tesseract or optional downloads; use the AppImage
+            or <code>.tar.xz</code> tarball for Copy text (OCR) and Auto PII.
+          </li>
         </ul>
       </section>
 
@@ -202,7 +206,7 @@ cargo build --release --locked`}
 
       <RelatedLinks
         links={[
-          { href: '/features/', label: 'Explore capture, annotation, OCR, and hooks' },
+          { href: '/features/', label: 'Explore capture, annotation, OCR, Auto PII, and hooks' },
           { href: '/benchmarks/', label: 'Compare latency, idle RAM, and download size' },
           { href: '/docs/install/', label: 'Open detailed install docs', useAnchor: true },
         ]}

@@ -821,7 +821,7 @@ export function EditorVisualGrid() {
         </div>
         <div className="feat-meta">
           <h3>Redaction and spotlight</h3>
-          <p>Hide secrets with pixelation, blur, or solid black, or spotlight one focus area.</p>
+          <p>Hide secrets with pixels, blur, or solid black (inside or outside a selection), run Auto PII from the Redact bar, or spotlight one focus area.</p>
         </div>
       </div>
 
@@ -895,7 +895,7 @@ export function EditorVisualGrid() {
         </div>
         <div className="feat-meta">
           <h3>Background frames and export</h3>
-          <p>Wrap captures in ten built-in mesh presets with rounded corners and export PNG, JPEG, or WebP.</p>
+          <p>Wrap captures in ten built-in mesh presets with rounded corners and export PNG, JPEG, or lossless WebP with transparent RGB scrubbed.</p>
         </div>
       </div>
 
@@ -971,6 +971,7 @@ export function EditorVisualGrid() {
 }
 
 type OcrEngineMode = 'system' | 'paddle';
+type PiiDemoMode = 'basic' | 'model';
 type HookPresetMode = 'upload' | 'optimize';
 
 export function WorkflowVisualGrid() {
@@ -983,7 +984,14 @@ export function WorkflowVisualGrid() {
   const [ocrPaused, setOcrPaused] = useState(false);
   const ocrManualTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  // Card 8: Miniature Alloy settings.txt + live after-capture hook output feed.
+  // Card 8: Miniature GPUI Editor Redact bar + local Auto PII scan flow.
+  const [piiMode, setPiiMode] = useState<PiiDemoMode>('model');
+  const [piiStep, setPiiStep] = useState<'idle' | 'hover' | 'scan' | 'redacted'>('redacted');
+  const [piiPaused, setPiiPaused] = useState(false);
+  const [piiAnnouncement, setPiiAnnouncement] = useState('');
+  const piiManualTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  // Card 9: Miniature Alloy settings.txt + live after-capture hook output feed.
   const [hookMode, setHookMode] = useState<HookPresetMode>('upload');
   const [hookStep, setHookStep] = useState(2);
   const [hookPaused, setHookPaused] = useState(false);
@@ -994,6 +1002,7 @@ export function WorkflowVisualGrid() {
   useEffect(() => {
     return () => {
       ocrManualTimersRef.current.forEach(clearTimeout);
+      piiManualTimersRef.current.forEach(clearTimeout);
       if (hookCopyTimerRef.current) clearTimeout(hookCopyTimerRef.current);
     };
   }, []);
@@ -1020,7 +1029,31 @@ export function WorkflowVisualGrid() {
     };
   }, [visible, ocrPaused]);
 
-  // Card 8 autoplay: capture saved -> shell resolves {file} -> URL copied / compressed toast.
+  // Card 8 autoplay: cursor clicks Auto PII -> local scan sweep -> solid black redaction boxes applied.
+  useEffect(() => {
+    if (!visible || piiPaused) return;
+    piiManualTimersRef.current.forEach(clearTimeout);
+    piiManualTimersRef.current = [];
+    let timers: ReturnType<typeof setTimeout>[] = [];
+
+    const runCycle = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      setPiiStep('hover');
+      timers.push(setTimeout(() => setPiiStep('scan'), 560));
+      timers.push(setTimeout(() => setPiiStep('redacted'), 1480));
+      timers.push(setTimeout(() => setPiiStep('idle'), 3400));
+    };
+
+    runCycle();
+    const id = setInterval(runCycle, 4000);
+    return () => {
+      clearInterval(id);
+      timers.forEach(clearTimeout);
+    };
+  }, [visible, piiPaused]);
+
+  // Card 9 autoplay: capture saved -> shell resolves {file} -> URL copied / compressed toast.
   useEffect(() => {
     if (!visible || hookPaused) return;
     const id = setInterval(() => {
@@ -1035,6 +1068,22 @@ export function WorkflowVisualGrid() {
     setOcrStep('scan');
     const t = setTimeout(() => setOcrStep('copied'), 860);
     ocrManualTimersRef.current = [t];
+  };
+
+  const triggerManualPii = (targetMode: PiiDemoMode = piiMode) => {
+    setPiiPaused(true);
+    piiManualTimersRef.current.forEach(clearTimeout);
+    setPiiAnnouncement('');
+    setPiiStep('scan');
+    const t = setTimeout(() => {
+      setPiiStep('redacted');
+      setPiiAnnouncement(
+        targetMode === 'basic'
+          ? 'Basic scan complete: redacted 2 items in solid black.'
+          : 'PII model scan complete: redacted 4 items including name and QR code in solid black.',
+      );
+    }, 860);
+    piiManualTimersRef.current = [t];
   };
 
   const hookCommand =
@@ -1091,6 +1140,7 @@ export function WorkflowVisualGrid() {
         : '';
 
   const ocrBoxed = ocrStep === 'scan' || ocrStep === 'copied';
+  const piiMasked = piiStep === 'redacted';
 
   return (
     <div ref={gridRef} className="feat-grid">
@@ -1200,9 +1250,165 @@ export function WorkflowVisualGrid() {
         </div>
       </div>
 
-      {/* Card 8: After-capture shell hook inside miniature Alloy settings.txt + live output */}
+      {/* Card 8: Local PII auto-redaction inside miniature GPUI Editor chrome */}
       <div
         className="feat-card"
+        onMouseEnter={() => {
+          setPiiPaused(true);
+          setPiiStep((s) => (s === 'scan' ? 'redacted' : s));
+        }}
+        onMouseLeave={() => setPiiPaused(false)}
+      >
+        <div className="feat-stage feat-stage-capture feat-stage-dots">
+          <div className="feat-mini-controls feat-mini-controls-spread">
+            <div className="feat-mini-controls">
+              {(
+                [
+                  ['basic', 'Basic scan'],
+                  ['model', 'PII model'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`feat-chip${piiMode === id ? ' is-on' : ''}`}
+                  onClick={() => {
+                    setPiiMode(id);
+                    triggerManualPii(id);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="feat-quiet-tag">0 idle RAM</span>
+          </div>
+
+          <div className="feat-ocr-win">
+            <div className="feat-ocr-header">
+              <div className="feat-ocr-brand">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 48 48"
+                  width="12"
+                  height="12"
+                  fill="none"
+                  stroke="#e07a95"
+                  strokeWidth="4.2"
+                  aria-hidden="true"
+                >
+                  <circle cx="21" cy="27" r="18" />
+                  <path d="M17 4H44V31H17Z" />
+                  <path d="M17 9.45A18 18 0 0 1 38.55 31H17Z" fill="#e07a95" stroke="none" />
+                </svg>
+                <span>Redact</span>
+                <span className="feat-ocr-dims">Ctrl+Shift+R</span>
+              </div>
+              <button
+                type="button"
+                className={`feat-ocr-btn${piiStep === 'hover' ? ' is-hover' : ''}${piiStep === 'scan' ? ' is-active' : ''}${piiStep === 'redacted' ? ' is-done' : ''}`}
+                title="Auto-redact PII (Ctrl+Shift+R)"
+                aria-label={
+                  piiStep === 'redacted'
+                    ? 'Redacted: run local Auto PII again'
+                    : piiStep === 'scan'
+                      ? 'Scanning capture locally'
+                      : 'Run local Auto PII redaction'
+                }
+                onClick={() => triggerManualPii(piiMode)}
+              >
+                <MaskIcon name={piiStep === 'redacted' ? 'tick.svg' : 'scan-text.svg'} size={12} />
+                <span>{piiStep === 'redacted' ? 'Redacted' : 'Auto PII'}</span>
+              </button>
+            </div>
+
+            <div className={`feat-pii-canvas${piiStep === 'scan' ? ' is-sweeping' : ''}`}>
+              <span className="feat-ocr-beam" aria-hidden="true" />
+              <div className="feat-pii-shot">
+                <div className="feat-pii-rows">
+                  <div className="feat-pii-row">
+                    <span className="feat-pii-k">API_KEY</span>
+                    <span className={`feat-pii-v${piiMasked ? ' is-black' : ''}`}>
+                      sk_live_98a4f2
+                    </span>
+                  </div>
+                  <div className="feat-pii-row">
+                    <span className="feat-pii-k">EMAIL</span>
+                    <span className={`feat-pii-v${piiMasked ? ' is-black' : ''}`}>
+                      maya@acme.dev
+                    </span>
+                  </div>
+                  <div className="feat-pii-row">
+                    <span className="feat-pii-k">OWNER</span>
+                    <span
+                      className={`feat-pii-v${piiMasked && piiMode === 'model' ? ' is-black' : ''}`}
+                    >
+                      Maya Lin
+                    </span>
+                  </div>
+                </div>
+                <div
+                  className={`feat-pii-qr${piiMasked && piiMode === 'model' ? ' is-black' : ''}`}
+                  aria-hidden="true"
+                >
+                  <svg viewBox="0 0 21 21" width="36" height="36" fill="currentColor">
+                    <rect x="1" y="1" width="6" height="6" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    <rect x="3" y="3" width="2" height="2" />
+                    <rect x="14" y="1" width="6" height="6" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    <rect x="16" y="3" width="2" height="2" />
+                    <rect x="1" y="14" width="6" height="6" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    <rect x="3" y="16" width="2" height="2" />
+                    <rect x="9" y="2" width="2" height="2" />
+                    <rect x="9" y="6" width="2" height="4" />
+                    <rect x="2" y="9" width="4" height="2" />
+                    <rect x="8" y="11" width="3" height="2" />
+                    <rect x="13" y="9" width="2" height="3" />
+                    <rect x="17" y="10" width="3" height="2" />
+                    <rect x="10" y="15" width="2" height="4" />
+                    <rect x="14" y="14" width="3" height="2" />
+                    <rect x="18" y="15" width="2" height="5" />
+                    <rect x="14" y="18" width="2" height="2" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <div className={`feat-ocr-clip${piiStep === 'redacted' ? ' is-ready' : ''}`}>
+              <span className="feat-ocr-clip-k">
+                {piiMode === 'basic' ? 'Basic · 0 MB' : 'Model · 12.7 MB'}
+              </span>
+              <span className="feat-ocr-clip-v">
+                {piiStep === 'scan'
+                  ? 'Scanning capture locally...'
+                  : piiStep === 'redacted'
+                    ? piiMode === 'basic'
+                      ? 'Redacted 2 items (solid Black)'
+                      : 'Redacted 4 items (NER + QR)'
+                    : 'Ready to scan with Ctrl+Shift+R'}
+              </span>
+            </div>
+
+            <MiniCursor
+              xPct={piiStep === 'idle' ? 54 : 84}
+              yPct={piiStep === 'idle' ? 54 : 13}
+              kind="arrow"
+              clicking={piiStep === 'scan'}
+              visible={!piiPaused}
+            />
+            <span className="docs-sr-only" role="status" aria-live="polite">
+              {piiAnnouncement}
+            </span>
+          </div>
+        </div>
+        <div className="feat-meta">
+          <h3>Local PII auto-redaction</h3>
+          <p>Cover secrets, emails, cards, and IBANs with local OCR and no PII download (tesseract-ocr on Linux), or add the 12.7 MB model for names, addresses, QR codes, and 1D barcodes in solid black.</p>
+        </div>
+      </div>
+
+      {/* Card 9: After-capture shell hook inside miniature Alloy settings.txt + live output */}
+      <div
+        className="feat-card feat-card-wide"
         onMouseEnter={() => setHookPaused(true)}
         onMouseLeave={() => setHookPaused(false)}
       >

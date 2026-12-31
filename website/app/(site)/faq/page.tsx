@@ -5,7 +5,7 @@ import { FAQ_CATEGORIES } from '@/lib/site/data';
 export const metadata: Metadata = {
   title: 'FAQ',
   description:
-    'Common questions about enquadre: speed, architecture, privacy, update checks, Wayland, SmartScreen, and OCR.',
+    'Common questions about enquadre: speed, architecture, privacy, update checks, Wayland, SmartScreen, OCR, and Auto PII.',
 };
 
 export default function FaqPage() {

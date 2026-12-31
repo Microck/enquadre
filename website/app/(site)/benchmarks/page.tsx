@@ -52,7 +52,7 @@ export default function BenchmarksPage() {
       <RelatedLinks
         links={[
           { href: '/install/', label: 'Download enquadre for your platform' },
-          { href: '/features/', label: 'Explore capture, annotation, OCR, and hooks' },
+          { href: '/features/', label: 'Explore capture, annotation, OCR, Auto PII, and hooks' },
           { href: '/docs/benchmarks/', label: 'Read the benchmark reference doc', useAnchor: true },
         ]}
       />

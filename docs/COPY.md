@@ -71,7 +71,7 @@ The separate Linux first-editor result is 5.5 ms. ksnip measured 7.7 ms with the
 - **Homebrew cask `desc` / Scoop `description`:** `Fast, offline screenshot tool without bloat: capture, annotate, copy`
 - **Linux `.desktop` `Comment` and `metainfo.xml` `<summary>`:** `Capture, annotate, and copy screenshots without bloat`
 - **Linux `metainfo.xml` `<description>`:**
-  > Enquadre is a fast, offline screenshot tool that lives in your tray without turning into a bloated desktop suite. Press a shortcut, drag a region or click a window, then copy it, save it, or open a separate editor window for arrows, text, redaction, numbered steps, OCR, and background frames. Updates stay focused on bug fixes and small quality-of-life improvements.
+  > Enquadre is a fast, offline screenshot tool that lives in your tray without turning into a bloated desktop suite. Press a shortcut, drag a region or click a window, then copy it, save it, or open a separate editor window for arrows, text, manual and automatic PII redaction, numbered steps, OCR, and background frames. Updates stay focused on bug fixes and small quality-of-life improvements.
 
 ## Landing page copy kit
 
@@ -119,6 +119,7 @@ Prose and subheadlines below use natural, complete sentences and avoid staccato 
 - **Capture:** Press your shortcut to drag a region or click a window, with automatic snapping to windows and panes, a pixel magnifier, and arrow-key nudging. Use quick copy or quick save to skip the action bar completely, or set a short delay to capture open menus.
 - **Annotate:** Open captures in a fast editor window for arrows, text, rectangles, highlights, redaction, crop, numbered steps, spotlight, image layers, and background frames. Every drawing stays editable until you copy or save.
 - **Copy text (OCR):** Press Ctrl+Shift+C to pull text straight out of a capture using system OCR (built-in Windows OCR or macOS Vision, or Tesseract on Linux when installed), or download offline PaddleOCR on demand if you want stronger multi-language recognition.
+- **Auto-redact PII:** Press Ctrl+Shift+R or click Auto PII in the Redact bar to cover sensitive data locally with solid black boxes. Basic scan needs no PII download (using built-in Windows/macOS OCR or tesseract-ocr on Linux) for emails, phones, payment cards, IBANs, Spanish IDs, US SSNs, IP addresses, API keys, URI credentials, and bearer tokens. An optional 12.7 MB local download adds the pinned newmean-ai/pii-small model and short-lived enquadre-pii helper for person names, street addresses, account handles, dates of birth, QR codes, and 1D barcodes with zero idle memory, and PNG/WebP exports zero hidden RGB under transparent pixels.
 - **After capture:** Point enquadre at any shell command with `{file}` as the image path to upload captures or run a local workflow. If the command prints a URL, enquadre puts that link on your clipboard automatically.
 
 ### Closing download section and footer
@@ -132,7 +133,7 @@ Prose and subheadlines below use natural, complete sentences and avoid staccato 
 
 ### Directory blurb (AlternativeTo, Awesome lists, package indices)
 
-> Enquadre is a free, open-source screenshot tool for Windows, macOS, and Linux built in Rust. In side-by-side Windows benchmarks across 13 tools, it is the fastest to open its capture screen (47.2 ms), the lightest at idle (1.4 MiB RAM), and the smallest installer (1.96 MB). It runs offline with region and window capture, annotations, system or offline PaddleOCR text copy, and an optional after-capture shell hook, with updates focused strictly on bug fixes and small quality-of-life refinements.
+> Enquadre is a free, open-source screenshot tool for Windows, macOS, and Linux built in Rust. In side-by-side Windows benchmarks across 13 tools, it is the fastest to open its capture screen (47.2 ms), the lightest at idle (1.4 MiB RAM), and the smallest installer (1.96 MB). It runs offline with region and window capture, annotations, local PII auto-redaction, system or offline PaddleOCR text copy, and an optional after-capture shell hook, with updates focused strictly on bug fixes and small quality-of-life refinements.
 
 ### Launch thread opener (Show HN / Reddit)
 

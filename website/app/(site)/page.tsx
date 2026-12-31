@@ -22,12 +22,13 @@ export default function OverviewPage() {
             px with arrow keys.
           </li>
           <li>
-            <strong>Copy, save, or annotate</strong> with arrows, redaction, numbered steps,
+            <strong>Copy, save, or annotate</strong> with arrows, text, redaction, numbered steps,
             spotlight, and mesh frames.
           </li>
           <li>
-            <strong>Copy text offline</strong> using <code>Ctrl+Shift+C</code> (system OCR or
-            optional PaddleOCR).
+            <strong>Copy text or auto-redact PII offline</strong> with <code>Ctrl+Shift+C</code>{' '}
+            (system OCR or optional PaddleOCR) and <code>Ctrl+Shift+R</code> (built-in basic scan or
+            optional local model).
           </li>
         </ol>
         <p className="docs-note">
@@ -53,7 +54,8 @@ export default function OverviewPage() {
             memory stays at 1.4 MiB.
           </li>
           <li>
-            <strong>Separate GPUI editor:</strong> Runs separately from the tray and releases the screenshot on close.
+            <strong>Separate GPUI editor:</strong> Runs separately from the tray and releases the
+            screenshot on close; optional OCR and PII helpers exit right after each scan.
           </li>
           <li>
             <strong>Offline and focused:</strong> No account, no telemetry, and no cloud suite; add
@@ -69,7 +71,7 @@ export default function OverviewPage() {
       <RelatedLinks
         links={[
           { href: '/install/', label: 'Download and install for Windows, macOS, or Linux' },
-          { href: '/features/', label: 'Explore capture, annotation, OCR, and hooks' },
+          { href: '/features/', label: 'Explore capture, annotation, OCR, Auto PII, and hooks' },
           { href: '/benchmarks/', label: 'Inspect all benchmark tables and methodology' },
           { href: '/docs/', label: 'Read the full reference documentation', useAnchor: true },
         ]}
