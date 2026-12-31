@@ -3,12 +3,14 @@ mod outline;
 // Embeds the app icon (assets/logo/enquadre.ico) in Enquadre.exe on Windows hosts, so Explorer,
 // the taskbar and Alt+Tab show the Crop mark. Linux preview builds skip it.
 fn main() {
-    let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    use std::io::Write;
     use lzma_rust2::{LzmaOptions, LzmaWriter};
+    use std::io::Write;
+
+    let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let base = "assets/fonts/Inter-Medium.ttf";
     println!("cargo:rerun-if-changed={base}");
     let medium = std::fs::read(base).expect("read bundled Inter Medium");
+    // Each asset is decoded independently. A larger dictionary only wastes editor memory.
     let write_asset = |name: String, bytes: &[u8]| {
         let options = LzmaOptions {
             dict_size: bytes.len() as u32,
@@ -18,10 +20,9 @@ fn main() {
         let mut writer = LzmaWriter::new_use_header(Vec::new(), &options, Some(bytes.len() as u64)).unwrap();
         writer.write_all(bytes).expect("compress bundled asset");
         let compressed = writer.finish().expect("finish bundled asset");
-        println!("cargo:warning={name}: {} bytes", compressed.len());
         std::fs::write(output.join(name), compressed).expect("write compressed asset");
     };
-    write_asset("capture-type.bin".into(), &outline::generate(&output));
+    write_asset("capture-type.lzma".into(), &outline::generate(&output));
     for (name, bytes) in [
         ("Inter-Medium", medium.as_slice()),
         ("ioskeley-mono-medium", include_bytes!("assets/fonts/ioskeley-mono-medium.ttf").as_slice()),

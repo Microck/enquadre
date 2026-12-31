@@ -91,7 +91,6 @@ jobs:
               sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLower()
             }
           })
-          Write-Host "Installed bytes: $(($files | Measure-Object bytes -Sum).Sum)"
           $files | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath bench-dist/installed-inventory.json
           [ordered]@{
             commit         = $env:BENCH_SHA
@@ -106,3 +105,5 @@ jobs:
           path: bench-dist/*
           if-no-files-found: error
           retention-days: 7
+
+      - run: "cargo test --profile dist-windows --locked --target x86_64-pc-windows-msvc --bin Enquadre -- fonts:: ui::bundled_icons chrome::"

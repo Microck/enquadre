@@ -92,12 +92,11 @@ include!(concat!(env!("OUT_DIR"), "/capture-type.rs"));
 fn outline(range: std::ops::Range<usize>) -> &'static str {
     static PATHS: OnceLock<String> = OnceLock::new();
     let paths = PATHS.get_or_init(|| {
-        let bytes = crate::fonts::inflate(include_bytes!(concat!(env!("OUT_DIR"), "/capture-type.bin")));
+        let bytes = crate::fonts::inflate(include_bytes!(concat!(env!("OUT_DIR"), "/capture-type.lzma")));
         String::from_utf8(bytes).expect("bundled SVG paths")
     });
     &paths[range]
 }
-
 
 /// A rasterized piece: premultiplied RGBA, `width` x `height` physical pixels. `inset` is the
 /// margin (physical pixels) around the content for its shadow: drawing the sprite at (x, y)
