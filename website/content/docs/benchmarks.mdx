@@ -13,7 +13,9 @@ import { BenchmarkTables } from '@/components/site/BenchmarksClient';
 
 These tables use the same qualified release results as the benchmark page. Windows uses four logical processors, Windows Server 2025 and a 1920 × 1080 display. The release results identify the CPU for each comparison. The macOS and Linux tests use Arm64 VMs. Linux runs X11 at 1920 × 1080. The release JSON records the OS, display and observer for each run.
 
-For standalone editors, timing starts on mouse release and ends when the captured image and editor controls appear. Warm time is the median of ten trials after the first. Private memory is sampled three seconds after opening and closing. Overlay editors have no separate editor-open time.
+For standalone editors, timing starts with the action that opens the editor. On Linux, the current observer checks that the editor shows the captured color pattern twice in a row. It stops the timer at the second read. Older Linux runs could stop when an empty window appeared, so their times aren’t directly comparable.
+
+Warm time is the median of ten trials after the first. Private memory is sampled three seconds after opening and closing. Overlay editors have no separate editor-open time.
 
 ## How each tool was measured
 
