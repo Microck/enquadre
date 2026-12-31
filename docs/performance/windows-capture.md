@@ -7,7 +7,9 @@ copying pixels internally.
 
 ## What counts
 
-1. The fixture draws a new numbered marker each refresh. Before pressing
+1. The fixture draws a new numbered marker for each read. On the 64 Hz
+   desktop the observer starts at most one read per 15.625 ms. A slow
+   desktop read consumes that interval so it can sample again immediately. Before pressing
    the shortcut, the observer must see the fixture in front and at least
    two changes in the last 150 ms.
 2. The clock starts immediately before the key-down events. An independent

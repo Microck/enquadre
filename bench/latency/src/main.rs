@@ -902,7 +902,7 @@ fn cover_at(points: [POINT; 2]) -> isize {
 // cannot tell an unchanged screenshot from a producer that stopped presenting.
 fn read_probes(log: std::sync::Arc<std::sync::Mutex<Vec<Probe>>>, fixture: isize,
                points: [POINT; 2], millis: impl Fn() -> f64) -> windows::core::Result<()> {
-    use windows::Win32::Graphics::{Dwm::DwmFlush, Gdi::*};
+    use windows::Win32::Graphics::Gdi::*;
     let window = HWND(fixture as *mut _);
     let POINT { x, y } = points[0];
     let sample = unsafe { CreateCompatibleDC(None) };
@@ -922,7 +922,6 @@ fn read_probes(log: std::sync::Arc<std::sync::Mutex<Vec<Probe>>>, fixture: isize
                 return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL,
                     "could not advance the capture marker"));
             }
-            DwmFlush()?;
         }
         let owner = cover_at(points);
         unsafe {
@@ -939,6 +938,12 @@ fn read_probes(log: std::sync::Arc<std::sync::Mutex<Vec<Probe>>>, fixture: isize
             *bits.cast::<u8>().add((i * CELL_WIDTH as usize + 2) * 4 + 1)
         });
         log.lock().unwrap().push(Probe { started, read, drawn, seen: capture::decode(cells), owner });
+        // The desktop blit can already block for several refreshes. Waiting for
+        // another DWM present before each read can hide the onset of a capture.
+        let remaining = 1000.0 / 64.0 - (millis() - started);
+        if remaining > 0.0 {
+            std::thread::sleep(Duration::from_secs_f64(remaining / 1000.0));
+        }
     }
 }
 
@@ -1042,7 +1047,7 @@ fn pattern(args: &[String]) -> windows::core::Result<()> {
                 println!(r#"{{"run":{run},"miss":"no verified frozen capture","top":"{top}","closed":"{closed}"}}"#);
             }
         }
-        // Spread presses over a 60 Hz refresh interval, identically for every tool.
+        // Spread presses over a refresh interval, identically for every tool.
         if run + 1 < runs {
             std::thread::sleep(gap + Duration::from_millis((run as u64 * 7) % 17));
         }
