@@ -63,7 +63,11 @@ static BOOL enumerate_dxgi(MONITORINFOEXW monitor_info) {
                             luid_high(adapter_desc.AdapterLuid), adapter_desc.AdapterLuid.LowPart, o, d.DeviceName,
                             d.AttachedToDesktop, r.left, r.top, r.right, r.bottom, d.Rotation, adapter_desc.Description);
                     if (d.AttachedToDesktop && !wcscmp(d.DeviceName, monitor_info.szDevice) &&
-                        same_rect(r, monitor_info.rcMonitor) && (adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && !wcscmp(adapter_desc.Description, L"Microsoft Basic Render Driver")) {
+                        same_rect(r, monitor_info.rcMonitor) &&
+                        luid_high(adapter_desc.AdapterLuid) == luid_high(pinned_path.sourceInfo.adapterId) &&
+                        adapter_desc.AdapterLuid.LowPart == pinned_path.sourceInfo.adapterId.LowPart &&
+                        !wcscmp(pinned_target.monitorFriendlyDeviceName, L"HyperVMonitor") &&
+                        !wcscmp(adapter_desc.Description, L"Microsoft Basic Render Driver")) {
                         wprintf(L"adapter\t%08x:%08lx\t%04x\t%04x\t%08x\t%u\t%u\t%ls\n",
                                 luid_high(adapter_desc.AdapterLuid), adapter_desc.AdapterLuid.LowPart,
                                 adapter_desc.VendorId, adapter_desc.DeviceId, adapter_desc.SubSysId,
