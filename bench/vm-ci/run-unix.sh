@@ -18,8 +18,7 @@ case "$platform" in
   macos)
     bash bench/mac-latency/build.sh
     harness=bench/mac-latency/MacBench.app
-    caffeinate -du -w "$$" &
-    "$harness/Contents/MacOS/mac-latency" input --steps keys:esc
+    killall -u "$USER" Dock
     swift - <<'SWIFT'
 import AppKit
 for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as! [[String: Any]] where w["kCGWindowOwnerName"] as? String == "Dock" {

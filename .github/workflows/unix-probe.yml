@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [1, 2, 3]
+        host: [1, 2, 3, 4]
     runs-on: macos-26
     timeout-minutes: 10
     env:
