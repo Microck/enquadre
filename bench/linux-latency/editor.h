@@ -1,3 +1,4 @@
+#include <poll.h>
 // X11 capture overlays can omit _NET_WM_PID. XRes identifies the local client
 // that created the window even when the window manager does not manage it.
 #include <X11/extensions/XRes.h>
@@ -138,7 +139,12 @@ static Window new_window(Display *d, Window root, const char *names, const Windo
             if (seen) *seen = visible.seen_ms[i];
             return w;
         }
-        sleep_ms(1);
+        XEvent change;
+        if (!XCheckMaskEvent(d, SubstructureNotifyMask | PropertyChangeMask, &change)) {
+            struct pollfd fd = { .fd = ConnectionNumber(d), .events = POLLIN };
+            poll(&fd, 1, 1);
+        }
+        while (XCheckMaskEvent(d, SubstructureNotifyMask | PropertyChangeMask, &change)) {}
     } while (now_ms() < deadline);
     return None;
 }
@@ -175,6 +181,7 @@ static int editor_cmd(int argc, char **argv) {
     if (!d || ScreenCount(d) != 1) fail("editor needs one X screen");
     XSetErrorHandler(transient_window_error);
     Window root = DefaultRootWindow(d);
+    XSelectInput(d, root, SubstructureNotifyMask | PropertyChangeMask);
     W = DisplayWidth(d, DefaultScreen(d)); H = DisplayHeight(d, DefaultScreen(d));
     XSetWindowAttributes attrs = {.background_pixel=0x808080};
     Window pattern = XCreateWindow(d, root, 0, 0, W, H, 0, CopyFromParent, InputOutput,
