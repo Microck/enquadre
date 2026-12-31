@@ -1,0 +1,40 @@
+name: Unix desktop qualification
+on:
+  push:
+    branches: [ci/unix-desktops]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - if: runner.os == 'macOS'
+        run: |
+          sw_vers
+          sysctl hw.model hw.ncpu hw.memsize
+          cat > "$RUNNER_TEMP/check.swift" <<'SWIFT'
+          import AppKit
+          import ApplicationServices
+          import ScreenCaptureKit
+          print("screen", CGPreflightScreenCaptureAccess(), "accessibility", AXIsProcessTrusted(), "input", CGPreflightPostEventAccess(), "display", CGDisplayBounds(CGMainDisplayID()))
+          SWIFT
+          swift "$RUNNER_TEMP/check.swift"
+          screencapture -x "$RUNNER_TEMP/probe.png" && sips -g pixelWidth "$RUNNER_TEMP/probe.png" || echo 'No captured display'
+          bash bench/mac-latency/build.sh
+          bench/mac-latency/MacBench.app/Contents/MacOS/mac-latency perm
+      - if: runner.os == 'Linux'
+        run: |
+          lscpu | head -25
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb openbox libx11-xcb-dev libxtst-dev libxres-dev libxpresent-dev
+          apt-cache policy flameshot ksnip kde-spectacle shutter
+          cc -O2 -o /tmp/linux-latency bench/linux-latency/linux-latency.c -lX11 -lX11-xcb -lxcb -lXext -lXtst -lXRes -lXpresent -lpthread
+          xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'openbox & sleep 1; xrandr; glxinfo -B; xdpyinfo | grep -Ei "present|MIT-SHM|xtest"'
