@@ -1,0 +1,68 @@
+name: X11 editor controls
+on:
+  push:
+    branches: [ci/x11-copy-proof]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  controls:
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [plain, composite]
+    env:
+      DESKTOP: ${{ matrix.desktop }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - run: |
+          bash bench/vm-ci/setup-linux.sh
+          sudo apt-get -y install xdotool imagemagick xcompmgr
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bench-linux-arm64
+          path: pkg
+          run-id: 53046648937
+          github-token: ${{ github.token }}
+      - run: |
+          mkdir app
+          tar -xf pkg/*.tar.xz -C app
+          xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash bench/vm-ci/linux-desktop.sh bash -ex controls.sh app/*/Enquadre
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: controls-${{ matrix.desktop }}
+          path: |
+            editor.png
+            trace
+          retention-days: 2
+  full:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    env:
+      VERSION: 0.1.23
+      BENCH_SHA: 1d99c09b9aa0d711ffe566cefacf366a52400132
+    steps:
+      - name: Verify Neoverse N2 before installing
+        run: |
+          lscpu | grep -E '^Model name: +Neoverse-N2$'
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bench-linux-arm64
+          path: pkg
+          run-id: 53046648937
+          github-token: ${{ github.token }}
+      - run: bash bench/vm-ci/run-unix.sh linux
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-candidate
+          path: bench-out
+          retention-days: 7
