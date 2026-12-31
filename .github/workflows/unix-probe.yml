@@ -4,37 +4,52 @@ on:
     branches: [ci/unix-desktops]
 permissions:
   contents: read
+  actions: read
 jobs:
   desktop:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, ubuntu-24.04-arm]
+        tool: [enquadre, flameshot, ksnip, kde-spectacle, shutter]
+        os: [ubuntu-24.04-arm]
+        include:
+          - os: macos-26
+            tool: enquadre
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 18
+    env:
+      TOOL: ${{ matrix.tool }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - if: matrix.tool == 'enquadre'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bench-${{ runner.os == 'macOS' && 'macos' || 'linux' }}-arm64
+          path: pkg
+          run-id: 53026925885
+          github-token: ${{ github.token }}
       - if: runner.os == 'macOS'
         run: |
-          sw_vers
-          sysctl hw.model hw.ncpu hw.memsize
-          cat > "$RUNNER_TEMP/check.swift" <<'SWIFT'
-          import AppKit
-          import ApplicationServices
-          import ScreenCaptureKit
-          print("screen", CGPreflightScreenCaptureAccess(), "accessibility", AXIsProcessTrusted(), "input", CGPreflightPostEventAccess(), "display", CGDisplayBounds(CGMainDisplayID()))
-          SWIFT
-          swift "$RUNNER_TEMP/check.swift"
-          screencapture -x "$RUNNER_TEMP/probe.png" && sips -g pixelWidth "$RUNNER_TEMP/probe.png" || echo 'No captured display'
           bash bench/mac-latency/build.sh
-          bench/mac-latency/MacBench.app/Contents/MacOS/mac-latency perm
+          mkdir mount
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" pkg/*.dmg
+          ditto mount/Enquadre.app Enquadre.app
+          hdiutil detach "$PWD/mount"
+          python3 bench/vm-ci/unix.py --app Enquadre.app --harness bench/mac-latency/MacBench.app --output trial --keys cmd+shift+1 --action shift+tab,return --probe-only
       - if: runner.os == 'Linux'
         run: |
-          lscpu | head -25
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb openbox libx11-xcb-dev libxtst-dev libxres-dev libxpresent-dev
-          apt-cache policy flameshot ksnip kde-spectacle shutter
+          sudo apt-get install -y --no-install-recommends xvfb openbox libx11-xcb-dev libxtst-dev libxres-dev libxpresent-dev x11-xserver-utils x11-utils mesa-utils libgl1-mesa-dri libxkbcommon-x11-0 libxcb-randr0 libpipewire-0.3-0 libxdo3 libvulkan1 mesa-vulkan-drivers fonts-dejavu-core xauth dbus-x11
           cc -O2 -o /tmp/linux-latency bench/linux-latency/linux-latency.c -lX11 -lX11-xcb -lxcb -lXext -lXtst -lXRes -lXpresent -lpthread
-          xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash -c 'openbox & sleep 1; xrandr; glxinfo -B; xdpyinfo | grep -Ei "present|MIT-SHM|xtest"'
+          if [[ $TOOL = enquadre ]]; then
+            tar -xf pkg/*.tar.xz
+            ldd enquadre-*/Enquadre
+          else
+            sudo apt-get install -y --no-install-recommends "$TOOL"
+          fi
+          xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash bench/vm-ci/probe.sh
+      - if: always()
+        run: |
+          for f in trial/*txt trial/*.log trial/*.jsonl; do if test -f "$f"; then tail -10 "$f"; fi; done
