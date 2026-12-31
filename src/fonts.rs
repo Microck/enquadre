@@ -4,23 +4,19 @@ use std::{borrow::Cow, sync::OnceLock};
 static SEMIBOLD: OnceLock<Vec<u8>> = OnceLock::new();
 
 pub(crate) fn inflate(bytes: &[u8]) -> Vec<u8> {
-    let (length, deflate) = bytes.split_at(4);
-    let mut asset = vec![0; u32::from_le_bytes(length.try_into().unwrap()) as usize];
-    let written = miniz_oxide::inflate::decompress_slice_iter_to_slice(
-        &mut asset,
-        std::iter::once(deflate),
-        false,
-        false,
-    )
-    .expect("valid bundled asset data");
-    debug_assert_eq!(written, asset.len());
+    use std::io::Read;
+    let mut asset = Vec::new();
+    lzma_rust2::LzmaReader::new_mem_limit(bytes, 1024, None)
+        .expect("bundled asset header")
+        .read_to_end(&mut asset)
+        .expect("valid bundled asset data");
     asset
 }
 
 fn medium() -> Vec<u8> {
     inflate(include_bytes!(concat!(
         env!("OUT_DIR"),
-        "/Inter-Medium.deflate"
+        "/Inter-Medium.lzma"
     )))
 }
 
@@ -55,7 +51,7 @@ pub(crate) fn editor_faces() -> Vec<Cow<'static, [u8]>> {
     let semibold = SEMIBOLD.get_or_init(|| semibold_from(&medium));
     let mono = inflate(include_bytes!(concat!(
         env!("OUT_DIR"),
-        "/ioskeley-mono-medium.deflate"
+        "/ioskeley-mono-medium.lzma"
     )));
     vec![
         Cow::Owned(regular),

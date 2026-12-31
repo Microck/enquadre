@@ -52,7 +52,7 @@ def main():
         "",
     ]
     if "error" in report:
-        lines.append(f"**Gate error:** `{report['error']}`")
+        lines.append(f"**Invalid benchmark evidence** `{report['error']}`")
     else:
         total = sum(len(rows) for rows in report["platforms"].values())
         passed = sum(1 for rows in report["platforms"].values() for row in rows.values() if row["passed"])
@@ -63,9 +63,13 @@ def main():
             lines.append("| Metric | Candidate | Threshold | Competitor | Status |")
             lines.append("| --- | ---: | ---: | --- | --- |")
             for metric, row in rows.items():
-                status = "PASS" if row["passed"] else "FAIL"
+                status = "WIN" if row["passed"] else "TIE" if row["candidate"] == row["threshold"] else "LOSS"
                 lines.append(f"| `{metric}` | {row['candidate']} | {row['threshold']} | {row['competitor']} | {status} |")
             lines.append("")
+            for metric, row in rows.items():
+                if "candidate_runs" in row:
+                    lines.append(f"- `{metric}` per VM in ms. Enquadre {row['candidate_runs']}, "
+                                 f"{row['competitor']} {row['competitor_runs']}")
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:

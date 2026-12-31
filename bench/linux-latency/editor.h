@@ -1,7 +1,6 @@
 // X11 capture overlays can omit _NET_WM_PID. XRes identifies the local client
 // that created the window even when the window manager does not manage it.
 #include <X11/extensions/XRes.h>
-#include <X11/extensions/Xpresent.h>
 #include <X11/Xlib-xcb.h>
 
 typedef struct {
@@ -160,6 +159,53 @@ static Window root_frame(Display *d, Window root, Window client) {
     return None;
 }
 
+static unsigned long marker_color(unsigned run) {
+    return (0x8340d0u + 0x030000u * run) & 0xffffffu;
+}
+
+// The drag spans 30-60% of the screen. Put three broad bands across that crop
+// so a scaled preview still has solid pixels away from the band boundaries.
+static void paint_marker(Display *d, Window pattern, unsigned long colors[3]) {
+    GC gc = XCreateGC(d, pattern, 0, NULL);
+    for (int i = 0; i < 3; i++) {
+        XSetForeground(d, gc, colors[i]);
+        XFillRectangle(d, pattern, gc, 0, H * (3+i) / 10, W, H * (4+i) / 10 - H * (3+i) / 10);
+    }
+    XFreeGC(d, gc);
+}
+
+static double marker_visible(Display *d, Window root, Window editor, const unsigned long colors[3]) {
+    XWindowAttributes a;
+    Window child;
+    int x, y;
+    if (!XGetWindowAttributes(d, editor, &a) || a.map_state != IsViewable ||
+        !XTranslateCoordinates(d, editor, root, a.width / 2, 0, &x, &y, &child)) return 0;
+    int top = y > 0 ? y : 0;
+    int end = y + a.height < H ? y + a.height : H;
+    if (x < 0 || x >= W || top >= end) return 0;
+    XImage *strip = XGetImage(d, root, x, top, 1, end - top, AllPlanes, ZPixmap);
+    double observed = now_ms();
+    if (!strip) fail("cannot read editor pixels");
+    int band = 0, length = 0, middle = 0;
+    for (int row = 0; row < strip->height && band < 3; row++) {
+        if ((XGetPixel(strip, 0, row) & 0xffffff) != colors[band]) {
+            length = 0;
+            continue;
+        }
+        if (++length == 16) {
+            if (band == 1) middle = top + row;
+            band++;
+            length = 0;
+        }
+    }
+    XDestroyImage(strip);
+    // A mapped editor can still be behind an overlay or a preview.
+    int dx, dy;
+    if (band != 3 || !XTranslateCoordinates(d, root, root, x, middle, &dx, &dy, &child) ||
+        child == None || child != root_frame(d, root, editor) || compositor_hidden(d, editor)) return 0;
+    return observed;
+}
+
 static int transient_window_error(Display *d, XErrorEvent *e) {
     check_window_error(d, e->error_code);
     return 0;
@@ -182,8 +228,6 @@ static int editor_cmd(int argc, char **argv) {
     Atom fullscreen = XInternAtom(d, "_NET_WM_STATE_FULLSCREEN", False);
     XChangeProperty(d, pattern, XInternAtom(d, "_NET_WM_STATE", False), XA_ATOM, 32, PropModeReplace, (unsigned char *)&fullscreen, 1);
     XStoreName(d, pattern, "linux-latency editor pattern");
-    int opcode, event, error;
-    int present = XPresentQueryExtension(d, &opcode, &event, &error);
     for (int run = 0; run < atoi(opt(argc, argv, "runs", "11")); run++) {
         XMapRaised(d, pattern);
         XEvent activate = {.xclient = {.type=ClientMessage, .display=d, .window=pattern,
@@ -218,6 +262,8 @@ static int editor_cmd(int argc, char **argv) {
         }
         XFree(children);
         if (!count) fail("pattern is missing");
+        unsigned long colors[] = {0x32ba75, marker_color(run), 0xea7231};
+        paint_marker(d, pattern, colors);
         WindowSet old = {0};
         tool_windows(d, root, names, &old, 0, NULL);
         if (command) {
@@ -227,6 +273,8 @@ static int editor_cmd(int argc, char **argv) {
         } else press(d, keys);
         Window capture = new_window(d, root, names, &old, 1, NULL, NULL);
         if (!capture) fail("no new capture window");
+        XClearWindow(d, pattern);
+        XFlush(d);
         sleep_ms(500);
         for (int i = 0; i <= 10; i++) {
             int x = W * (30 + 3*i) / 100, y = H * (30 + 3*i) / 100, dx, dy;
@@ -277,34 +325,21 @@ static int editor_cmd(int argc, char **argv) {
             }
             free(steps);
         }
-        double shown;
-        Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL), &shown);
+        Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL), NULL);
         if (!editor) fail("no editor window");
-        if (overlay) shown = now_ms();
-        double displayed = shown;
-        const char *method = overlay ? "overlay" : "window";
-        if (!overlay && present) {
-            // Keep the full presentation observation budget after discovery finishes.
-            double deadline = now_ms() + 250;
-            XID subscription = XPresentSelectInput(d, editor, PresentCompleteNotifyMask);
-            XFlush(d);
-            while (now_ms() < deadline) {
-                if (!XPending(d)) { sleep_ms(1); continue; }
-                XEvent e;
-                XNextEvent(d, &e);
-                if (e.type != GenericEvent || e.xcookie.extension != opcode || !XGetEventData(d, &e.xcookie)) continue;
-                if (e.xcookie.evtype == PresentCompleteNotify) {
-                    XPresentCompleteNotifyEvent *p = e.xcookie.data;
-                    if (p->eid == subscription && p->kind == PresentCompleteKindPixmap &&
-                        p->mode != PresentCompleteModeSkip && p->ust / 1000. >= shown && p->ust / 1000. <= now_ms()) {
-                        displayed = p->ust / 1000.; method = "present";
-                    }
-                }
-                XFreeEventData(d, &e.xcookie);
-                if (displayed != shown) break;
-            }
-            XPresentFreeInput(d, editor, subscription);
+        double displayed = now_ms();
+        if (!overlay) {
+            // Re-read after the ownership check. A disappearing preview could
+            // otherwise supply the pixels just before the editor takes focus.
+            double deadline = asked + 10000;
+            do {
+                displayed = marker_visible(d, root, editor, colors);
+                if (displayed) displayed = marker_visible(d, root, editor, colors);
+                if (now_ms() >= deadline) fail("current screenshot missing from editor");
+                if (!displayed) sleep_ms(1);
+            } while (!displayed);
         }
+        const char *method = overlay ? "overlay" : "pixels";
         double settle = 3000 - (now_ms() - displayed);
         if (settle > 0) sleep_ms(settle);
         if (!viewable(d, editor)) fail("editing window disappeared");

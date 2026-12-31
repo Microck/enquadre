@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from gate import EXCLUSIONS, METRICS_BY_PLATFORM, environments_match, measurements, require
+from gate import EXCLUSIONS, METRICS_BY_PLATFORM, capture_sources, environments_match, measurements, require
 
 
 def load(path):
@@ -48,8 +48,13 @@ def run_receipt(folder, platform, excluded):
                 f"{folder}: missing interactive desktop restoration")
         restoration = (folder / "desktop-restored.txt").read_text(
             encoding="utf-8-sig").splitlines()
-        require("Input desktop Default" in restoration and "Benchmark desktop present 0" in restoration,
-                f"{folder}: owner desktop restoration failed")
+        if "vm" in environment:
+            require(restoration and restoration[0].split("\t")[::2] == ["session", "Default"]
+                    and restoration[1:] == environment["display"],
+                    f"{folder}: hosted console changed during measurement")
+        else:
+            require("Input desktop Default" in restoration and "Benchmark desktop present 0" in restoration,
+                    f"{folder}: owner desktop restoration failed")
         app, *observers = (entry["Hash"].lower() for entry in hashes)
     else:
         app, *observers = hashes.values()
@@ -105,6 +110,8 @@ def main():
         "runs": [run for _, _, run in reads],
     }
     metrics = measurements(tool, args.platform, args.tool)
+    if args.platform == "windows":
+        tool["capture_sources"] = capture_sources()
     with args.output.open("x", encoding="utf-8") as output:
         json.dump({"environment": environment, "run_environments": [env for env, _, _ in reads],
                    "tool": tool, "metrics": metrics}, output, indent=2)

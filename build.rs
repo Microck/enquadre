@@ -3,27 +3,30 @@ mod outline;
 // Embeds the app icon (assets/logo/enquadre.ico) in Enquadre.exe on Windows hosts, so Explorer,
 // the taskbar and Alt+Tab show the Crop mark. Linux preview builds skip it.
 fn main() {
+    use lzma_rust2::{LzmaOptions, LzmaWriter};
+    use std::io::Write;
+
     let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    outline::generate(&output);
     let base = "assets/fonts/Inter-Medium.ttf";
     println!("cargo:rerun-if-changed={base}");
     let medium = std::fs::read(base).expect("read bundled Inter Medium");
-    // Spend more time compressing at build time. The runtime still reads raw DEFLATE.
-    let mut compressor = libdeflater::Compressor::new(libdeflater::CompressionLvl::best());
-    let mut write_asset = |name: String, bytes: &[u8]| {
-        let size = u32::try_from(bytes.len()).expect("bundled asset size fits u32");
-        let mut compressed = vec![0; 4 + compressor.deflate_compress_bound(bytes.len())];
-        compressed[..4].copy_from_slice(&size.to_le_bytes());
-        let length = compressor
-            .deflate_compress(bytes, &mut compressed[4..])
-            .expect("compress bundled asset");
-        std::fs::write(output.join(name), &compressed[..4 + length]).expect("write compressed asset");
+    let write_asset = |name: String, bytes: &[u8]| {
+        let options = LzmaOptions {
+            dict_size: bytes.len() as u32,
+            pb: 1,
+            ..LzmaOptions::with_preset(9)
+        };
+        let mut writer = LzmaWriter::new_use_header(Vec::new(), &options, Some(bytes.len() as u64)).unwrap();
+        writer.write_all(bytes).expect("compress bundled asset");
+        let compressed = writer.finish().expect("finish bundled asset");
+        std::fs::write(output.join(name), compressed).expect("write compressed asset");
     };
+    write_asset("capture-type.lzma".into(), &outline::generate(&output));
     for (name, bytes) in [
         ("Inter-Medium", medium.as_slice()),
         ("ioskeley-mono-medium", include_bytes!("assets/fonts/ioskeley-mono-medium.ttf").as_slice()),
     ] {
-        write_asset(format!("{name}.deflate"), bytes);
+        write_asset(format!("{name}.lzma"), bytes);
     }
     for weight in ["Inter-Regular", "Inter-SemiBold"] {
         let path = format!("assets/fonts/{weight}.ttf");
@@ -73,7 +76,7 @@ fn main() {
     }
     index.push_str("];\n");
     std::fs::write(output.join("icons.rs"), index).expect("write icon index");
-    write_asset("icons.deflate".into(), &icons);
+    write_asset("icons.lzma".into(), &icons);
 
     println!("cargo:rerun-if-changed=assets/logo/enquadre.ico");
     println!("cargo:rerun-if-changed=assets/logo/tray.ico");

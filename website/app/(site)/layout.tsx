@@ -17,20 +17,20 @@ const inter = Inter({
   display: 'optional',
 });
 
+const description = `Enquadre is a free, offline screenshot tool for Windows, macOS and Linux. ${PLATFORM_HEADLINE_STATS.windows.tagline}`;
+
 export const metadata: Metadata = {
   metadataBase: new URL('https://enquadre.micr.dev'),
   title: {
     default: 'enquadre: fast, bloat-free screenshot tool for Windows, macOS, and Linux',
     template: '%s | enquadre',
   },
-  description:
-    `Enquadre is a free, offline screenshot tool for Windows, macOS, and Linux. It opens in ${PLATFORM_HEADLINE_STATS.windows.capture}, idles at ${PLATFORM_HEADLINE_STATS.windows.idle} on Windows, and stays simple without cloud suites or bloat.`,
+  description,
   openGraph: {
     type: 'website',
     siteName: 'enquadre',
     title: 'enquadre: fast, bloat-free screenshot tool for Windows, macOS, and Linux',
-    description:
-      `Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in ${PLATFORM_HEADLINE_STATS.windows.capture}, idles at ${PLATFORM_HEADLINE_STATS.windows.idle} on Windows, and runs natively on macOS and Linux.`,
+    description,
     images: [
       {
         url: '/opengraph-image.png',
@@ -43,8 +43,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'enquadre: fast, bloat-free screenshot tool for Windows, macOS, and Linux',
-    description:
-      `Capture, annotate, and copy screenshots without a 500 MB suite. Enquadre opens in ${PLATFORM_HEADLINE_STATS.windows.capture}, idles at ${PLATFORM_HEADLINE_STATS.windows.idle} on Windows, and runs natively on macOS and Linux.`,
+    description,
     images: ['/opengraph-image.png'],
   },
   icons: {

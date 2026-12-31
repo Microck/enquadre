@@ -92,10 +92,31 @@ def main():
         str(path): hashlib.sha256(executable(path).read_bytes()).hexdigest()
         for path in (app, harness)
     }}
-    commands = {"display": ["system_profiler", "SPDisplaysDataType", "-json"]} if mac else {
-        "display": ["xrandr"], "renderer": ["glxinfo", "-B"]}
-    for name, command in commands.items():
-        environment[name] = subprocess.check_output(command, text=True, timeout=30)
+
+    def describe(*command):
+        return subprocess.check_output(command, text=True, timeout=90)
+
+    if mac:
+        cpu = describe("sysctl", "-n", "machdep.cpu.brand_string").strip()
+        environment["display"] = describe("system_profiler", "SPDisplaysDataType", "-json")
+        # VirtualMac can report no GPUs even when CoreGraphics has an active display.
+        environment["display_bounds"] = describe(
+            "swift", "-e", "import CoreGraphics; let id = CGMainDisplayID(); "
+            "print(CGDisplayBounds(id), CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id))"
+        ).strip()
+    else:
+        cpu = next(line.split(":", 1)[1].strip() for line in describe("lscpu").splitlines()
+                   if line.startswith("Model name:"))
+        environment["display"] = describe("xrandr")
+        # llvmpipe reports free system memory as GPU memory. Keep device and driver identity.
+        environment["renderer"] = [
+            line for line in describe("glxinfo", "-B").splitlines()
+            if line.startswith(("OpenGL ", "direct rendering:", "    Device:"))
+        ]
+    environment["host"] = {
+        "image": os.environ["ImageOS"], "version": os.environ["ImageVersion"],
+        "processors": os.cpu_count(), "cpu": cpu,
+    }
     (output / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
 
     def measure(name, mode, count, *options):
@@ -126,11 +147,8 @@ def main():
     def start():
         if args.on_demand:
             return
-        if mac:
-            subprocess.run(["open", "-g", "--env", f"ENQUADRE_SETTINGS_DIR={settings}", str(app)], check=True)
-        else:
-            with (output / "app.log").open("a") as log:
-                subprocess.Popen([str(app), *args.resident_arg], stdout=log, stderr=log)
+        with (output / "app.log").open("a") as log:
+            subprocess.Popen([str(executable(app)), *args.resident_arg], stdout=log, stderr=log)
         time.sleep(20)
         if not pids(app):
             raise RuntimeError("App did not start")
@@ -146,23 +164,48 @@ def main():
     capture = [*identity, *trigger]
     if not mac:
         capture += ["--gap", "2500", "--window", "2500"]
+    # Shutter presents its main window even on Escape by default. Keep the fixture
+    # visible for capture checks and enable the preview again for editor trials.
+    shutter = app == Path("/usr/bin/shutter")
+    preferences = Path.home() / ".shutter/settings.xml"
+
+    def start_capture():
+        if shutter:
+            preferences.write_bytes(original.replace(b'present_after="1"', b'present_after=""'))
+        start()
+
+    def start_editor():
+        stop(app)
+        if shutter:
+            preferences.write_bytes(original)
+        start()
+
     try:
         if mac:
             permission = measure("permissions", "check", 1)[0]
             if not all(permission.get(key) for key in ("accessibility", "screen_recording")):
                 raise RuntimeError("MacBench needs Accessibility and Screen Recording permission")
-        start()
+        if shutter:
+            if preferences.exists():
+                raise RuntimeError("Shutter qualification requires a fresh runner profile")
+            start()
+            stop(app)
+            original = preferences.read_bytes()
+            if original.count(b'present_after="1"') != 1:
+                raise RuntimeError("Shutter did not initialize its preview setting")
+        start_capture()
         measure("capture-proof", "pattern", 1, *capture, "--runs", 1)
+        if shutter:
+            start_editor()
         measure("editor-proof", "editor", 1, *editor, "--runs", 1)
         stop(app)
         if not args.probe_only:
-            start()
+            start_capture()
             time.sleep(180)
             if not args.on_demand:
                 measure("idle", "mem", 12, *identity, "--samples", 12, "--interval", 5)
             measure("capture", "pattern", 21, *capture, "--runs", 21)
-            stop(app)
-            start()
+            start_editor()
             measure("editor", "editor", 11, *editor, "--runs", 11)
         (output / "complete.txt").write_text("probe\n" if args.probe_only else "full\n")
     finally:

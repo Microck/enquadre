@@ -5,7 +5,10 @@ import { ArrowDown, ArrowUp, Play, RotateCcw } from 'lucide-react';
 import {
   LINUX_BENCH,
   MAC_BENCH,
+  BENCHMARK_SOURCE,
   WINDOWS_BENCH,
+  VERIFIED_WINDOWS_TIMING,
+  WINDOWS_TIMING_NOTE,
   detectVisitorPlatform,
   type LinuxBenchRow,
   type MacBenchRow,
@@ -120,7 +123,8 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
   const rafRef = useRef<number | null>(null);
   const raceHeight = useHeightTween<HTMLDivElement>(platform);
 
-  const entries = getRaceEntries(platform, compact);
+  const historical = platform === 'windows' && !VERIFIED_WINDOWS_TIMING;
+  const entries = historical ? [] : getRaceEntries(platform, compact);
   const maxMs = Math.max(...entries.map((e) => e.ms));
 
   useEffect(() => {
@@ -198,31 +202,33 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
           ))}
         </div>
 
-        <div className="race-actions">
-          <div className="race-speed-group" role="group" aria-label="Race speed">
-            {([1, 4, 8] as const).map((factor) => (
-              <button
-                key={factor}
-                type="button"
-                className="race-speed-btn"
-                aria-pressed={slowdown === factor}
-                onClick={() => setSlowdown(factor)}
-                title={factor === 1 ? 'Real time' : `${factor}x slower`}
-              >
-                {factor === 1 ? '1x' : `1/${factor}x`}
-              </button>
-            ))}
-          </div>
+        {!historical && (
+          <div className="race-actions">
+            <div className="race-speed-group" role="group" aria-label="Race speed">
+              {([1, 4, 8] as const).map((factor) => (
+                <button
+                  key={factor}
+                  type="button"
+                  className="race-speed-btn"
+                  aria-pressed={slowdown === factor}
+                  onClick={() => setSlowdown(factor)}
+                  title={factor === 1 ? 'Real time' : `${factor}x slower`}
+                >
+                  {factor === 1 ? '1x' : `1/${factor}x`}
+                </button>
+              ))}
+            </div>
 
-          <button type="button" className="race-btn" onClick={startRace}>
-            {elapsedMs !== null && !racing ? (
-              <RotateCcw size={12} aria-hidden="true" />
-            ) : (
-              <Play size={12} aria-hidden="true" />
-            )}
-            <span data-width-label="Race them">{racing ? 'Restart' : 'Race them'}</span>
-          </button>
-        </div>
+            <button type="button" className="race-btn" onClick={startRace}>
+              {elapsedMs !== null && !racing ? (
+                <RotateCcw size={12} aria-hidden="true" />
+              ) : (
+                <Play size={12} aria-hidden="true" />
+              )}
+              <span data-width-label="Race them">{racing ? 'Restart' : 'Race them'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div ref={raceHeight.ref} className="race-list" role="region" aria-label="Capture screen latency comparison">
@@ -254,10 +260,12 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
 
       <p className="docs-caption">
         {platform === 'windows'
-          ? 'Windows Server 2025 · AMD EPYC 4565P x64'
+          ? VERIFIED_WINDOWS_TIMING
+            ? `Windows Server 2025 · ${BENCHMARK_SOURCE.platforms.windows.environment.cpu.Name.trim()} · Median across three VMs`
+            : WINDOWS_TIMING_NOTE
           : platform === 'macos'
             ? 'macOS Arm64 · Apple Silicon VM'
-            : 'Debian 13 VM · X11'}
+            : 'Linux Arm64 VM · X11 · 1920 × 1080'}
       </p>
     </div>
   );
@@ -310,9 +318,7 @@ function UnixEditorTable({ rows, column, direction, sortBy }: {
   direction: SortDir;
   sortBy: (column: EditorColumn) => void;
 }) {
-  const best = Object.fromEntries(
-    EDITOR_COLUMNS.map(({ key }) => [key, Math.min(...rows.map(row => row[key] ?? Infinity))]),
-  );
+  const editorCell = metricCells(EDITOR_COLUMNS.map(({ key }) => key), rows);
   const sorted = [...rows].sort((a, b) => {
     if (column === 'tool') {
       const order = a.tool.localeCompare(b.tool);
@@ -349,7 +355,7 @@ function UnixEditorTable({ rows, column, direction, sortBy }: {
                   </span>
                 </td>
                 {EDITOR_COLUMNS.map(({ key, unit }) => (
-                  <td key={key} className={`num${row[key] === null ? ' cell-na' : row[key] === best[key] ? ' cell-best' : ''}`}>
+                  <td key={key} className={editorCell(row, key)}>
                     {row[key] === null ? '-' : `${(Math.round(row[key] * 10) / 10).toFixed(1)} ${unit}`}
                   </td>
                 ))}
@@ -361,6 +367,25 @@ function UnixEditorTable({ rows, column, direction, sortBy }: {
     </>
   );
 }
+
+const metrics = [
+  'captureMs', 'firstPressMs', 'idleMb', 'downloadMb', 'editorOpenMs', 'editingMb', 'afterCloseMb', 'diskMb',
+] as const;
+
+function metricCells<K extends string>(keys: readonly K[], rows: Record<K, number | null>[], rankCapture = true) {
+  const best = Object.fromEntries(keys.map((key) => [
+    key, Math.min(...rows.map((row) => row[key] ?? Infinity)),
+  ]));
+  return (row: Record<K, number | null>, key: K) => {
+    if (row[key] === null) return 'num cell-na';
+    if (!rankCapture && (key === 'captureMs' || key === 'firstPressMs')) return 'num';
+    return row[key] === best[key] ? 'num cell-best' : 'num';
+  };
+}
+
+const windowsCell = metricCells(metrics, WINDOWS_BENCH, VERIFIED_WINDOWS_TIMING);
+const macCell = metricCells(metrics, MAC_BENCH);
+const linuxCell = metricCells(metrics, LINUX_BENCH);
 
 export function BenchmarkTables() {
   const [platform, setPlatform] = useState<PlatformKey>('windows');
@@ -459,7 +484,7 @@ export function BenchmarkTables() {
           aria-selected={platform === 'windows'}
           onClick={() => selectPlatform('windows')}
         >
-          Windows (13 tools)
+          Windows ({WINDOWS_BENCH.length} tools)
         </button>
         <button
           type="button"
@@ -483,6 +508,12 @@ export function BenchmarkTables() {
       {platform === 'windows' ? (
         <div role="tabpanel" aria-label="Windows benchmark results">
           <h3>Capture screen and idle footprint</h3>
+          <p className="docs-caption">
+            {WINDOWS_TIMING_NOTE}
+            {VERIFIED_WINDOWS_TIMING && (
+              <> <a href="https://github.com/Microck/enquadre/blob/main/docs/performance/windows-capture.md#historical-snagit-results">Historical Snagit results</a> used a different machine and timer.</>
+            )}
+          </p>
           <div className="table-scroll">
             <table className="docs-reference-table">
               <thead>
@@ -558,33 +589,21 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
+                    <td className={windowsCell(row, 'captureMs')}>
                       {row.captureLabel}
+                      {row.captureRange && <div className="tool-version">{row.captureRange}</div>}
                     </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
+                    <td className={windowsCell(row, 'firstPressMs')}>
                       {row.firstPressLabel}
+                      {row.firstPressRange && <div className="tool-version">{row.firstPressRange}</div>}
                     </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.idleLabel}
-                    </td>
-                    <td
-                      className={`num${
-                        row.isEnquadre
-                          ? ' cell-best'
-                          : row.downloadMb === null
-                            ? ' cell-na'
-                            : ''
-                      }`}
-                    >
-                      {row.downloadLabel}
-                    </td>
+                    <td className={windowsCell(row, 'idleMb')}>{row.idleLabel}</td>
+                    <td className={windowsCell(row, 'downloadMb')}>{row.downloadLabel}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-
-
 
           <h3 style={{ marginTop: '1.75rem' }}>Editor speed, editing memory, and disk</h3>
           <div className="table-scroll">
@@ -656,34 +675,10 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td
-                      className={`num${
-                        row.isEnquadre
-                          ? ' cell-best'
-                          : row.editorOpenMs === null
-                            ? ' cell-na'
-                            : ''
-                      }`}
-                    >
-                      {row.editorOpenLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.editingLabel}
-                    </td>
-                    <td
-                      className={`num${
-                        row.isEnquadre
-                          ? ' cell-best'
-                          : row.afterCloseMb === null
-                            ? ' cell-na'
-                            : ''
-                      }`}
-                    >
-                      {row.afterCloseLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.diskLabel}
-                    </td>
+                    <td className={windowsCell(row, 'editorOpenMs')}>{row.editorOpenLabel}</td>
+                    <td className={windowsCell(row, 'editingMb')}>{row.editingLabel}</td>
+                    <td className={windowsCell(row, 'afterCloseMb')}>{row.afterCloseLabel}</td>
+                    <td className={windowsCell(row, 'diskMb')}>{row.diskLabel}</td>
                   </tr>
                 ))}
               </tbody>
@@ -777,21 +772,11 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.captureLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.firstPressLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.idleLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.downloadLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.diskLabel}
-                    </td>
+                    <td className={macCell(row, 'captureMs')}>{row.captureLabel}</td>
+                    <td className={macCell(row, 'firstPressMs')}>{row.firstPressLabel}</td>
+                    <td className={macCell(row, 'idleMb')}>{row.idleLabel}</td>
+                    <td className={macCell(row, 'downloadMb')}>{row.downloadLabel}</td>
+                    <td className={macCell(row, 'diskMb')}>{row.diskLabel}</td>
                     <td className={`num${row.priceUsd === 0 ? ' cell-best' : ''}`}>
                       {row.priceLabel}
                     </td>
@@ -877,25 +862,11 @@ export function BenchmarkTables() {
                         <span className="tool-version">{row.version}</span>
                       </span>
                     </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.captureLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.firstPressLabel}
-                    </td>
-                    <td
-                      className={`num${
-                        row.isEnquadre ? ' cell-best' : row.idleMb === null ? ' cell-na' : ''
-                      }`}
-                    >
-                      {row.idleLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.downloadLabel}
-                    </td>
-                    <td className={`num${row.isEnquadre ? ' cell-best' : ''}`}>
-                      {row.diskLabel}
-                    </td>
+                    <td className={linuxCell(row, 'captureMs')}>{row.captureLabel}</td>
+                    <td className={linuxCell(row, 'firstPressMs')}>{row.firstPressLabel}</td>
+                    <td className={linuxCell(row, 'idleMb')}>{row.idleLabel}</td>
+                    <td className={linuxCell(row, 'downloadMb')}>{row.downloadLabel}</td>
+                    <td className={linuxCell(row, 'diskMb')}>{row.diskLabel}</td>
                   </tr>
                 ))}
               </tbody>

@@ -10,60 +10,74 @@ export type PlatformKey = 'windows' | 'macos' | 'linux';
 export interface PlatformHeadlineStat {
   id: PlatformKey;
   label: string;
-  capture: string;
+  capture: string | null;
   idle: string;
   tagline: string;
+}
+
+type CaptureRun = { first_ms: number; warm_ms: number };
+const windows = benchmarkResults.platforms.windows as typeof benchmarkResults.platforms.windows & {
+  capture_protocol?: string;
+  capture_runs?: Record<string, CaptureRun[]>;
+};
+
+export const VERIFIED_WINDOWS_TIMING = windows.capture_protocol === 'marker-v1';
+export const WINDOWS_TIMING_NOTE = VERIFIED_WINDOWS_TIMING
+  ? 'Capture and first press show the median across three Windows VMs, with the lowest and highest runs below.'
+  : `The Windows capture times for v${BENCHMARK_SOURCE.version} are unverified. The old timer could stop before the screenshot appeared.`;
+
+const tenths = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function windowsRange(tool: string, key: keyof CaptureRun) {
+  if (!VERIFIED_WINDOWS_TIMING) return;
+  const runs = windows.capture_runs?.[tool];
+  if (runs?.length !== 3) throw new Error(`Incomplete Windows runs for ${tool}`);
+  const times = runs.map((run) => run[key]);
+  return `${tenths.format(Math.min(...times))} to ${tenths.format(Math.max(...times))} ms`;
 }
 
 export const PLATFORM_HEADLINE_STATS = Object.fromEntries(
   (['windows', 'macos', 'linux'] as const).map((id) => {
     const label = { windows: 'Windows', macos: 'macOS', linux: 'Linux' }[id];
     const metrics = benchmarkResults.platforms[id].metrics;
-    const capture = `${metrics.warm_ms.toFixed(1)} ms`;
+    const capture = id === 'windows' && !VERIFIED_WINDOWS_TIMING
+      ? null : `${tenths.format(metrics.warm_ms)} ms`;
     const idle = `${metrics.idle_mib.toFixed(1)} MiB`;
-    return [id, { id, label, capture, idle,
-      tagline: `Opens in ${capture} and idles at ${idle} on ${label}, with native offline builds for Windows, macOS and Linux.` }];
+    const range = id === 'windows' && windowsRange('enquadre', 'warm_ms');
+    const tagline = capture
+      ? `Enquadre measured ${capture} on repeat captures${range ? ` (range ${range})` : ''} and used ${idle} at idle on ${label}.`
+      : `Enquadre uses ${idle} of memory while idle on Windows.`;
+    return [id, { id, label, capture, idle, tagline }];
   }),
 ) as Record<PlatformKey, PlatformHeadlineStat>;
 
-// These unchanged competitor rows belong to these published comparison setups.
-const PUBLISHED_COMPARISONS = {
-  "windows": "34ae9715f14712b11ad276cb63419a2278fc1ced8f99d9b4f4f9132b3c93f44b",
-  "macos": "b7955b7f8a4a6d4eea99c73a2ff7a620fc0afbb3bb262c9353832ae8e0d0d230"
-} as const;
-
-function measuredRow<T extends { tool: string; version: string; isEnquadre?: boolean }>(row: T, platform: PlatformKey): T {
+// The site owns presentation only. Versions and numbers come from the same
+// release evidence for every tool, including reused competitor results.
+function measuredRows<T extends { tool: string; logo: string }>(rows: T[], platform: PlatformKey) {
   const results = benchmarkResults.platforms[platform];
-  const refreshCompetitors = platform === 'linux' || results.comparison_id !== PUBLISHED_COMPARISONS[platform];
-  const tool = row.tool === 'ShareX' && row.version.startsWith('21.') ? 'ShareX 21' : row.tool;
-  const metrics: Record<string, number> | undefined = row.isEnquadre
-    ? results.metrics
-    : refreshCompetitors
-      ? (results.competitors as Record<string, Record<string, number>>)[tool]
-      : undefined;
-  if (!metrics) {
-    if (row.isEnquadre || refreshCompetitors) throw new Error(`Missing qualified result for ${platform}/${tool}`);
-    return row;
-  }
-  return { ...row,
-    version: row.isEnquadre ? benchmarkResults.version : (results.competitor_versions as Record<string, string>)[tool],
-    ...measurementFields(metrics, platform),
-  };
-}
-
-function measuredRows<T extends { tool: string; version: string; isEnquadre?: boolean }>(rows: T[], platform: PlatformKey): T[] {
-  const keys = rows.filter((row) => !row.isEnquadre).map((row) =>
-    row.tool === 'ShareX' && row.version.startsWith('21.') ? 'ShareX 21' : row.tool);
-  const expected = Object.keys(benchmarkResults.platforms[platform].competitors);
-  if (new Set(keys).size !== expected.length || keys.some((key) => !expected.includes(key))) {
+  const competitors: Record<string, Record<string, number>> = results.competitors;
+  const versions: Record<string, string> = results.competitor_versions;
+  const keys = new Set(rows.map((row) => row.tool));
+  if (keys.size !== rows.length || keys.size !== Object.keys(competitors).length + 1 || !keys.has('enquadre')) {
     throw new Error(`Qualified ${platform} roster differs from the website`);
   }
-  return rows.map((row) => measuredRow(row, platform));
+  return rows.map((row) => {
+    const isEnquadre = row.tool === 'enquadre';
+    const metrics = isEnquadre ? results.metrics : competitors[row.tool];
+    const version = isEnquadre ? BENCHMARK_SOURCE.version : versions[row.tool];
+    if (!metrics || !version) throw new Error(`Missing qualified result for ${platform}/${row.tool}`);
+    return {
+      ...row, tool: row.tool === 'ShareX 21' ? 'ShareX' : row.tool, isEnquadre, version,
+      ...measurementFields(metrics, platform),
+      captureRange: platform === 'windows' ? windowsRange(row.tool, 'warm_ms') : undefined,
+      firstPressRange: platform === 'windows' ? windowsRange(row.tool, 'first_ms') : undefined,
+    };
+  });
 }
 
 function measurementFields(metrics: Record<string, number>, platform: PlatformKey) {
   const value = (key: string) => metrics[key] ?? null;
-  const label = (key: string, unit: string) => metrics[key] == null ? '-' : `${metrics[key].toFixed(1)} ${unit}`;
+  const label = (key: string, unit: string) => metrics[key] == null ? '-' : `${tenths.format(metrics[key])} ${unit}`;
   const diskDivisor = platform === 'windows' ? 1024 ** 2 : 1_000_000;
   return {
     captureMs: metrics.warm_ms, captureLabel: label('warm_ms', 'ms'),
@@ -221,6 +235,8 @@ export interface WindowsBenchRow {
   logo: string;
   isEnquadre?: boolean;
   featured?: boolean;
+  captureRange?: string;
+  firstPressRange?: string;
   captureMs: number;
   captureLabel: string;
   firstPressMs: number;
@@ -240,272 +256,19 @@ export interface WindowsBenchRow {
 }
 
 export const WINDOWS_BENCH: WindowsBenchRow[] = measuredRows([
-  {
-    ...measurementFields(benchmarkResults.platforms.windows.metrics, 'windows'),
-    tool: 'enquadre',
-    version: benchmarkResults.version,
-    logo: '/enquadre-icon.png',
-    isEnquadre: true,
-    featured: true,
-  },
-  {
-    tool: 'Snipaste',
-    version: '2.11',
-    logo: '/logos/snipaste.png',
-    featured: true,
-    captureMs: 60.65,
-    captureLabel: '60.7 ms',
-    firstPressMs: 82.4,
-    firstPressLabel: '82.4 ms',
-    idleMb: 21.391,
-    idleLabel: '21.4 MiB',
-    editorOpenMs: null,
-    editorOpenLabel: '-',
-    editingMb: 39.1,
-    editingLabel: '39.1 MiB',
-    afterCloseMb: 23.2,
-    afterCloseLabel: '23.2 MiB',
-    downloadMb: 19.484393,
-    downloadLabel: '19.5 MB',
-    diskMb: 46.8598032,
-    diskLabel: '46.9 MiB',
-  },
-  {
-    tool: 'Snow Shot',
-    version: '1.6',
-    logo: '/logos/snowshot.png',
-    captureMs: 74.75,
-    captureLabel: '74.8 ms',
-    firstPressMs: 81.0,
-    firstPressLabel: '81.0 ms',
-    idleMb: 10.191,
-    idleLabel: '10.2 MiB',
-    editorOpenMs: null,
-    editorOpenLabel: '-',
-    editingMb: 40.2,
-    editingLabel: '40.2 MiB',
-    afterCloseMb: 13.4,
-    afterCloseLabel: '13.4 MiB',
-    downloadMb: 79.502971,
-    downloadLabel: '79.5 MB',
-    diskMb: 143.690795898,
-    diskLabel: '144 MiB',
-  },
-  {
-    tool: 'Snagit',
-    version: '13.1.2',
-    logo: '/logos/snagit.svg',
-    captureMs: 104.5,
-    captureLabel: '104.5 ms',
-    firstPressMs: 121.2,
-    firstPressLabel: '121.2 ms',
-    idleMb: 120.686,
-    idleLabel: '120.7 MiB',
-    editorOpenMs: 175.45,
-    editorOpenLabel: '175.5 ms',
-    editingMb: 213.3,
-    editingLabel: '213.3 MiB',
-    afterCloseMb: 213.2,
-    afterCloseLabel: '213.2 MiB',
-    downloadMb: 106.232264,
-    downloadLabel: '106 MB',
-    diskMb: 173.938708305,
-    diskLabel: '174 MiB',
-  },
-  {
-    tool: 'Flameshot',
-    version: '15.0',
-    logo: '/logos/flameshot.svg',
-    featured: true,
-    captureMs: 112.85,
-    captureLabel: '112.9 ms',
-    firstPressMs: 157.8,
-    firstPressLabel: '157.8 ms',
-    idleMb: 12.227,
-    idleLabel: '12.2 MiB',
-    editorOpenMs: null,
-    editorOpenLabel: '-',
-    editingMb: 31.9,
-    editingLabel: '31.9 MiB',
-    afterCloseMb: 15.2,
-    afterCloseLabel: '15.2 MiB',
-    downloadMb: 55.691917,
-    downloadLabel: '55.7 MB',
-    diskMb: 95.036533356,
-    diskLabel: '95.0 MiB',
-  },
-  {
-    tool: 'PixPin',
-    version: '3.6',
-    logo: '/logos/pixpin.png',
-    captureMs: 115.4,
-    captureLabel: '115.4 ms',
-    firstPressMs: 136.6,
-    firstPressLabel: '136.6 ms',
-    idleMb: 17.324,
-    idleLabel: '17.3 MiB',
-    editorOpenMs: null,
-    editorOpenLabel: '-',
-    editingMb: 62.6,
-    editingLabel: '62.6 MiB',
-    afterCloseMb: 30.2,
-    afterCloseLabel: '30.2 MiB',
-    downloadMb: 80.228559,
-    downloadLabel: '80.2 MB',
-    diskMb: 150.214404106,
-    diskLabel: '150 MiB',
-  },
-  {
-    tool: 'Lightshot',
-    version: '5.5',
-    logo: '/logos/lightshot.png',
-    featured: true,
-    captureMs: 142.75,
-    captureLabel: '142.8 ms',
-    firstPressMs: 396.3,
-    firstPressLabel: '396.3 ms',
-    idleMb: 2.977,
-    idleLabel: '3.0 MiB',
-    editorOpenMs: null,
-    editorOpenLabel: '-',
-    editingMb: 11.3,
-    editingLabel: '11.3 MiB',
-    afterCloseMb: 3.4,
-    afterCloseLabel: '3.4 MiB',
-    downloadMb: 2.786328,
-    downloadLabel: '2.79 MB',
-    diskMb: 4.047225952,
-    diskLabel: '4.05 MiB',
-  },
-  {
-    tool: 'XerahS',
-    version: '0.35',
-    logo: '/logos/xerahs.png',
-    captureMs: 177.45,
-    captureLabel: '177.5 ms',
-    firstPressMs: 864.8,
-    firstPressLabel: '864.8 ms',
-    idleMb: 4.09,
-    idleLabel: '4.1 MiB',
-    editorOpenMs: 510.25,
-    editorOpenLabel: '510.3 ms',
-    editingMb: 154.8,
-    editingLabel: '154.8 MiB',
-    afterCloseMb: 148.7,
-    afterCloseLabel: '148.7 MiB',
-    downloadMb: 250.886457,
-    downloadLabel: '251 MB',
-    diskMb: 542.837845802,
-    diskLabel: '543 MiB',
-  },
-  {
-    tool: 'Greenshot',
-    version: '1.3',
-    logo: '/logos/greenshot.svg',
-    featured: true,
-    captureMs: 178.4,
-    captureLabel: '178.4 ms',
-    firstPressMs: 258.1,
-    firstPressLabel: '258.1 ms',
-    idleMb: 18.453,
-    idleLabel: '18.5 MiB',
-    editorOpenMs: 162.5,
-    editorOpenLabel: '162.5 ms',
-    editingMb: 30.8,
-    editingLabel: '30.8 MiB',
-    afterCloseMb: 29.8,
-    afterCloseLabel: '29.8 MiB',
-    downloadMb: 4.030256,
-    downloadLabel: '4.03 MB',
-    diskMb: 9.40680027,
-    diskLabel: '9.41 MiB',
-  },
-  {
-    tool: 'ShareX',
-    version: '22.5',
-    logo: '/logos/sharex.png',
-    featured: true,
-    captureMs: 195.25,
-    captureLabel: '195.3 ms',
-    firstPressMs: 772.1,
-    firstPressLabel: '772.1 ms',
-    idleMb: 44.402,
-    idleLabel: '44.4 MiB',
-    editorOpenMs: 356.65,
-    editorOpenLabel: '356.7 ms',
-    editingMb: 143.4,
-    editingLabel: '143.4 MiB',
-    afterCloseMb: 137.8,
-    afterCloseLabel: '137.8 MiB',
-    downloadMb: 232.582994,
-    downloadLabel: '233 MB',
-    diskMb: 516.674422264,
-    diskLabel: '517 MiB',
-  },
-  {
-    tool: 'ShareX',
-    version: '21.0',
-    logo: '/logos/sharex.png',
-    captureMs: 246.05,
-    captureLabel: '246.1 ms',
-    firstPressMs: 530.6,
-    firstPressLabel: '530.6 ms',
-    idleMb: 28.261,
-    idleLabel: '28.3 MiB',
-    editorOpenMs: 221.15,
-    editorOpenLabel: '221.2 ms',
-    editingMb: 124.6,
-    editingLabel: '124.6 MiB',
-    afterCloseMb: 124.7,
-    afterCloseLabel: '124.7 MiB',
-    downloadMb: 208.850419,
-    downloadLabel: '209 MB',
-    diskMb: 516.528268814,
-    diskLabel: '517 MiB',
-  },
-  {
-    tool: 'ksnip',
-    version: '1.10',
-    logo: '/logos/ksnip.svg',
-    featured: true,
-    captureMs: 285.3,
-    captureLabel: '285.3 ms',
-    firstPressMs: 266.5,
-    firstPressLabel: '266.5 ms',
-    idleMb: 24.262,
-    idleLabel: '24.3 MiB',
-    editorOpenMs: 45.35,
-    editorOpenLabel: '45.4 ms',
-    editingMb: 58.7,
-    editingLabel: '58.7 MiB',
-    afterCloseMb: 58.7,
-    afterCloseLabel: '58.7 MiB',
-    downloadMb: 15.047411,
-    downloadLabel: '15.0 MB',
-    diskMb: 37.650161743,
-    diskLabel: '37.7 MiB',
-  },
-  {
-    tool: 'PicPick',
-    version: '7.7',
-    logo: '/logos/picpick.png',
-    captureMs: 578.8,
-    captureLabel: '578.8 ms',
-    firstPressMs: 645.0,
-    firstPressLabel: '645.0 ms',
-    idleMb: 48.363,
-    idleLabel: '48.4 MiB',
-    editorOpenMs: 314.85,
-    editorOpenLabel: '314.9 ms',
-    editingMb: 73.0,
-    editingLabel: '73.0 MiB',
-    afterCloseMb: 73.1,
-    afterCloseLabel: '73.1 MiB',
-    downloadMb: 92.068827,
-    downloadLabel: '92.1 MB',
-    diskMb: 189.554307938,
-    diskLabel: '190 MiB',
-  },
+  { tool: 'enquadre', logo: '/enquadre-icon.png', featured: true },
+  { tool: 'Snipaste', logo: '/logos/snipaste.png', featured: true },
+  { tool: 'Snow Shot', logo: '/logos/snowshot.png' },
+  ...('Snagit' in windows.competitors ? [{ tool: 'Snagit', logo: '/logos/snagit.svg' }] : []),
+  { tool: 'Flameshot', logo: '/logos/flameshot.svg', featured: true },
+  { tool: 'PixPin', logo: '/logos/pixpin.png' },
+  { tool: 'Lightshot', logo: '/logos/lightshot.png', featured: true },
+  { tool: 'XerahS', logo: '/logos/xerahs.png' },
+  { tool: 'Greenshot', logo: '/logos/greenshot.svg', featured: true },
+  { tool: 'ShareX', logo: '/logos/sharex.png', featured: true },
+  { tool: 'ShareX 21', logo: '/logos/sharex.png' },
+  { tool: 'ksnip', logo: '/logos/ksnip.svg', featured: true },
+  { tool: 'PicPick', logo: '/logos/picpick.png' },
 ], 'windows');
 
 export interface UnixEditorMetrics {
@@ -535,57 +298,9 @@ export interface MacBenchRow extends UnixEditorMetrics {
 }
 
 export const MAC_BENCH: MacBenchRow[] = measuredRows([
-  {
-    ...measurementFields(benchmarkResults.platforms.macos.metrics, 'macos'),
-    tool: 'enquadre',
-    version: benchmarkResults.version,
-    logo: '/enquadre-icon.png',
-    isEnquadre: true,
-    priceUsd: 0,
-    priceLabel: 'Free',
-  },
-  {
-    tool: 'CleanShot X',
-    firstEditorMs: 218.7,
-    editorOpenMs: 191.95,
-    editingMb: 92.9,
-    afterCloseMb: 89.8,
-    version: '5.0',
-    logo: '/logos/cleanshot.png',
-    captureMs: 68.55,
-    captureLabel: '68.6 ms',
-    firstPressMs: 87.4,
-    firstPressLabel: '87.4 ms',
-    idleMb: 73.7,
-    idleLabel: '73.7 MiB',
-    downloadMb: 49.089982,
-    downloadLabel: '49.1 MB',
-    diskMb: 69.649929,
-    diskLabel: '69.6 MB',
-    priceUsd: 35,
-    priceLabel: '$35',
-  },
-  {
-    tool: 'Shottr',
-    firstEditorMs: 221.1,
-    editorOpenMs: 89.9,
-    editingMb: 73.0,
-    afterCloseMb: 71.3,
-    version: '1.10',
-    logo: '/logos/shottr.png',
-    captureMs: 84.3,
-    captureLabel: '84.3 ms',
-    firstPressMs: 109.0,
-    firstPressLabel: '109.0 ms',
-    idleMb: 62.8,
-    idleLabel: '62.8 MiB',
-    downloadMb: 2.587276,
-    downloadLabel: '2.59 MB',
-    diskMb: 7.266713,
-    diskLabel: '7.27 MB',
-    priceUsd: 12,
-    priceLabel: '$12',
-  },
+  { tool: 'enquadre', logo: '/enquadre-icon.png', priceUsd: 0, priceLabel: 'Free' },
+  { tool: 'CleanShot X', logo: '/logos/cleanshot.png', priceUsd: 35, priceLabel: '$35' },
+  { tool: 'Shottr', logo: '/logos/shottr.png', priceUsd: 12, priceLabel: '$12' },
 ], 'macos');
 
 export interface LinuxBenchRow extends UnixEditorMetrics {
@@ -606,37 +321,11 @@ export interface LinuxBenchRow extends UnixEditorMetrics {
 }
 
 export const LINUX_BENCH: LinuxBenchRow[] = measuredRows([
-  {
-    ...measurementFields(benchmarkResults.platforms.linux.metrics, 'linux'),
-    tool: 'enquadre',
-    version: benchmarkResults.version,
-    logo: '/enquadre-icon.png',
-    isEnquadre: true,
-  },
-  {
-    ...measurementFields(benchmarkResults.platforms.linux.competitors['ksnip'], 'linux'),
-    tool: 'ksnip',
-    version: '1.10',
-    logo: '/logos/ksnip.svg',
-  },
-  {
-    ...measurementFields(benchmarkResults.platforms.linux.competitors['Flameshot'], 'linux'),
-    tool: 'Flameshot',
-    version: '12.1',
-    logo: '/logos/flameshot.svg',
-  },
-  {
-    ...measurementFields(benchmarkResults.platforms.linux.competitors['Spectacle'], 'linux'),
-    tool: 'Spectacle',
-    version: '6.3',
-    logo: '/logos/spectacle.svg',
-  },
-  {
-    ...measurementFields(benchmarkResults.platforms.linux.competitors['Shutter'], 'linux'),
-    tool: 'Shutter',
-    version: '0.99',
-    logo: '/logos/shutter.png',
-  },
+  { tool: 'enquadre', logo: '/enquadre-icon.png' },
+  { tool: 'ksnip', logo: '/logos/ksnip.svg' },
+  { tool: 'Flameshot', logo: '/logos/flameshot.svg' },
+  { tool: 'Spectacle', logo: '/logos/spectacle.svg' },
+  { tool: 'Shutter', logo: '/logos/shutter.png' },
 ], 'linux');
 
 export interface FaqEntry {
@@ -688,13 +377,14 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'How were the benchmarks measured?',
         answer: [
-          'Each tool ran alone on one machine per OS for 21 shortcut presses after 3 minutes idle, stopping the clock when a frame-changing test square froze. All scripts and raw logs live in bench/.',
+          'Each tool runs alone. After three minutes idle and one minute of memory sampling, the observer records the first press and the median of 20 repeat presses. Routine checks reuse the competitor measurements from the same setup.',
+          WINDOWS_TIMING_NOTE,
         ],
       },
       {
-        question: 'Which Windows metrics does enquadre lead?',
+        question: 'What does a release have to beat?',
         answer: [
-          `The Windows build tested for ${BENCHMARK_SOURCE.version} passed all eight release benchmark gates against 12 other tools. Only tools with a completed measurement rank in each metric.`,
+          'Enquadre must beat the best eligible competitor in every measured category. Ties and incomplete runs block release.',
         ],
       },
     ],

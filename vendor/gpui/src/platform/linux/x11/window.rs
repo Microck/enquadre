@@ -957,6 +957,10 @@ impl X11WindowStatePtr {
         }
     }
 
+    pub(super) fn mapped(&self) {
+        self.state.borrow_mut().renderer.x11_mapped().log_err();
+    }
+
     pub fn refresh(&self, request_frame_options: RequestFrameOptions) {
         let mut cb = self.callbacks.borrow_mut();
         if let Some(ref mut fun) = cb.request_frame {
@@ -1505,11 +1509,6 @@ impl PlatformWindow for X11Window {
     fn window_decorations(&self) -> crate::Decorations {
         let state = self.0.state.borrow();
 
-        // Client window decorations require compositor support
-        if !state.client_side_decorations_supported {
-            return Decorations::Server;
-        }
-
         match state.decorations {
             WindowDecorations::Server => Decorations::Server,
             WindowDecorations::Client => {
@@ -1585,7 +1584,7 @@ impl PlatformWindow for X11Window {
             && !state.client_side_decorations_supported
         {
             log::info!(
-                "x11: no compositor present, falling back to server-side window decorations"
+                "x11: using server-side decorations because client decorations are unsupported"
             );
             decorations = crate::WindowDecorations::Server;
         }

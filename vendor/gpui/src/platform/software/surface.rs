@@ -26,6 +26,13 @@ use x11rb::{
     xcb_ffi::XCBConnection,
 };
 
+#[cfg(all(not(target_os = "windows"), feature = "x11"))]
+pub(crate) enum FirstFrame {
+    Pending,
+    Ready(xproto::Pixmap),
+    Mapped,
+}
+
 pub(crate) enum Surface {
     #[cfg(target_os = "windows")]
     Windows(HWND),
@@ -35,6 +42,7 @@ pub(crate) enum Surface {
         window: u32,
         gc: u32,
         depth: u8,
+        first_frame: FirstFrame,
     },
     #[cfg(all(not(target_os = "windows"), feature = "wayland"))]
     Wayland {
@@ -91,6 +99,7 @@ impl Surface {
             window,
             gc,
             depth,
+            first_frame: FirstFrame::Pending,
         })
     }
 
@@ -134,6 +143,7 @@ impl Surface {
                 window,
                 gc,
                 depth,
+                first_frame,
             } => {
                 // PutImage requests must fit the server's negotiated maximum. Sending
                 // complete rows preserves scanline padding and physical window coordinates.
@@ -144,11 +154,24 @@ impl Surface {
                     "X11 frame row exceeds maximum request size"
                 );
                 let rows = (max_bytes / stride).min(u16::MAX as usize);
+                // PutImage to an unmapped window is discarded. Stage only the
+                // latest frame on the server until the first MapNotify.
+                let drawable = if matches!(first_frame, FirstFrame::Mapped) {
+                    *window
+                } else {
+                    let pixmap = connection.generate_id()?;
+                    connection.create_pixmap(*depth, pixmap, *window, width.try_into()?, height.try_into()?)?;
+                    if let FirstFrame::Ready(previous) = first_frame {
+                        connection.free_pixmap(*previous)?;
+                    }
+                    *first_frame = FirstFrame::Ready(pixmap);
+                    pixmap
+                };
                 for (i, chunk) in bytes.chunks(rows * stride).enumerate() {
                     connection
                         .put_image(
                             xproto::ImageFormat::Z_PIXMAP,
-                            *window,
+                            drawable,
                             *gc,
                             u16::try_from(width)?,
                             u16::try_from(chunk.len() / stride)?,
@@ -265,7 +288,10 @@ impl Drop for WindowBitmap {
 impl Drop for Surface {
     fn drop(&mut self) {
         #[cfg(all(not(target_os = "windows"), feature = "x11"))]
-        if let Self::X11 { connection, gc, .. } = self {
+        if let Self::X11 { connection, gc, first_frame, .. } = self {
+            if let FirstFrame::Ready(pixmap) = first_frame {
+                let _ = connection.free_pixmap(*pixmap);
+            }
             let _ = connection.free_gc(*gc);
         }
     }

@@ -1,0 +1,212 @@
+{
+  "sharex22": {
+    "name": "ShareX",
+    "version": "22.5.0",
+    "executable": "ShareX.exe",
+    "executable_sha256": "1ae1c22fe918c2cbeb05bc3d5e7e29ffc9e90d0eb0c048d630f64b9a28f24565",
+    "shortcut": "ctrl+shift+f10",
+    "editor_step": "release",
+    "processes": [
+      "ShareX.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "ShareX.zip",
+      "bytes": 232582994,
+      "sha256": "52c398b3fc544c5ee37530f6272f52913aec0ea1dc7666ee50de2ab78bf0df4e"
+    },
+    "url": "https://github.com/ShareX/ShareX/releases/download/v22.5.0/ShareX-22.5.0-portable-x64.zip",
+    "window_style": "Hidden"
+  },
+  "sharex21": {
+    "name": "ShareX 21",
+    "version": "21.0.0",
+    "executable": "ShareX.exe",
+    "executable_sha256": "725f7a09f65bbd538c5ab038e41e19b300f00710bcb84edca19e64a8038b2ee3",
+    "shortcut": "ctrl+shift+f10",
+    "editor_step": "release",
+    "processes": [
+      "ShareX.exe",
+      "ShareX.ImageEditor.App.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "ShareX21.zip",
+      "bytes": 208850419,
+      "sha256": "8124938fa718d702bb08ef29292f0140052bdad03d23b3041b5015054ff1c230"
+    },
+    "url": "https://github.com/ShareX/ShareX/releases/download/v21.0.0/ShareX-21.0.0-portable-x64.zip",
+    "window_style": "Hidden"
+  },
+  "greenshot": {
+    "name": "Greenshot",
+    "version": "1.3.328",
+    "executable": "Greenshot.exe",
+    "executable_sha256": "6d7a6fde95a2b8793af1d9338fd6f911ef2bd755ea64048668045dbd39959242",
+    "shortcut": "ctrl+shift+f10",
+    "editor_step": "release",
+    "processes": [
+      "Greenshot.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "Greenshot.zip",
+      "bytes": 4030256,
+      "sha256": "de221ac76a6bd2586e6c7c770e8827f265390a5eebdb98f3ef7074400b935d02"
+    },
+    "url": "https://github.com/greenshot/greenshot/releases/download/v1.3.328/Greenshot-PORTABLE-1.3.328-RELEASE.zip",
+    "window_style": "Hidden"
+  },
+  "flameshot": {
+    "name": "Flameshot",
+    "version": "15.0.0",
+    "executable": "flameshot-15.0.0-win64/bin/flameshot.exe",
+    "executable_sha256": "3ead826caa8dfebc564be457f71482129fd6207453d5919e982881d28c990f99",
+    "shortcut": "ctrl+shift+f10",
+    "editor_step": "overlay",
+    "processes": [
+      "flameshot.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "flameshot.zip",
+      "bytes": 55691917,
+      "sha256": "c07506aafb5a4af6a31177b9e4d001f6d14abbb112dd43a21ff7e636f9958a95"
+    },
+    "url": "https://github.com/flameshot-org/flameshot/releases/download/v15.0.0/flameshot-15.0.0-win64.zip",
+    "window_style": "Normal"
+  },
+  "lightshot": {
+    "name": "Lightshot",
+    "version": "5.5.0.7",
+    "executable": "5.5.0.7/Lightshot.exe",
+    "executable_sha256": "0b899508777d7ed5159e2a99a5eff60c54d0724493df3d630525b837fa43aa51",
+    "shortcut": "f11",
+    "editor_step": "overlay",
+    "processes": [
+      "Lightshot.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "setup-lightshot-5.5.0.7.exe",
+      "sha256": "928c2808421dfd487ffa697379548cbe682c0e13aeb595eb89973ba9c515b8a1"
+    },
+    "url": "https://app.prntscr.com/build/setup-lightshot.exe",
+    "window_style": "Hidden"
+  },
+  "xerahs": {
+    "name": "XerahS",
+    "version": "0.35.0",
+    "executable": "XerahS.exe",
+    "executable_sha256": "ab985e0a523604e69d40a8bd278e3a8e58ec2144c109aabdcf91fe186a4b9424",
+    "shortcut": "ctrl+shift+f10",
+    "editor_step": "release",
+    "processes": [
+      "XerahS.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "XerahS.zip",
+      "bytes": 250886457,
+      "sha256": "f08d651b011038a1d3274344a768e54f50d66da90c06891f45d5b5285fe45920"
+    },
+    "url": "https://github.com/ShareX/XerahS/releases/download/v0.35.0/XerahS-0.35.0-win-x64-portable.zip",
+    "window_style": "Normal"
+  },
+  "snipaste": {
+    "name": "Snipaste",
+    "version": "2.11.3",
+    "executable": "Snipaste.exe",
+    "executable_sha256": "29aac14eca91aa8fe3d44207212078599800509d3381123fd0def34d0b19b33a",
+    "shortcut": "f1",
+    "editor_step": "overlay",
+    "processes": [
+      "Snipaste.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "Snipaste-2.11.3-x64.zip",
+      "bytes": 19484393,
+      "sha256": "cbf572e18a79c93f9a573bbccab2ed8566141759a0c656c768932f0fedf94189"
+    },
+    "url": "https://download.snipaste.com/archives/Snipaste-2.11.3-x64.zip",
+    "window_style": "Hidden"
+  },
+  "pixpin": {
+    "name": "PixPin",
+    "version": "3.6.6.0",
+    "executable": "PixPin/PixPin.exe",
+    "executable_sha256": "fb051a6b1ebc7ac62679eae30b068caa1f48d00d205cd59c4108f73af160bb5a",
+    "shortcut": "ctrl+1",
+    "editor_step": "overlay",
+    "processes": [
+      "PixPin.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "PixPin.zip",
+      "bytes": 80228559,
+      "sha256": "cc49fbdd8e8d2cd98aeba5e749f2f9828517ecd06d201ca5ce1d4e2efd9ecc8e"
+    },
+    "url": "https://down.pixpin.cn/PixPin_win_3.6.6.0.zip",
+    "window_style": "Hidden"
+  },
+  "ksnip": {
+    "name": "ksnip",
+    "version": "1.10.1",
+    "executable": "ksnip.exe",
+    "executable_sha256": "bf615d2bc68bed1734024ad9a14ca32b13919c8caab9991a8f988071ae765373",
+    "shortcut": "alt+shift+r",
+    "editor_step": "release",
+    "processes": [
+      "ksnip.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "ksnip.zip",
+      "bytes": 15047411,
+      "sha256": "baef1dfb98b0d50a49dc636672fd5f3e3c90d5908cc1c85028f04914738f0977"
+    },
+    "url": "https://github.com/ksnip/ksnip/releases/download/v1.10.1/ksnip-1.10.1-windows.zip",
+    "window_style": "Hidden"
+  },
+  "snow-shot": {
+    "name": "Snow Shot",
+    "version": "1.6.8",
+    "executable": "bin/snow_shot.exe",
+    "executable_sha256": "bf1b7e86572377848b600ee24b1007698ec8b0f7ab2107d0a4ce8b562a277ae1",
+    "shortcut": "f1",
+    "editor_step": "overlay",
+    "processes": [
+      "snow_shot.exe",
+      "snow-ocr-process-1.5.3-windows-x64.exe"
+    ],
+    "on_close": null,
+    "package": {
+      "path": "SnowShot.zip",
+      "bytes": 79502971,
+      "sha256": "d7df08811a6c97634cd60182039f192b0564640e9204d71a8f1b3fc27f7979e7"
+    },
+    "url": "https://github.com/mg-chao/snow-shot/releases/download/v1.6.8_snow-shot/snow-shot-1.6.8-windows-x64-portable.zip",
+    "window_style": "Hidden"
+  },
+  "picpick": {
+    "name": "PicPick",
+    "version": "7.7.0",
+    "executable": "picpick.exe",
+    "executable_sha256": "32765034221c3951be960ddf7752a727498b40bbd2a0c15215a5c1ed5ad9b911",
+    "shortcut": "f11",
+    "editor_step": "release",
+    "processes": [
+      "picpick.exe"
+    ],
+    "on_close": "tab,return",
+    "package": {
+      "path": "PicPick.zip",
+      "bytes": 92068827,
+      "sha256": "dc66ea70f1a7613f08df1027174f6772650f0b262e8ee2783d680bbd6c796043"
+    },
+    "url": "https://download.picpick.net/7.7.0/picpick_portable.zip",
+    "window_style": "Hidden"
+  }
+}

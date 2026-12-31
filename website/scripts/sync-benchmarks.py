@@ -49,6 +49,9 @@ def timing_notes(previous, current):
         changes = []
         improved = False
         for metric, label in TIMINGS.items():
+            if (key == "windows" and metric in ("first_ms", "warm_ms")
+                    and any(run.get("capture_protocol") != "marker-v1" for run in (before, after))):
+                continue
             old, new = before["metrics"].get(metric), after["metrics"].get(metric)
             if old is None or new is None or abs(old - new) < max(5, old * Decimal("0.1")):
                 continue

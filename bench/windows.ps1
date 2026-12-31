@@ -1,7 +1,7 @@
 # Benchmarks screenshot tools on Windows: idle memory and shortcut-to-capture-screen latency.
 # Runs in the interactive desktop session (the latency tool needs the real display and input).
 #
-#   powershell -File bench\windows.ps1 -Tools <dir> -Latency <enquadre-bench-latency.exe> -Out <results.json>
+#   powershell -File bench\windows.ps1 -Pattern -Tools <dir> -Latency <enquadre-bench-latency.exe> -Out <results.json>
 #
 # Each tool starts alone, with its default settings and default shortcut, from a portable copy in
 # <dir> (Lightshot from where it is installed). After 200 s (20 s to start, 180 s idle), its
@@ -16,10 +16,9 @@
 # Edit button on its capture screen. Flameshot and Lightshot draw on the capture screen itself, so
 # for them only the memory with a region selected is read.
 #
-# With -Pattern, the presses use the latency tool's `pattern` mode instead: the content-checked
-# timing of bench/mac-latency and bench/linux-latency, over the latency tool's own test pattern. A
-# press counts when the tool's frozen screenshot covers the pattern (`frozen`); the median is over
-# presses 2-21, as before.
+# Use -Pattern for verified capture timing. The observer must confirm the same frozen marker
+# under the tool's window twice. The median covers all presses after the first. Without
+# -Pattern the script only diagnoses window appearance. Neither mode qualifies a release.
 param([string]$Tools, [string]$Latency, [string]$Out, [int]$Idle = 180, [int]$Runs = 21, [string[]]$Only, [string]$LightshotKeys = 'snapshot', [switch]$Editor, [switch]$Pattern)
 $ErrorActionPreference = 'Stop'
 
@@ -161,7 +160,28 @@ function CloseWindows($names, $pattern) {
   $ids = [int[]]@(Get-Process -Name $names -ErrorAction SilentlyContinue | ForEach-Object Id)
   if ($ids) { [BenchWin]::Close($ids, $pattern) }
 }
-function Median($values) { $s = @($values | Sort-Object); if ($s.Count) { $s[[int][math]::Floor(($s.Count - 1) / 2)] } }
+function Median($values) {
+  $sorted = @($values | Sort-Object)
+  if (!$sorted.Count) { return $null }
+  $middle = $sorted.Count -shr 1
+  if ($sorted.Count % 2) { return $sorted[$middle] }
+  return ($sorted[$middle - 1] + $sorted[$middle]) / 2
+}
+
+function Confirm-CaptureSeries($presses, $tool, $count) {
+  if ($presses.Count -ne $count) { throw "$($tool.Name) returned $($presses.Count) of $count presses" }
+  $owner = [IO.Path]::GetFileName($tool.Exe) + '/'
+  $allowed = @('escape')
+  if ($tool.Name -in 'Snipaste', 'PixPin') { $allowed += 'confirmed' }
+  if ($tool.Name -eq 'Flameshot') { $allowed += 'posted-escape' }
+  for ($i = 0; $i -lt $count; $i++) {
+    $press = $presses[$i]
+    if ($press.run -ne $i -or $press.protocol -ne 'marker-v1' -or $press.frozen -le 0 -or
+        $press.closed -notin $allowed -or $press.top -notlike "$owner*") {
+      throw "$($tool.Name) invalid capture $i. $($press | ConvertTo-Json -Compress)"
+    }
+  }
+}
 
 $results = @()
 if ($Only) { $suite = @($suite | Where-Object { $Only -contains $_.Name }) }
@@ -213,9 +233,14 @@ foreach ($t in $suite) {
   $memory = @()
   if ($t.Procs) { for ($i = 0; $i -lt 12; $i++) { $memory += PrivateMB $t.Procs; Start-Sleep -Seconds 5 } }
   if ($Pattern) {
-    $presses = @(& $Latency pattern $t.Keys $Runs 1500 | ForEach-Object { $_ | ConvertFrom-Json })
-    # Presses 2-21 (the first can include a cold start), without the misses.
-    $frozen = @($presses | Select-Object -Skip 1 | Where-Object { $null -ne $_.frozen } | ForEach-Object { [double]$_.frozen })
+    try {
+      $presses = @(& $Latency pattern $t.Keys $Runs 1500 | ForEach-Object { $_ | ConvertFrom-Json })
+      if ($LASTEXITCODE) { throw "$($t.Name) capture observer failed" }
+      Confirm-CaptureSeries $presses $t $Runs
+    } finally {
+      if ($t.Procs) { Get-Process -Name $t.Procs -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3 }
+    }
+    $frozen = @($presses | Select-Object -Skip 1 | ForEach-Object { [double]$_.frozen })
     $results += [pscustomobject]@{
       tool = $t.Name; version = $(if ($t.Version) { $t.Version } else { Version $t.Exe }); keys = $t.Keys; disk_mb = (DiskMB $t)
       idle_private_mb = (Median $memory); memory_samples = $memory
@@ -223,13 +248,10 @@ foreach ($t in $suite) {
       frozen_median_ms = (Median $frozen)
       frozen_min_ms = ($frozen | Measure-Object -Minimum).Minimum
       frozen_max_ms = ($frozen | Measure-Object -Maximum).Maximum
-      appear_median_ms = (Median @($presses | Select-Object -Skip 1 | Where-Object { $null -ne $_.appear } | ForEach-Object { [double]$_.appear }))
-      misses = @($presses | Where-Object { $null -eq $_.frozen }).Count
       runs_frozen_ms = @($presses | ForEach-Object { $_.frozen })
       runs = $presses
     }
     Write-Host ($results[-1] | ConvertTo-Json -Compress -Depth 4)
-    if ($t.Procs) { Get-Process -Name $t.Procs -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3 }
     continue
   }
   # The tool's process names: a whole-screen redraw counts as its capture screen only while one of
