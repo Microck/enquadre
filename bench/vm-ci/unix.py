@@ -103,6 +103,10 @@ def main():
     }
     for name, command in commands.items():
         environment[name] = subprocess.check_output(command, text=True, timeout=30)
+    if mac:
+        environment["display_bounds"] = subprocess.check_output(
+            ["swift", "-e", "import CoreGraphics; print(CGDisplayBounds(CGMainDisplayID()), CGDisplayPixelsWide(CGMainDisplayID()), CGDisplayPixelsHigh(CGMainDisplayID()))"],
+            text=True, timeout=90).strip()
     if not mac:
         # llvmpipe reports free system memory as GPU memory. Keep the driver and device identity.
         environment["renderer"] = [line for line in environment["renderer"].splitlines()

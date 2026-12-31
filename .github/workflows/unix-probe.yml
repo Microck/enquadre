@@ -6,55 +6,65 @@ permissions:
   contents: read
   actions: read
 jobs:
-  mac:
+  desktop:
     strategy:
       fail-fast: false
       matrix:
-        tool: [CleanShot]
+        tool: [enquadre, Shottr]
     runs-on: macos-26
-    timeout-minutes: 5
+    timeout-minutes: 18
     env:
       TOOL: ${{ matrix.tool }}
     steps:
-      - name: Check first-run requirements
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - if: matrix.tool == 'enquadre'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bench-${{ runner.os == 'macOS' && 'macos' || 'linux' }}-arm64
+          path: pkg
+          run-id: 53026925885
+          github-token: ${{ github.token }}
+      - if: runner.os == 'macOS'
         run: |
+          bash bench/mac-latency/build.sh
           if [[ $TOOL = Shottr ]]; then
-            url=https://shottr.cc/dl/Shottr-1.10.0b.dmg
-            hash=2294be936928096f328fae2f82583c765cf5352c28b6942eabaed1cbf61369b4
+            mkdir pkg
+            curl -fsSL https://shottr.cc/dl/Shottr-1.10.0b.dmg -o pkg/Shottr.dmg
+            echo "2294be936928096f328fae2f82583c765cf5352c28b6942eabaed1cbf61369b4  pkg/Shottr.dmg" | shasum -a 256 -c
+            app=Shottr.app
+            keys=cmd+shift+2
+            action=release-resize
           else
-            url=https://updates.getcleanshot.com/v3/CleanShot-X-5.0.4.dmg
-            hash=6c185fa72f1b3c9c0523667c5092d123b1580b94d6f29b24421eb7286eceef77
+            version=0.1.23
+            app=Enquadre.app
+            keys=cmd+shift+1
+            action=shift+tab,return
           fi
-          curl -fsSL "$url" -o tool.dmg
-          echo "$hash  tool.dmg" | shasum -a 256 -c
           mkdir mount
-          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" tool.dmg
-          app=$(basename mount/*.app)
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" pkg/*.dmg
           ditto "mount/$app" "$app"
           hdiutil detach "$PWD/mount"
-          codesign --verify --deep --strict "$app"
-          id=$(defaults read "$PWD/$app/Contents/Info" CFBundleIdentifier)
-          echo "$id"
-          exe=$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)
-          "$app/Contents/MacOS/$exe" >/tmp/app.log 2>&1 &
-          pid=$!
-          sleep 7
-          screencapture -x before.png
-          osascript <<OSA
-          tell application "System Events"
-            tell (first process whose unix id is $pid)
-              log (get name)
-              log (get name of buttons of front window)
-              click button "Agree" of front window
-            end tell
-          end tell
-          OSA
-          sleep 12
-          defaults read "$id" | grep -Ei 'onboard|tutorial|first|welcome|shortcut|area|hotkey|launch' || true
-          screencapture -x first.png
+          harness=bench/mac-latency/MacBench.app/Contents/MacOS/mac-latency
+          shasum -a 256 "$harness"
+          if [[ $TOOL = Shottr ]]; then
+            Shottr.app/Contents/MacOS/Shottr > /tmp/shottr-log 2>&1 &
+            pid=$!
+            sleep 7
+            "$harness" input --steps 'keys:cmd+shift+2 wait:800 drag:310,240,620,470 wait:1200 click:512,350 wait:1200' --out input.json
+            version=1.10.0b
+            defaults read cc.ffitch.shottr | grep -Ei 'action|editor|onboard|capture|open|window|first' || true
+            kill "$pid"
+            wait "$pid" || true
+          fi
+          python3 bench/vm-ci/unix.py --app "$app" --harness bench/mac-latency/MacBench.app --output trial --keys "$keys" --action "$action"
+          python3 bench/vm-ci/receipts.py macos "$TOOL" "$version" arm64 --package pkg/*.dmg --installed "$app" --output "$TOOL.json" trial
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ${{ matrix.tool }}-setup
-          path: "*.png"
-          retention-days: 1
+          name: ${{ matrix.tool }}-mac
+          path: |
+            trial
+            *.json
+          retention-days: 7
