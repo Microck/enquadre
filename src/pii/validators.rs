@@ -469,10 +469,17 @@ pub(super) fn scan_ips(text: &str, push: &mut impl FnMut(usize, usize, PiiCatego
     let mut i = 0;
     while i < n {
         if b[i].is_ascii_digit() && (i == 0 || (!is_alnum_byte(b[i - 1]) && b[i - 1] != b'.')) {
-            let len = take_while(&b[i..], |c| c.is_ascii_digit() || c == b'.');
+            let mut len = take_while(&b[i..], |c| c.is_ascii_digit() || c == b'.');
+            while len > 0 && b[i + len - 1] == b'.' {
+                len -= 1;
+            }
             let cand = &text[i..i + len];
             if cand.bytes().filter(|c| *c == b'.').count() == 3
-                && (i + len == n || (!is_alnum_byte(b[i + len]) && b[i + len] != b'.'))
+                && (i + len == n
+                    || (!is_alnum_byte(b[i + len])
+                        && (b[i + len] != b'.'
+                            || i + len + 1 == n
+                            || (!is_alnum_byte(b[i + len + 1]) && b[i + len + 1] != b'.'))))
                 && cand
                     .split('.')
                     .all(|part| !part.is_empty() && !(part.len() > 1 && part.starts_with('0')))
@@ -492,12 +499,15 @@ pub(super) fn scan_ips(text: &str, push: &mut impl FnMut(usize, usize, PiiCatego
         if (b[i].is_ascii_hexdigit() || b[i] == b':')
             && (i == 0 || (!is_alnum_byte(b[i - 1]) && b[i - 1] != b':'))
         {
-            let len = take_while(&b[i..], |c| c.is_ascii_hexdigit() || c == b':');
+            let len = take_while(&b[i..], |c| c.is_ascii_hexdigit() || matches!(c, b':' | b'.'));
             if len >= 4 {
                 let slice = &text[i..i + len];
                 let trimmed_start = slice.len() - slice.trim_start_matches(':').len();
                 let s = i + if slice.starts_with("::") { 0 } else { trimmed_start };
                 let mut e = i + len;
+                while e > s && b[e - 1] == b'.' {
+                    e -= 1;
+                }
                 while e > s && b[e - 1] == b':' && !(e >= s + 2 && b[e - 2] == b':') {
                     e -= 1;
                 }
@@ -505,6 +515,11 @@ pub(super) fn scan_ips(text: &str, push: &mut impl FnMut(usize, usize, PiiCatego
                     let cand = &text[s..e];
                     if cand.bytes().filter(|c| *c == b':').count() >= 2
                         && cand.bytes().any(|c| c.is_ascii_hexdigit())
+                        && (e == n
+                            || (!is_alnum_byte(b[e])
+                                && (b[e] != b'.'
+                                    || e + 1 == n
+                                    || (!is_alnum_byte(b[e + 1]) && b[e + 1] != b'.'))))
                         && cand.parse::<Ipv6Addr>().is_ok()
                         && (cand.contains("::") || cand.bytes().filter(|c| *c == b':').count() >= 3)
                     {
@@ -608,7 +623,11 @@ fn is_valid_phone(
 ) -> bool {
     let b = text.as_bytes();
     let n = b.len();
-    if end <= start || (end < n && (is_alnum_byte(b[end]) || b[end] == b'.')) {
+    if end <= start
+        || (end < n
+            && (is_alnum_byte(b[end])
+                || (b[end] == b'.' && end + 1 < n && b[end + 1].is_ascii_digit())))
+    {
         return false;
     }
     if is_non_phone_numeric(&text[start..end], digits.len()) {

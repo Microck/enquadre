@@ -1,12 +1,14 @@
 //! QR code and 1D barcode detection via `rxing`.
 
 use image::RgbaImage;
-use rxing::multi::{GenericMultipleBarcodeReader, MultipleBarcodeReader};
+use rxing::multi::MultipleBarcodeReader;
 use rxing::oned::MultiFormatOneDReader;
-use rxing::{BarcodeFormat, BinaryBitmap, DecodeHints, Luma8LuminanceSource, common::HybridBinarizer};
+use rxing::{
+    BarcodeFormat, BinaryBitmap, DecodeHints, Luma8LuminanceSource, Reader, common::HybridBinarizer,
+};
 use std::collections::HashSet;
 
-/// Detects QR codes and high-signal 1D barcodes (Code 128, Code 39, EAN-13/8, UPC-A/E, ITF)
+/// Detects QR codes and high-signal 1D barcodes (Code 128, Code 39, EAN-13/8, UPC-A/E)
 /// and returns image-space bounding boxes covering each full code plus quiet margin.
 pub fn detect_barcode_boxes(rgba: &RgbaImage) -> Vec<[f32; 4]> {
     let (w, h) = rgba.dimensions();
@@ -43,41 +45,62 @@ pub fn detect_barcode_boxes(rgba: &RgbaImage) -> Vec<[f32; 4]> {
     }
 
     // 1D barcodes: restrict to structured commercial/shipping symbologies to avoid false
-    // positives on dense UI borders and text lines.
-    if let Ok(source) = Luma8LuminanceSource::new(luma.clone(), w, h) {
-        let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(source));
-        // Exclude ITF (no check digit, high false-positive rate on UI tables and borders).
-        let formats: HashSet<BarcodeFormat> = [
-            BarcodeFormat::CODE_128,
-            BarcodeFormat::CODE_39,
-            BarcodeFormat::EAN_13,
-            BarcodeFormat::EAN_8,
-            BarcodeFormat::UPC_A,
-            BarcodeFormat::UPC_E,
-        ]
-        .into_iter()
-        .collect();
-        let oned_hints = DecodeHints {
-            PossibleFormats: Some(formats),
-            ..DecodeHints::default()
+    // positives on dense UI borders and text lines. Use TryHarder to scan beyond the default
+    // center band, and mask out each hit spatially rather than using GenericMultipleBarcodeReader
+    // (which deduplicates 2-point 1D results by payload text and drops duplicate barcodes).
+    let mut oned_luma = luma;
+    for &qb in &boxes {
+        white_out_box(&mut oned_luma, w, h, qb, 0.);
+    }
+    // Exclude ITF (no check digit, high false-positive rate on UI tables and borders).
+    let formats: HashSet<BarcodeFormat> = [
+        BarcodeFormat::CODE_128,
+        BarcodeFormat::CODE_39,
+        BarcodeFormat::EAN_13,
+        BarcodeFormat::EAN_8,
+        BarcodeFormat::UPC_A,
+        BarcodeFormat::UPC_E,
+    ]
+    .into_iter()
+    .collect();
+    let oned_hints = DecodeHints {
+        PossibleFormats: Some(formats),
+        TryHarder: Some(true),
+        ..DecodeHints::default()
+    };
+    let mut oned_reader = MultiFormatOneDReader::new(&oned_hints);
+    for _ in 0..16 {
+        let Ok(source) = Luma8LuminanceSource::new(oned_luma.clone(), w, h) else {
+            break;
         };
-        let mut oned_reader = GenericMultipleBarcodeReader::new(MultiFormatOneDReader::new(&oned_hints));
-        if let Ok(results) = oned_reader.decode_multiple_with_hints(&mut bitmap, &oned_hints) {
-            for res in results {
-                if let Some(bbox) = oned_bounds_from_points(res.getPoints(), &luma, w, h) {
-                    // Skip 1D hits that already sit inside a detected QR code.
-                    let already_in_qr = boxes.iter().any(|&qb| {
-                        bbox[0] >= qb[0] && bbox[1] >= qb[1] && bbox[2] <= qb[2] && bbox[3] <= qb[3]
-                    });
-                    if !already_in_qr {
-                        boxes.push(bbox);
-                    }
-                }
-            }
+        let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(source));
+        let Ok(res) = oned_reader.decode_with_hints(&mut bitmap, &oned_hints) else {
+            break;
+        };
+        let Some(bbox) = oned_bounds_from_points(res.getPoints(), &oned_luma, w, h) else {
+            break;
+        };
+        let already_covered = boxes.iter().any(|&eb| {
+            bbox[0] >= eb[0] && bbox[1] >= eb[1] && bbox[2] <= eb[2] && bbox[3] <= eb[3]
+        });
+        if !already_covered {
+            boxes.push(bbox);
         }
+        white_out_box(&mut oned_luma, w, h, bbox, 2.);
     }
 
     boxes
+}
+
+fn white_out_box(luma: &mut [u8], w: u32, h: u32, bbox: [f32; 4], pad: f32) {
+    let x0 = ((bbox[0] - pad).floor().max(0.) as u32).min(w);
+    let y0 = ((bbox[1] - pad).floor().max(0.) as u32).min(h);
+    let x1 = ((bbox[2] + pad).ceil().max(0.) as u32).min(w);
+    let y1 = ((bbox[3] + pad).ceil().max(0.) as u32).min(h);
+    for y in y0..y1 {
+        let row = y as usize * w as usize;
+        luma[row + x0 as usize..row + x1 as usize].fill(255);
+    }
 }
 
 /// Computes an image-space bounding box covering a QR code at any rotation, including the
@@ -368,36 +391,42 @@ mod tests {
             }
         }
         let scale = 3u32;
-        let bar_h = 72u32;
+        let bar_h = 56u32;
         let ox = 60u32;
-        let oy = 64u32;
+        let oy_top = 18u32;
+        let oy_bottom = 340u32;
         let total_w = modules.len() as u32 * scale;
-        let mut img = RgbaImage::from_pixel(total_w + ox * 2, 200, Rgba([255, 255, 255, 255]));
-        for (mx, &is_bar) in modules.iter().enumerate() {
-            if is_bar {
-                for dy in 0..bar_h {
-                    for dx in 0..scale {
-                        img.put_pixel(ox + mx as u32 * scale + dx, oy + dy, Rgba([0, 0, 0, 255]));
+        // Place two identical Code 39 barcodes near the top and bottom (outside the default center
+        // scan band) to verify both TryHarder full-frame scanning and duplicate spatial retention.
+        let mut img = RgbaImage::from_pixel(total_w + ox * 2, 420, Rgba([255, 255, 255, 255]));
+        for oy in [oy_top, oy_bottom] {
+            for (mx, &is_bar) in modules.iter().enumerate() {
+                if is_bar {
+                    for dy in 0..bar_h {
+                        for dx in 0..scale {
+                            img.put_pixel(ox + mx as u32 * scale + dx, oy + dy, Rgba([0, 0, 0, 255]));
+                        }
                     }
                 }
             }
         }
 
-        let boxes = detect_barcode_boxes(&img);
-        assert_eq!(boxes.len(), 1, "expected 1 Code39 1D barcode, got {boxes:?}");
-        let b = boxes[0];
-        assert!(b[1] <= oy as f32 + 1., "top edge too low: {b:?}");
-        assert!(b[3] >= (oy + bar_h) as f32 - 1., "bottom edge too high: {b:?}");
-        assert!(b[2] - b[0] >= total_w as f32 * 0.85, "barcode width too narrow: {b:?}");
-
-        for y in (b[1].floor() as u32)..(b[3].ceil() as u32).min(img.height()) {
-            for x in (b[0].floor() as u32)..(b[2].ceil() as u32).min(img.width()) {
-                img.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+        let mut boxes = detect_barcode_boxes(&img);
+        assert_eq!(boxes.len(), 2, "expected 2 Code39 1D barcodes, got {boxes:?}");
+        boxes.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        for (b, oy) in boxes.iter().zip([oy_top, oy_bottom]) {
+            assert!(b[1] <= oy as f32 + 1., "top edge too low: {b:?}");
+            assert!(b[3] >= (oy + bar_h) as f32 - 1., "bottom edge too high: {b:?}");
+            assert!(b[2] - b[0] >= total_w as f32 * 0.85, "barcode width too narrow: {b:?}");
+            for y in (b[1].floor() as u32)..(b[3].ceil() as u32).min(img.height()) {
+                for x in (b[0].floor() as u32)..(b[2].ceil() as u32).min(img.width()) {
+                    img.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+                }
             }
         }
         assert!(
             detect_barcode_boxes(&img).is_empty(),
-            "Code128 barcode remained readable after redaction"
+            "Code39 barcode remained readable after redaction"
         );
     }
 

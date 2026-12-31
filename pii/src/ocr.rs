@@ -112,6 +112,7 @@ fn build_validated_line(
     let mut words = Vec::new();
     let mut cur_text = String::new();
     let mut cur_chars: Vec<OcrCharOut> = Vec::new();
+    let mut cur_chars_complete = true;
     let mut cur_box: Option<[f32; 4]> = None;
 
     for &(ch, cb) in chars {
@@ -121,16 +122,23 @@ fn build_validated_line(
                     text: std::mem::take(&mut cur_text),
                     bbox,
                     confidence,
-                    chars: std::mem::take(&mut cur_chars),
+                    chars: if cur_chars_complete {
+                        std::mem::take(&mut cur_chars)
+                    } else {
+                        cur_chars.clear();
+                        Vec::new()
+                    },
                 });
             } else {
                 cur_text.clear();
                 cur_chars.clear();
             }
+            cur_chars_complete = true;
             continue;
         }
         // Only keep characters with valid finite geometry; if a char quad is degenerate, fall back
-        // to the valid line box rather than dropping characters or emitting an invalid word box.
+        // to the valid line box and drop partial per-char boxes so word.chars never drifts from
+        // word.text during sub-word redaction projection.
         let Some(valid_cb) = cb.filter(|&b| is_valid_box(b)).or(raw_line_bbox) else {
             continue;
         };
@@ -140,10 +148,15 @@ fn build_validated_line(
             None => valid_cb,
         });
         if cb.is_some_and(is_valid_box) {
-            cur_chars.push(OcrCharOut {
-                ch: ch.to_string(),
-                bbox: valid_cb,
-            });
+            if cur_chars_complete {
+                cur_chars.push(OcrCharOut {
+                    ch: ch.to_string(),
+                    bbox: valid_cb,
+                });
+            }
+        } else {
+            cur_chars_complete = false;
+            cur_chars.clear();
         }
     }
     if let Some(bbox) = cur_box.filter(|&b| is_valid_box(b)) {
@@ -151,7 +164,7 @@ fn build_validated_line(
             text: cur_text,
             bbox,
             confidence,
-            chars: cur_chars,
+            chars: if cur_chars_complete { cur_chars } else { Vec::new() },
         });
     }
 
@@ -251,5 +264,25 @@ mod tests {
             lines: vec![good_line],
         };
         assert_eq!(flatten_ocr_text(&ocr), "Ma Ga");
+
+        // Line 3 has a valid line bbox and one missing char quad -> the word clears chars so
+        // downstream sub-word projection fails safe to the full word box instead of shifting offsets.
+        let partial_line = build_validated_line(
+            "KEY=12",
+            Some([10., 20., 80., 35.]),
+            Some(0.95),
+            &[
+                ('K', Some([10., 20., 20., 35.])),
+                ('E', Some([f32::NAN, 20., 30., 35.])),
+                ('Y', Some([30., 20., 40., 35.])),
+                ('=', Some([40., 20., 50., 35.])),
+                ('1', Some([50., 20., 60., 35.])),
+                ('2', Some([60., 20., 70., 35.])),
+            ],
+        )
+        .expect("partial char line remains valid");
+        assert_eq!(partial_line.words.len(), 1);
+        assert_eq!(partial_line.words[0].text, "KEY=12");
+        assert!(partial_line.words[0].chars.is_empty());
     }
 }

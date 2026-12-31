@@ -430,7 +430,20 @@ fn is_plausible_secret_value(key: &str, val: &str) -> bool {
     ) {
         return false;
     }
-    if val.starts_with('$') || val.starts_with('<') || val.starts_with('{') || val.starts_with("env(") {
+    let is_env_ref = val.starts_with("${")
+        || val.starts_with("env(")
+        || (val.starts_with('$')
+            && val.len() >= 2
+            && val[1..]
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'));
+    let is_bracket_placeholder = val.starts_with("{{")
+        || ((val.starts_with('<') && val.ends_with('>') || val.starts_with('{') && val.ends_with('}'))
+            && val.len() >= 3
+            && val[1..val.len() - 1]
+                .bytes()
+                .all(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'-' | b' ')));
+    if is_env_ref || is_bracket_placeholder {
         return false;
     }
     if val.bytes().all(|b| matches!(b, b'*' | b'.' | b'x' | b'X' | b'-' | b'_')) {

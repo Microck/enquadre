@@ -331,10 +331,16 @@ pub fn run_helper(
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return Err("Scan cancelled.".into());
     }
+    let model_dir = model_dir
+        .map(|p| p.to_str().ok_or_else(|| "PII model path is not valid UTF-8.".to_owned()))
+        .transpose()?;
+    let paddle_models = paddle_models
+        .map(|p| p.to_str().ok_or_else(|| "PaddleOCR model path is not valid UTF-8.".to_owned()))
+        .transpose()?;
     let header = serde_json::json!({
         "version": 1,
-        "model_dir": model_dir.and_then(|p| p.to_str()),
-        "paddle_models": paddle_models.and_then(|p| p.to_str()),
+        "model_dir": model_dir,
+        "paddle_models": paddle_models,
         "text": text,
         "png_bytes": png.len(),
         "detect_qr": detect_qr,

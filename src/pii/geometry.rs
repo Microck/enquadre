@@ -124,9 +124,14 @@ fn sub_word_box(word: &OcrWord, local_start: usize, local_end: usize) -> Option<
     if !word.chars.is_empty() {
         let mut acc: Option<OcrBox> = None;
         let mut byte_pos = 0usize;
+        let mut aligned = true;
         for ch in &word.chars {
+            if !ch.bbox.is_valid() || !word.text[byte_pos..].starts_with(ch.ch) {
+                aligned = false;
+                break;
+            }
             let next = byte_pos + ch.ch.len_utf8();
-            if next > local_start && byte_pos < local_end && ch.bbox.is_valid() {
+            if next > local_start && byte_pos < local_end {
                 acc = Some(match acc {
                     Some(b) => b.union(ch.bbox),
                     None => ch.bbox,
@@ -134,7 +139,7 @@ fn sub_word_box(word: &OcrWord, local_start: usize, local_end: usize) -> Option<
             }
             byte_pos = next;
         }
-        if let Some(b) = acc {
+        if aligned && byte_pos == word.text.len() && let Some(b) = acc {
             return Some(b);
         }
     }

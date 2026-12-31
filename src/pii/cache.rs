@@ -404,15 +404,17 @@ pub fn prewarm_eligible_with(mode: Option<PiiMode>, model_installed: bool) -> Op
     }
 }
 
-/// True when `Copy text» can safely read from the clean detection `OcrResult» cache (filtering
-/// any opaque `Black» redactions) without missing newly added text, pasted images, filled shapes,
-/// or blur/pixelate/inverted redactions.
+/// True when `Copy text` can safely read from the clean detection `OcrResult` cache (filtering
+/// any opaque `Black` redactions). Only non-inverted black redactions and translucent highlights
+/// preserve the clean-source correspondence; any shape that can add text or paint opaque pixels
+/// over source text (pen, lines, arrows, outlines, filled shapes, steps, pasted images, spotlights,
+/// or blur/pixelate/inverted redactions) falls back to OCR of the rendered composed image.
 pub fn can_use_ocr_cache(shapes: &[Shape]) -> bool {
-    !shapes.iter().any(|shape| match shape.kind {
-        Kind::Image(..) | Kind::Text(..) | Kind::Step(..) => true,
-        Kind::Rectangle(_, Some(_)) | Kind::Circle(_, Some(_)) => true,
-        Kind::Redact(_, style, _, outside) => style != RedactStyle::Black || outside,
-        _ => false,
+    shapes.iter().all(|shape| {
+        matches!(
+            shape.kind,
+            Kind::Redact(_, RedactStyle::Black, _, false) | Kind::Highlight(_)
+        )
     })
 }
 
@@ -828,20 +830,36 @@ mod tests {
             color: [0; 3],
             size: 2.,
         }]));
-        assert!(can_use_ocr_cache(&[
-            Shape {
-                crop_with_source: false,
-                kind: Kind::Arrow(pt(0., 0.), pt(40., 40.)),
-                color: [255, 0, 0],
-                size: 4.,
-            },
-            Shape {
-                crop_with_source: false,
-                kind: Kind::Rectangle(Rect { x: 0., y: 0., w: 20., h: 20. }, None),
-                color: [255, 0, 0],
-                size: 2.,
-            },
-        ]));
+        assert!(!can_use_ocr_cache(&[Shape {
+            crop_with_source: false,
+            kind: Kind::Pen(vec![pt(0., 0.), pt(40., 40.)]),
+            color: [0; 3],
+            size: 12.,
+        }]));
+        assert!(!can_use_ocr_cache(&[Shape {
+            crop_with_source: false,
+            kind: Kind::Line(pt(0., 0.), pt(40., 40.)),
+            color: [0; 3],
+            size: 12.,
+        }]));
+        assert!(!can_use_ocr_cache(&[Shape {
+            crop_with_source: false,
+            kind: Kind::Arrow(pt(0., 0.), pt(40., 40.)),
+            color: [255, 0, 0],
+            size: 4.,
+        }]));
+        assert!(!can_use_ocr_cache(&[Shape {
+            crop_with_source: false,
+            kind: Kind::Rectangle(Rect { x: 0., y: 0., w: 20., h: 20. }, None),
+            color: [255, 0, 0],
+            size: 2.,
+        }]));
+        assert!(can_use_ocr_cache(&[Shape {
+            crop_with_source: false,
+            kind: Kind::Highlight(Rect { x: 0., y: 0., w: 40., h: 20. }),
+            color: [255, 255, 0],
+            size: 1.,
+        }]));
     }
 
     #[test]

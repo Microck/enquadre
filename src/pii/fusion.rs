@@ -99,8 +99,8 @@ pub fn filter_ner_spans(text: &str, spans: Vec<PiiSpan>) -> Vec<PiiSpan> {
             if matches!(span.category, PiiCategory::Person | PiiCategory::Username) {
                 if slice.starts_with('@')
                     && slice[1..]
-                        .bytes()
-                        .filter(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                        .chars()
+                        .filter(|c| c.is_alphanumeric() || *c == '_')
                         .count()
                         < 2
                 {
@@ -124,9 +124,14 @@ pub fn filter_ner_spans(text: &str, spans: Vec<PiiSpan>) -> Vec<PiiSpan> {
                 }
             }
 
-            if span.category == PiiCategory::Dob && looks_like_log_timestamp(slice) {
-                let ctx_start = text.floor_char_boundary(span.start.saturating_sub(32));
-                let ctx = text[ctx_start..span.start].to_ascii_lowercase();
+            if span.category == PiiCategory::Dob
+                && looks_like_log_timestamp(text, span.start, span.end, slice)
+            {
+                let line_start = text[..span.start].rfind('\n').map_or(0, |n| n + 1);
+                let line_end = text[span.end..].find('\n').map_or(text.len(), |n| span.end + n);
+                let ctx_start = text.floor_char_boundary(span.start.saturating_sub(32).max(line_start));
+                let ctx_end = text.ceil_char_boundary((span.end + 32).min(line_end));
+                let ctx = text[ctx_start..ctx_end].to_ascii_lowercase();
                 let has_dob_cue = ["dob", "birth", "born", "nacim", "fech"]
                     .iter()
                     .any(|cue| ctx.contains(cue));
@@ -173,10 +178,46 @@ fn is_likely_git_sha(text: &str, start: usize, slice: &str) -> bool {
     git_cue && (hex_count == len || (len >= 12 && hex_count * 10 >= len * 8))
 }
 
-fn looks_like_log_timestamp(s: &str) -> bool {
+fn looks_like_log_timestamp(text: &str, start: usize, end: usize, s: &str) -> bool {
     let b = s.as_bytes();
-    (b.len() >= 10 && b[4] == b'-' && b[7] == b'-' && b[..4].iter().all(|c| c.is_ascii_digit()))
-        || (b.len() >= 8 && b[2] == b':' && b[5] == b':' && b[..2].iter().all(|c| c.is_ascii_digit()))
+    let is_time = b.len() >= 8
+        && b[2] == b':'
+        && b[5] == b':'
+        && b[..2].iter().all(|c| c.is_ascii_digit());
+    if is_time {
+        return true;
+    }
+    let is_iso_date = b.len() >= 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[..4].iter().all(|c| c.is_ascii_digit());
+    if !is_iso_date {
+        return false;
+    }
+    if b.len() > 10 {
+        return true;
+    }
+    let after = &text.as_bytes()[end..];
+    let followed_by_time = after.len() >= 6
+        && matches!(after[0], b'T' | b't' | b' ')
+        && after[1].is_ascii_digit()
+        && after[2].is_ascii_digit()
+        && after[3] == b':'
+        && after[4].is_ascii_digit()
+        && after[5].is_ascii_digit();
+    if followed_by_time {
+        return true;
+    }
+    let ctx_start = text.floor_char_boundary(start.saturating_sub(24));
+    let ctx_end = text.ceil_char_boundary((end + 24).min(text.len()));
+    let around = text[ctx_start..ctx_end].to_ascii_lowercase();
+    text[..start].ends_with('[')
+        || [
+            "info", "warn", "error", "debug", "trace", "timestamp", "created", "updated",
+            "modified", "commit",
+        ]
+        .iter()
+        .any(|kw| around.contains(kw))
 }
 
 /// Fuses deterministic spans (priority) with filtered NER spans, subtracting overlaps and merging

@@ -549,4 +549,87 @@ mod tests {
         let hits = found(&input, &scan_deterministic(&input));
         assert_eq!(hits, vec![(PiiCategory::Secret, token.as_str())]);
     }
+
+    #[test]
+    fn detects_sentence_final_ips_phones_mapped_ipv6_and_symbol_prefixed_secrets() {
+        let text = concat!(
+            "Client IP: 192.168.1.42. Mapped ::ffff:192.0.2.128. Bad 1.2.3.4.5\n",
+            "Call (415) 555-2671. Keep 415-555-2671.9 out\n",
+            "password = \"$uperSecret987!\" token = \"<MySecret987!>\"\n",
+            "password = \"$DB_PASSWORD\" token = \"<YOUR_API_KEY>\" api_key = \"${SECRET}\"\n"
+        );
+        let hits = found(text, &scan_deterministic(text));
+        assert!(hits.contains(&(PiiCategory::Ip, "192.168.1.42")), "{hits:?}");
+        assert!(hits.contains(&(PiiCategory::Ip, "::ffff:192.0.2.128")), "{hits:?}");
+        assert!(!hits.iter().any(|(_, v)| v.contains("1.2.3.4")), "{hits:?}");
+        assert!(hits.contains(&(PiiCategory::Phone, "(415) 555-2671")), "{hits:?}");
+        assert!(!hits.iter().any(|(_, v)| *v == "415-555-2671"), "{hits:?}");
+        assert!(hits.contains(&(PiiCategory::Secret, "$uperSecret987!")), "{hits:?}");
+        assert!(hits.contains(&(PiiCategory::Secret, "<MySecret987!>")), "{hits:?}");
+        assert!(!hits.iter().any(|(_, v)| *v == "$DB_PASSWORD"), "{hits:?}");
+        assert!(!hits.iter().any(|(_, v)| *v == "<YOUR_API_KEY>"), "{hits:?}");
+        assert!(!hits.iter().any(|(_, v)| *v == "${SECRET}"), "{hits:?}");
+    }
+
+    #[test]
+    fn ner_filter_keeps_unicode_handles_and_trailing_dob_cues() {
+        let text = "Handles @张三 @иван @éa\n1990-01-02 (date of birth)\n[2026-12-30 14:22:01] INFO ok";
+        let s1 = text.find("@张三").unwrap();
+        let s2 = text.find("@иван").unwrap();
+        let s3 = text.find("@éa").unwrap();
+        let dob = text.find("1990-01-02").unwrap();
+        let log = text.find("2026-12-30").unwrap();
+        let ner = vec![
+            PiiSpan { start: s1, end: s1 + "@张三".len(), category: PiiCategory::Username, deterministic: false },
+            PiiSpan { start: s2, end: s2 + "@иван".len(), category: PiiCategory::Username, deterministic: false },
+            PiiSpan { start: s3, end: s3 + "@éa".len(), category: PiiCategory::Username, deterministic: false },
+            PiiSpan { start: dob, end: dob + 10, category: PiiCategory::Dob, deterministic: false },
+            PiiSpan { start: log, end: log + 10, category: PiiCategory::Dob, deterministic: false },
+        ];
+        let kept = found(text, &filter_ner_spans(text, ner));
+        assert_eq!(
+            kept,
+            vec![
+                (PiiCategory::Username, "@张三"),
+                (PiiCategory::Username, "@иван"),
+                (PiiCategory::Username, "@éa"),
+                (PiiCategory::Dob, "1990-01-02"),
+            ]
+        );
+    }
+
+    #[test]
+    fn partial_char_boxes_fail_safe_to_full_word_box() {
+        let word_box = OcrBox { x0: 10., y0: 20., x1: 250., y1: 38. };
+        let text = "KEY=AKIAIOSFODNN7EXAMPLE";
+        // Missing final character box so chars.len() < text.len().
+        let chars: Vec<OcrChar> = text[..text.len() - 1]
+            .chars()
+            .enumerate()
+            .map(|(i, ch)| OcrChar {
+                ch,
+                bbox: OcrBox::from_xywh(10. + (i as f32) * 10., 20., 10., 18.),
+                confidence: Some(0.99),
+            })
+            .collect();
+        let ocr = OcrResult {
+            width: 300,
+            height: 60,
+            lines: vec![OcrLine {
+                text: text.into(),
+                bbox: word_box,
+                confidence: Some(0.99),
+                words: vec![OcrWord {
+                    text: text.into(),
+                    bbox: word_box,
+                    confidence: Some(0.99),
+                    chars,
+                }],
+            }],
+        };
+        let (flat, units) = build_indexed_text(&ocr);
+        let boxes = project_spans_to_boxes(&ocr, &units, &scan_deterministic(&flat));
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].bbox, word_box);
+    }
 }
