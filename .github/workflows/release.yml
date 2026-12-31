@@ -41,10 +41,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   ENQUADRE_UPDATE_PUBKEY: ${{ vars.ENQUADRE_UPDATE_PUBKEY }}
-  # The one version allowed to publish without benchmark-results.json. 0.1.23 ships while the
-  # Linux and Windows benchmark runs are broken, so no commit can qualify. Every other version still
-  # needs evidence. Delete this and its `if` below once the runs work.
-  BENCHMARK_WAIVED_VERSION: 0.1.23
 
 jobs:
   version:
@@ -390,7 +386,6 @@ jobs:
           merge-multiple: true
           path: dist
       - name: Collect qualified release benchmark results
-        if: env.VERSION != env.BENCHMARK_WAIVED_VERSION
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONDONTWRITEBYTECODE: '1'
