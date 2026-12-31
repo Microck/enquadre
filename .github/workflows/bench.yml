@@ -14,6 +14,12 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          ref: c3d75e38ae33a4a46415cee6986cc8f3afa48d59
+          path: observer
+          sparse-checkout: bench/latency
       - name: Verify the benchmark display and capture observer
         working-directory: bench/vm-ci/blacksmith
         run: |
@@ -27,4 +33,4 @@ jobs:
           cl /nologo /Brepro /std:c11 blacksmith-display-audit.c /Fe:harness/bin/display-audit.exe user32.lib dxgi.lib dxguid.lib shcore.lib wtsapi32.lib
           if ($LASTEXITCODE) { throw 'Display audit build failed' }
           ./display.ps1
-          cargo run --release --locked --manifest-path ../../latency/Cargo.toml -- pattern selftest 3 1500
+          cargo run --release --locked --manifest-path ../../../observer/bench/latency/Cargo.toml -- pattern selftest 3 1500
