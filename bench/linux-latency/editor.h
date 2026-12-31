@@ -170,7 +170,7 @@ static void paint_marker(Display *d, Window pattern, unsigned long colors[3]) {
     XFreeGC(d, gc);
 }
 
-static int marker_visible(Display *d, Window root, Window editor, const unsigned long colors[3]) {
+static double marker_visible(Display *d, Window root, Window editor, const unsigned long colors[3]) {
     XWindowAttributes a;
     Window child;
     int x, y;
@@ -180,6 +180,7 @@ static int marker_visible(Display *d, Window root, Window editor, const unsigned
     int end = y + a.height < H ? y + a.height : H;
     if (x < 0 || x >= W || top >= end) return 0;
     XImage *strip = XGetImage(d, root, x, top, 1, end - top, AllPlanes, ZPixmap);
+    double observed = now_ms();
     if (!strip) fail("cannot read editor pixels");
     int band = 0, length = 0, middle = 0;
     for (int row = 0; row < strip->height && band < 3; row++) {
@@ -196,8 +197,9 @@ static int marker_visible(Display *d, Window root, Window editor, const unsigned
     XDestroyImage(strip);
     // A mapped editor can still be behind an overlay or a preview.
     int dx, dy;
-    return band == 3 && XTranslateCoordinates(d, root, root, x, middle, &dx, &dy, &child) &&
-        child != None && child == root_frame(d, root, editor) && !compositor_hidden(d, editor);
+    if (band != 3 || !XTranslateCoordinates(d, root, root, x, middle, &dx, &dy, &child) ||
+        child == None || child != root_frame(d, root, editor) || compositor_hidden(d, editor)) return 0;
+    return observed;
 }
 
 static int transient_window_error(Display *d, XErrorEvent *e) {
@@ -321,14 +323,18 @@ static int editor_cmd(int argc, char **argv) {
         }
         Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL), NULL);
         if (!editor) fail("no editor window");
-        if (!overlay) {
-            double deadline = asked + 10000;
-            while (!marker_visible(d, root, editor, colors)) {
-                if (now_ms() >= deadline) fail("current screenshot missing from editor");
-                sleep_ms(1);
-            }
-        }
         double displayed = now_ms();
+        if (!overlay) {
+            // Re-read after the ownership check. A disappearing preview could
+            // otherwise supply the pixels just before the editor takes focus.
+            double deadline = asked + 10000;
+            do {
+                displayed = marker_visible(d, root, editor, colors);
+                if (displayed) displayed = marker_visible(d, root, editor, colors);
+                if (now_ms() >= deadline) fail("current screenshot missing from editor");
+                if (!displayed) sleep_ms(1);
+            } while (!displayed);
+        }
         const char *method = overlay ? "overlay" : "pixels";
         double settle = 3000 - (now_ms() - displayed);
         if (settle > 0) sleep_ms(settle);
