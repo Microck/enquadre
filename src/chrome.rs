@@ -22,7 +22,7 @@ impl Action {
     pub const ALL: [Action; 3] = [Action::Copy, Action::Save, Action::Edit];
 
     /// The pre-shaped Inter label and its advance in logical pixels.
-    fn label_art(self) -> (&'static str, f32) {
+    fn label_art(self) -> (std::ops::Range<usize>, f32) {
         match self {
             Self::Copy => COPY,
             Self::Save => SAVE,
@@ -88,6 +88,15 @@ pub const BUTTON_H: f32 = 32.;
 const GAP: f32 = 2.;
 // The same bundled fonts shape the fixed overlay labels at build time.
 include!(concat!(env!("OUT_DIR"), "/capture-type.rs"));
+
+fn outline(range: std::ops::Range<usize>) -> &'static str {
+    static PATHS: OnceLock<String> = OnceLock::new();
+    let paths = PATHS.get_or_init(|| {
+        let bytes = crate::fonts::inflate(include_bytes!(concat!(env!("OUT_DIR"), "/capture-type.lzma")));
+        String::from_utf8(bytes).expect("bundled SVG paths")
+    });
+    &paths[range]
+}
 
 /// A rasterized piece: premultiplied RGBA, `width` x `height` physical pixels. `inset` is the
 /// margin (physical pixels) around the content for its shadow: drawing the sprite at (x, y)
@@ -217,7 +226,7 @@ pub fn bar(scale: f32, buttons: Buttons, hover: Option<usize>, focus: Option<usi
 fn bar_buttons(buttons: Buttons, hover: Option<usize>, focus: Option<usize>, pressed: Option<usize>) -> String {
     let mut body = String::new();
     for (i, (action, (x, bw))) in Action::ALL.into_iter().zip(button_spans(buttons)).enumerate() {
-        let (label, icon) = (action.label_art().0, action.icon());
+        let icon = action.icon();
         let primary = i == 0;
         let fill = match (primary, pressed == Some(i), hover == Some(i)) {
             (true, true, _) => PRIMARY_PRESSED,
@@ -247,6 +256,7 @@ fn bar_buttons(buttons: Buttons, hover: Option<usize>, focus: Option<usize>, pre
             body += &icon_svg(icon, x + (bw - BUTTON_ICON) / 2., icon_y, BUTTON_ICON, TEXT);
             continue;
         }
+        let label = outline(action.label_art().0);
         body += &icon_svg(icon, x + BUTTON_PAD_ICON, icon_y, BUTTON_ICON, TEXT);
         body += &format!(
             r#"<path transform="translate({} {})" fill="{TEXT}" d="{label}"/>"#,
@@ -301,6 +311,7 @@ pub fn format_hex([r, g, b]: [u8; 3]) -> String {
 #[cfg(windows)]
 pub fn activation_prompt(scale: f32) -> Sprite {
     let (path, advance) = ACTIVATE_CAPTURE;
+    let path = outline(path);
     let width = advance + 24.;
     let body = format!(r#"<path transform="translate(12 22)" fill="{TEXT}" d="{path}"/>"#);
     sprite(&panel(width, 34., 7., false, &body), width, 34., scale, 0.)
@@ -344,7 +355,7 @@ pub fn countdown(scale: f32, seconds: u8) -> Sprite {
 }
 
 /// Text here is a physical coordinate, a selection size, a hex color, or the countdown in seconds.
-fn number_paths(text: &str, origin: f32, baseline: f32, size: f32, color: &str, glyphs: &[&str]) -> String {
+fn number_paths(text: &str, origin: f32, baseline: f32, size: f32, color: &str, glyphs: &[std::ops::Range<usize>]) -> String {
     use std::fmt::Write;
     let mut body = String::new();
     for (position, ch) in text.chars().enumerate() {
@@ -359,7 +370,7 @@ fn number_paths(text: &str, origin: f32, baseline: f32, size: f32, color: &str, 
             _ => unreachable!("capture label character: {ch:?}"),
         };
         let x = origin + position as f32 * (0.6 * size);
-        write!(body, r#"<path transform="translate({x} {baseline})" fill="{color}" d="{}"/>"#, glyphs[index]).unwrap();
+        write!(body, r#"<path transform="translate({x} {baseline})" fill="{color}" d="{}"/>"#, outline(glyphs[index].clone())).unwrap();
     }
     body
 }

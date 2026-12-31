@@ -140,6 +140,10 @@ def capture_sources():
             for path in sources}
 
 
+def generated_uninstall_log(name, file):
+    return name == "Lightshot" and file["path"] == "unins000.dat"
+
+
 def validate_windows_series(tool, environment, name):
     runs = tool["runs"]
     require(len(runs) == WINDOWS_RUNS,
@@ -213,9 +217,11 @@ def measurements(tool, platform, name):
     require(files and len({f["path"] for f in files}) == len(files),
             "missing or duplicate installed file inventory")
     for file in files:
-        if platform == "windows" and name == "Lightshot" and file["path"] == "unins000.dat" and "run_hashes" in file:
-            require(len(file["run_hashes"]) == WINDOWS_RUNS, "missing uninstall log hash")
-            for digest in file["run_hashes"]:
+        if platform == "windows" and len(tool["runs"]) == WINDOWS_RUNS and generated_uninstall_log(name, file):
+            hashes = file.get("run_hashes")
+            require(isinstance(hashes, list) and len(hashes) == WINDOWS_RUNS,
+                    "expected one uninstall log hash per VM")
+            for digest in hashes:
                 sha256(digest, file["path"])
         else:
             sha256(file["sha256"], file["path"])
