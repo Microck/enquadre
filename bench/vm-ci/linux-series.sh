@@ -11,7 +11,14 @@ case "$package" in
 esac
 mkdir -p "$RUNNER_TEMP/debs/partial"
 cd "$RUNNER_TEMP"
-sudo apt-get -o Dir::Cache::archives="$PWD/debs" -y --download-only install "$package" "$@"
+if [[ $package == shutter ]]; then
+  curl -fsSL https://deb.debian.org/debian/pool/main/s/shutter/shutter_0.99.6-2_all.deb -o debs/shutter.deb
+  echo "938fa3db814a217669ade35b863ef84ad0830ed3ff2b5522e304f306e5c0f742  debs/shutter.deb" | sha256sum -c
+  set -- ./debs/shutter.deb "$@"
+else
+  set -- "$package" "$@"
+fi
+sudo apt-get -o Dir::Cache::archives="$PWD/debs" -y --download-only install "$@"
 cat debs/*.deb > download
 for deb in debs/*.deb; do dpkg-deb -x "$deb" installed; done
 sudo apt-get -y install ./debs/*.deb

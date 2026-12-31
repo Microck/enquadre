@@ -23,7 +23,7 @@ jobs:
       - name: Verify Neoverse N2 before installing
         run: |
           lscpu | grep -E '^Model name: +Neoverse-N2$'
-      - run: bash bench/vm-ci/setup-linux.sh && sudo apt-get install -y scrot
+      - run: bash bench/vm-ci/setup-linux.sh
       - if: matrix.tool == 'enquadre'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -47,81 +47,4 @@ jobs:
           path: |
             trial
             *.json
-          retention-days: 7
-  mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: [CleanShot]
-    runs-on: macos-26
-    timeout-minutes: 22
-    env:
-      TOOL: ${{ matrix.tool }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - run: bash bench/mac-latency/build.sh
-      - name: Install downloader
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q git+https://github.com/Microck/ravenbin-cli.git@c683a8456551c683298ecfc341146c0ff2357b89
-      - name: Verify the original benchmark package
-        env:
-          URL: ${{ secrets.BENCH_91_DMG }}
-          RAVENBIN_CHROMIUM_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: |
-          "$RUNNER_TEMP/venv/bin/ravenbin" download "$URL" --output tool.dmg >/dev/null 2>&1
-          echo "548bf424e9779aca821665b77b5e983841059a0c4e5db2462c054f92fab9d5f1  tool.dmg" | shasum -a 256 -c
-      - name: Check first-run requirements
-        run: |
-          mkdir mount
-          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" tool.dmg
-          app=$(basename mount/*.app)
-          ditto "mount/$app" "/Applications/$app"
-          hdiutil detach "$PWD/mount"
-          cd /Applications
-          codesign --verify --deep --strict "$app"
-          id=$(defaults read "$PWD/$app/Contents/Info" CFBundleIdentifier)
-          echo "$id"
-          exe=$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)
-          "$app/Contents/MacOS/$exe" >/tmp/app.log 2>&1 &
-          pid=$!
-          sleep 7
-
-          osascript <<OSA
-          tell application "System Events"
-            tell (first process whose unix id is $pid)
-              log (get name)
-              log (get name of buttons of front window)
-              click button "Agree" of front window
-            end tell
-          end tell
-          OSA
-          sleep 12
-          osascript <<OSA
-          tell application "System Events"
-            tell (first process whose unix id is $pid)
-              log (get count of windows)
-              repeat with w in windows
-                log (get name of buttons of w)
-              end repeat
-            end tell
-          end tell
-          OSA
-          defaults read "$id" | grep -Ei 'shortcut|hotkey|captureArea' | head -20 || true
-          kill "$pid"
-          wait "$pid" || true
-          defaults write "$id" LAVAtakeArea -data "$(printf '%s' '{"carbonModifiers":2560,"carbonKey":21}' | xxd -p | tr -d '\n')"
-          cd "$GITHUB_WORKSPACE"
-          python3 bench/vm-ci/unix.py --app "/Applications/$app" --harness bench/mac-latency/MacBench.app --output trial --keys alt+shift+4 --action thumbnail
-          python3 bench/vm-ci/receipts.py macos 'CleanShot X' 5.0.4 arm64 --package tool.dmg --installed "/Applications/$app" --output clean.json trial
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: clean-mac
-          path: |
-            trial/*.jsonl
-            trial/environment.json
-            clean.json
           retention-days: 7
