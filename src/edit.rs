@@ -533,6 +533,34 @@ impl Layout {
     }
 }
 
+/// Maps a bounding box from rendered output coordinates back to source-space `Kind::Redact`
+/// coordinates through `Layout::from_output` and `Orient::inv`, expanding by `pad` pixels and
+/// clipping to the visible crop. Returns `None` if the box lies outside the visible crop.
+pub fn map_detection_box(rect: Rect, orient: Orient, layout: Layout, pad: f32) -> Option<Rect> {
+    if rect.w <= 0. || rect.h <= 0. {
+        return None;
+    }
+    let pad = pad.max(0.);
+    let a = layout.from_output(pt(rect.x - pad, rect.y - pad));
+    let b = layout.from_output(pt(rect.right() + pad, rect.bottom() + pad));
+    let vis = layout.visible;
+    let ox0 = a.x.min(b.x).max(vis.x);
+    let oy0 = a.y.min(b.y).max(vis.y);
+    let ox1 = a.x.max(b.x).min(vis.right());
+    let oy1 = a.y.max(b.y).min(vis.bottom());
+    if ox1 <= ox0 || oy1 <= oy0 {
+        return None;
+    }
+    let s0 = orient.inv(pt(ox0, oy0));
+    let s1 = orient.inv(pt(ox1, oy1));
+    let raw = Rect::spanning(s0, s1);
+    let x0 = raw.x.floor();
+    let y0 = raw.y.floor();
+    let x1 = raw.right().ceil();
+    let y1 = raw.bottom().ceil();
+    (x1 > x0 && y1 > y0).then(|| Rect::spanning(pt(x0, y0), pt(x1, y1)))
+}
+
 fn swap_red_blue(pixels: &mut [u8]) {
     for pixel in pixels.chunks_exact_mut(4) {
         pixel.swap(0, 2);
@@ -554,6 +582,7 @@ pub struct Editor {
     index: usize,
     live: Option<Document>,
     saved: Document,
+    revision: u64,
 }
 
 impl Editor {
@@ -573,7 +602,13 @@ impl Editor {
             history: vec![document],
             index: 0,
             live: None,
+            revision: 0,
         }
+    }
+
+    /// Monotonically increasing edit generation bumped on every mutation, commit, cancel, undo, or redo.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The document as currently shown, including a gesture in progress.
@@ -592,6 +627,7 @@ impl Editor {
 
     /// Starts or continues a gesture and returns the document to change.
     pub fn edit(&mut self) -> &mut Document {
+        self.revision = self.revision.wrapping_add(1);
         self.live
             .get_or_insert_with(|| self.history[self.index].clone())
     }
@@ -604,11 +640,14 @@ impl Editor {
             self.history.truncate(self.index + 1);
             self.history.push(live);
             self.index += 1;
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
     pub fn cancel(&mut self) {
-        self.live = None;
+        if self.live.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -620,14 +659,22 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
-        self.live = None;
+        let had_live = self.live.take().is_some();
+        let prev = self.index;
         self.index = self.index.saturating_sub(1);
+        if had_live || self.index != prev {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub fn redo(&mut self) {
-        self.live = None;
+        let had_live = self.live.take().is_some();
+        let prev = self.index;
         if self.can_redo() {
             self.index += 1;
+        }
+        if had_live || self.index != prev {
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -823,15 +870,57 @@ impl Editor {
         }
     }
 
-    /// Composes the document into the output image used by the preview, Copy and Save.
-    pub fn render(&self, uncropped: bool) -> RgbaImage {
-        let framed = !uncropped && self.doc().frame.enabled;
+    /// Copies the source display frame into a writable RGBA image.
+    pub fn source_rgba(&self) -> RgbaImage {
         let size = self.source.size(0);
         let mut pixels = self.source.as_bytes(0).expect("screenshot frame").to_vec();
         swap_red_blue(&mut pixels);
-        let image = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
-            .expect("screenshot dimensions");
-        render::compose(image, self.doc(), self.orient(), self.layout(uncropped), framed)
+        RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
+            .expect("screenshot dimensions")
+    }
+
+    /// Unframed output layout used for OCR and PII detection coordinate mapping.
+    pub fn detection_layout(&self) -> Layout {
+        let mut layout = self.layout(false);
+        layout.padding = 0.;
+        layout
+    }
+
+    /// Composes the document into the output image used by the preview, Copy and Save.
+    pub fn render(&self, uncropped: bool) -> RgbaImage {
+        let framed = !uncropped && self.doc().frame.enabled;
+        render::compose(self.source_rgba(), self.doc(), self.orient(), self.layout(uncropped), framed)
+    }
+
+    /// Inserts a batch of source-space PII redaction rectangles as opaque `RedactStyle::Black`
+    /// shapes in a single undo step, returning how many boxes were added.
+    pub fn add_auto_redactions(&mut self, rects: &[Rect]) -> usize {
+        if rects.is_empty() {
+            return 0;
+        }
+        let shapes = &mut self.edit().shapes;
+        for &rect in rects {
+            shapes.push(Shape {
+                crop_with_source: false,
+                kind: Kind::Redact(rect, RedactStyle::Black, 0.5, false),
+                color: [0; 3],
+                size: 0.,
+            });
+        }
+        self.commit();
+        rects.len()
+    }
+
+    /// Clean, shape-free, unframed visible capture for PII detection so existing annotations and
+    /// decorative frame padding never obscure or distort detected text boxes.
+    pub fn render_for_detection(&self) -> (RgbaImage, Orient, Layout) {
+        let orient = self.orient();
+        let layout = self.detection_layout();
+        let mut clean_doc = self.doc().clone();
+        clean_doc.shapes.clear();
+        clean_doc.frame.enabled = false;
+        let rendered = render::compose(self.source_rgba(), &clean_doc, orient, layout, false);
+        (rendered, orient, layout)
     }
 
     pub fn display(&self, uncropped: bool) -> Arc<gpui::RenderImage> {
@@ -1313,5 +1402,146 @@ mod tests {
         let second = shape.rect().unwrap();
         assert!((first.w - 101.).abs() < 1e-3 && (first.h - 0.101).abs() < 1e-4, "{first:?}");
         assert!((second.w - 102.).abs() < 1e-3 && (second.h - 0.102).abs() < 1e-4, "{second:?}");
+    }
+
+    #[test]
+    fn detection_box_inverse_maps_under_rotate_flip_crop_frame_and_ocr_upscale() {
+        // Place a bright magenta marker patch in source space at (70..110, 40..60).
+        let mut src = RgbaImage::from_pixel(200, 140, image::Rgba([240, 240, 240, 255]));
+        for y in 40..60 {
+            for x in 70..110 {
+                src.put_pixel(x, y, image::Rgba([255, 0, 255, 255]));
+            }
+        }
+        for turns in 0..4u8 {
+            for flip in [false, true] {
+                for cropped in [false, true] {
+                    for framed in [false, true] {
+                        let mut editor = Editor::new(src.clone());
+                        if flip {
+                            let s = editor.orient().size();
+                            editor.edit().flip(s);
+                            editor.commit();
+                        }
+                        for _ in 0..turns {
+                            let s = editor.orient().size();
+                            editor.edit().rotate(s);
+                            editor.commit();
+                        }
+                        if cropped {
+                            let (ow, oh) = editor.orient().size();
+                            // Keep an inner crop that still contains the magenta patch.
+                            editor.set_crop(Rect { x: 10., y: 10., w: ow - 20., h: oh - 20. });
+                            editor.commit();
+                        }
+                        if framed {
+                            let doc = editor.edit();
+                            doc.frame.enabled = true;
+                            doc.frame.padding = 24.;
+                            editor.commit();
+                        }
+                        // Add a pre-existing annotation on top to prove render_for_detection ignores it.
+                        editor.edit().shapes.push(Shape {
+                            crop_with_source: false,
+                            kind: Kind::Rectangle(Rect { x: 65., y: 35., w: 50., h: 30. }, Some(0x00ff00)),
+                            color: [0, 255, 0],
+                            size: 2.,
+                        });
+                        editor.commit();
+
+                        let (det_img, orient, det_layout) = editor.render_for_detection();
+                        // Find exact magenta pixels in the clean detection render.
+                        let (mut min_x, mut min_y, mut max_x, mut max_y) = (u32::MAX, u32::MAX, 0u32, 0u32);
+                        for (x, y, p) in det_img.enumerate_pixels() {
+                            if p.0 == [255, 0, 255, 255] {
+                                min_x = min_x.min(x);
+                                min_y = min_y.min(y);
+                                max_x = max_x.max(x + 1);
+                                max_y = max_y.max(y + 1);
+                            }
+                        }
+                        assert!(min_x < max_x && min_y < max_y, "marker missing in detection render");
+
+                        // Simulate <1200 px 2x OCR upscale and inverse scale back to det_img space.
+                        let mut ocr = crate::ocr::OcrResult {
+                            width: det_img.width() * 2,
+                            height: det_img.height() * 2,
+                            lines: vec![crate::ocr::OcrLine {
+                                text: "SECRET".into(),
+                                bbox: crate::ocr::OcrBox {
+                                    x0: (min_x * 2) as f32,
+                                    y0: (min_y * 2) as f32,
+                                    x1: (max_x * 2) as f32,
+                                    y1: (max_y * 2) as f32,
+                                },
+                                confidence: Some(0.99),
+                                words: Vec::new(),
+                            }],
+                        };
+                        ocr.scale(det_img.width(), det_img.height());
+                        let b = ocr.lines[0].bbox;
+                        let mapped = map_detection_box(
+                            Rect { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 },
+                            orient,
+                            det_layout,
+                            0.,
+                        )
+                        .expect("box maps inside crop");
+                        assert_eq!((mapped.x, mapped.y, mapped.w, mapped.h), (70., 40., 40., 20.),
+                            "mismatch for turns={turns} flip={flip} cropped={cropped} framed={framed}");
+
+                        // Remove the green test rect, apply the mapped Black redaction, and verify zero magenta remains.
+                        editor.edit().shapes.clear();
+                        editor.edit().shapes.push(Shape {
+                            crop_with_source: false,
+                            kind: Kind::Redact(mapped, RedactStyle::Black, 0., false),
+                            color: [0; 3],
+                            size: 0.,
+                        });
+                        editor.commit();
+                        let final_img = editor.render(false);
+                        assert!(
+                            final_img.pixels().all(|p| p.0 != [255, 0, 255, 255]),
+                            "magenta leaked after Black redaction (turns={turns} flip={flip} cropped={cropped} framed={framed})"
+                        );
+                    }
+                }
+            }
+        }
+
+        // A box purely inside decorative frame padding is dropped.
+        let mut framed_editor = Editor::new(src);
+        framed_editor.edit().frame.enabled = true;
+        framed_editor.edit().frame.padding = 30.;
+        framed_editor.commit();
+        let outside = map_detection_box(
+            Rect { x: 2., y: 2., w: 15., h: 15. },
+            framed_editor.orient(),
+            framed_editor.layout(false),
+            0.,
+        );
+        assert!(outside.is_none());
+    }
+
+    #[test]
+    fn add_auto_redactions_commits_batch_as_one_undo_step() {
+        let mut editor = Editor::new(RgbaImage::new(200, 120));
+        assert_eq!(editor.add_auto_redactions(&[]), 0);
+        assert!(!editor.can_undo());
+
+        let batch = [
+            Rect { x: 10., y: 10., w: 50., h: 16. },
+            Rect { x: 10., y: 40., w: 80., h: 16. },
+            Rect { x: 110., y: 40., w: 40., h: 40. },
+        ];
+        assert_eq!(editor.add_auto_redactions(&batch), 3);
+        assert_eq!(editor.doc().shapes.len(), 3);
+        assert!(editor.doc().shapes.iter().all(|s| matches!(s.kind, Kind::Redact(_, RedactStyle::Black, _, false))));
+
+        // A single Ctrl+Z reverts the entire auto-redaction batch atomically.
+        editor.undo();
+        assert!(editor.doc().shapes.is_empty());
+        editor.redo();
+        assert_eq!(editor.doc().shapes.len(), 3);
     }
 }

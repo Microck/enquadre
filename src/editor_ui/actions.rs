@@ -1,7 +1,7 @@
 //! Editor action dispatch, keyboard shortcuts, export, and OCR execution.
 
 use super::*;
-use crate::settings::OcrEngine;
+use crate::settings::{OcrEngine, PiiMode};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -11,6 +11,9 @@ pub(super) enum Action {
     /// Recognize the text in the image (OCR) and copy it.
     CopyText,
     ReadText(OcrEngine),
+    /// Scan the capture for PII and redact detected regions.
+    AutoPii,
+    RunAutoPii(PiiMode),
     Undo,
     Redo,
     Copy,
@@ -136,65 +139,10 @@ impl EditorView {
                     }
                 }).detach();
             }
-            Action::CopyText => {
-                if self.ocr_status.is_some() { return; }
-                self.finish_text(window);
-                let Some(package) = crate::paddle::package() else {
-                    return self.apply(Action::ReadText(OcrEngine::System), window, cx);
-                };
-                if let Some(engine) = crate::settings::load().ocr_engine {
-                    return self.apply(Action::ReadText(engine), window, cx);
-                }
-                self.format_menu = false;
-                self.ocr_prompt = Some(OcrPrompt { choice: OcrEngine::System, installed: package.installed(), error: None });
-                self.focus.focus(window);
-            }
-            Action::ReadText(engine) => {
-                if self.ocr_status.is_some() { return; }
-                let prompt = self.ocr_prompt.take();
-                if prompt.is_some() {
-                    let _ = crate::settings::update(|s| s.ocr_engine = Some(engine));
-                }
-                let download = engine == OcrEngine::Paddle
-                    && crate::paddle::package().is_some_and(|package| !package.installed());
-                self.ocr_status = Some(if download { "Downloading PaddleOCR…" } else { "Reading text…" });
-                self.copy_request += 1;
-                let request = self.copy_request;
-                let image = self.model.render(false);
-                let copy_text = self.hooks.copy_text.clone();
-                cx.spawn_in(window, async move |this, cx| {
-                    let text = cx.background_executor().spawn(async move {
-                        match engine {
-                            OcrEngine::System => crate::ocr::recognize(&image),
-                            OcrEngine::Paddle => crate::paddle::package().ok_or("Unsupported device")?.recognize(&image, download),
-                        }
-                    }).await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.ocr_status = None;
-                        cx.notify();
-                        if this.copy_request != request { return; }
-                        let text = match text {
-                            Ok(text) => text,
-                            Err(error) => {
-                                if let Some(package) = crate::paddle::package() {
-                                    let fallback = match engine {
-                                        OcrEngine::System => OcrEngine::Paddle,
-                                        OcrEngine::Paddle => OcrEngine::System,
-                                    };
-                                    this.ocr_prompt = Some(OcrPrompt { choice: fallback, installed: package.installed(), error: Some(error) });
-                                    this.focus.focus(window);
-                                } else {
-                                    this.confirm("No text recognition", cx);
-                                }
-                                return;
-                            }
-                        };
-                        let label = if text.is_empty() { "No text found" }
-                            else if copy_text(text, cx) { "Copied text" } else { "Could not copy text" };
-                        this.confirm(label, cx);
-                    });
-                }).detach();
-            }
+            Action::CopyText => return self.open_copy_text(window, cx),
+            Action::ReadText(engine) => return self.read_text(engine, true, window, cx),
+            Action::AutoPii => return self.open_auto_pii(window, cx),
+            Action::RunAutoPii(mode) => return self.run_auto_pii(mode, window, cx),
             Action::FormatMenu => {
                 if !self.format_menu {
                     self.commit_composition(window);
@@ -294,6 +242,7 @@ impl EditorView {
                 return;
             }
             Action::SampleColor => {
+                self.pii.cancel_prewarm();
                 self.commit_composition(window);
                 self.picker = None;
                 self.hex_select_all = false;
@@ -409,7 +358,7 @@ impl EditorView {
         if self.typing.is_some()
             && !self.format_menu
             && !self.shortcuts
-            && self.ocr_prompt.is_none()
+            && self.prompt.is_none()
             && self.sampling_return.is_none()
             && !self.hex_focus.is_focused(window)
         {
@@ -481,14 +430,14 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if let Some(prompt) = &mut self.ocr_prompt {
-            let choice = prompt.choice;
+        if let Some(prompt) = &mut self.prompt {
             match key {
-                "escape" => self.ocr_prompt = None,
-                "enter" | "space" => self.apply(Action::ReadText(choice), window, cx),
-                "tab" | "up" | "down" => prompt.choice = match choice {
-                    OcrEngine::System => OcrEngine::Paddle, OcrEngine::Paddle => OcrEngine::System,
-                },
+                "escape" => self.prompt = None,
+                "enter" | "space" => {
+                    let action = prompt.confirm_action();
+                    self.apply(action, window, cx);
+                }
+                "tab" | "up" | "down" => prompt.toggle(),
                 _ => {}
             }
             cx.notify();
@@ -646,6 +595,7 @@ impl EditorView {
         let action = if ctrl {
             match key {
                 "c" if shift => Some(Action::CopyText),
+                "r" if shift => Some(Action::AutoPii),
                 "c" => Some(Action::Copy),
                 "v" => Some(Action::Paste),
                 "s" if shift => Some(Action::SaveAs),

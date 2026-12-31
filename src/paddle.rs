@@ -1,11 +1,12 @@
 //! Optional, CPU-only PP-OCRv6. Publish the verified engine and models together,
 //! so closing the editor or installing from two editors cannot expose a partial install.
+use crate::pack_io::{command, commit_staged_dir, download_verified, unpack_tar};
+#[cfg(windows)]
+use crate::pack_io::windows_system_dir;
 use image::RgbaImage;
-use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 pub struct Package {
@@ -58,68 +59,8 @@ const DET: usize = 9880512;
 const REC: usize = 21159378;
 const DICT: usize = 74947;
 
-fn command(path: impl AsRef<Path>) -> Command {
-    #[allow(unused_mut)]
-    let mut cmd = Command::new(path.as_ref());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    cmd
-}
-
-#[cfg(windows)]
-fn windows_system_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
-        .join("System32")
-}
-
-fn system_tool(name: &str) -> PathBuf {
-    #[cfg(windows)]
-    return windows_system_dir().join(format!("{name}.exe"));
-    #[cfg(target_os = "macos")]
-    return Path::new("/usr/bin").join(name);
-    #[cfg(target_os = "linux")]
-    PathBuf::from(name)
-}
-
 fn download(url: &str, path: &Path, bytes: usize, hash: &str) -> io::Result<()> {
-    let status = command(system_tool("curl"))
-        .args([
-            "-q",
-            "--fail",
-            "--location",
-            "--silent",
-            "--show-error",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-time",
-            "180",
-            "--max-filesize",
-            &bytes.to_string(),
-            "--output",
-        ])
-        .arg(path)
-        .arg(url)
-        .status()?;
-    if !status.success() {
-        return Err(io::Error::other(
-            "Download failed. Check your connection and retry.",
-        ));
-    }
-    let mut file = fs::File::open(path)?;
-    let mut digest = Sha256::new();
-    if io::copy(&mut file, &mut digest)? != bytes as u64
-        || format!("{:x}", digest.finalize()) != hash
-    {
-        return Err(io::Error::other(
-            "Downloaded file failed verification. Retry the download.",
-        ));
-    }
-    Ok(())
+    download_verified(url, path, Some(bytes), bytes, hash, None)
 }
 
 const VERSION: &str = "0.5.0";
@@ -131,6 +72,17 @@ impl Package {
 
     pub fn installed(&self) -> bool {
         self.folder().is_dir()
+    }
+
+    /// Path to the installed PP-OCRv6 model folder (`small/det.onnx`, `small/rec.onnx`,
+    /// `dict.txt`) when present, so `enquadre-pii` can extract character boxes without a
+    /// duplicate OCR download.
+    pub fn models_dir(&self) -> Option<PathBuf> {
+        let folder = self.folder();
+        (folder.join("small/det.onnx").is_file()
+            && folder.join("small/rec.onnx").is_file()
+            && folder.join("dict.txt").is_file())
+            .then_some(folder)
     }
 
     fn folder(&self) -> PathBuf {
@@ -183,16 +135,8 @@ impl Package {
                 self.archive_bytes,
                 self.digest,
             )?;
-            if !command(system_tool("tar"))
-                .arg("-xf")
-                .arg(&archive)
-                .arg("-C")
-                .arg(root)
-                .status()?
-                .success()
-                || !root.join(&executable).is_file()
-            {
-                return Err(io::Error::other("Could not unpack PaddleOCR."));
+            if !unpack_tar(&archive, root)? || !root.join(&executable).is_file() {
+                return Err(io::Error::other("Could not unpack PaddleOCR. Retry the download."));
             }
             fs::remove_file(archive)?;
             for (kind, size, hash) in [
@@ -222,11 +166,7 @@ impl Package {
                 DICT,
                 "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
             )?;
-            if let Err(error) = fs::rename(root, &folder) {
-                if !folder.is_dir() {
-                    return Err(error);
-                }
-            }
+            commit_staged_dir(stage, &folder, || folder.is_dir())?;
         }
         Ok(folder.join(executable))
     }

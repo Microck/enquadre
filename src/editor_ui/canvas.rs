@@ -241,6 +241,7 @@ impl EditorView {
             }
             return;
         }
+        self.pii.cancel_all();
         let tolerance = GRAB / self.view_scale(bounds);
         let p = self.to_work(bounds, event.position);
         match self.tool {

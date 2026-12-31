@@ -13,11 +13,12 @@
 mod actions;
 mod canvas;
 mod chrome;
+mod detection;
 mod panels;
 
 use crate::edit::{Background, Editor, Kind, Pt, Rect, RedactStyle, Shape, pt};
 use crate::render::{self, Format, PRESETS};
-use crate::settings::OcrEngine;
+use crate::settings::{OcrEngine, PiiMode};
 use crate::ui::{ACCENT, BG, DOT, TEXT, UI_FONT};
 use actions::Action;
 use canvas::rgb_to_hsv;
@@ -150,6 +151,7 @@ pub(super) enum Control {
     SaveAs,
     PickerCopy,
     PickerSample,
+    AutoPii,
 }
 
 impl Control {
@@ -185,7 +187,8 @@ impl Control {
     const SAVE_AS: usize = Self::REPOSITORY + 1;
     const PICKER_COPY: usize = Self::SAVE_AS + 1;
     const PICKER_SAMPLE: usize = Self::PICKER_COPY + 1;
-    pub(super) const COUNT: usize = Self::PICKER_SAMPLE + 1;
+    const AUTO_PII: usize = Self::PICKER_SAMPLE + 1;
+    pub(super) const COUNT: usize = Self::AUTO_PII + 1;
 
     pub(super) fn index(self) -> usize {
         let slot = match self {
@@ -233,6 +236,7 @@ impl Control {
             Self::SaveAs => Self::SAVE_AS,
             Self::PickerCopy => Self::PICKER_COPY,
             Self::PickerSample => Self::PICKER_SAMPLE,
+            Self::AutoPii => Self::AUTO_PII,
         };
         debug_assert!(slot < Self::COUNT);
         slot
@@ -341,10 +345,38 @@ pub struct Hooks {
     pub prefs: Option<String>,
 }
 
-struct OcrPrompt {
-    choice: OcrEngine,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChoiceKind {
+    Ocr(OcrEngine),
+    Pii(PiiMode),
+}
+
+struct ChoicePrompt {
+    kind: ChoiceKind,
     installed: bool,
     error: Option<String>,
+}
+
+impl ChoicePrompt {
+    fn toggle(&mut self) {
+        self.kind = match self.kind {
+            ChoiceKind::Ocr(OcrEngine::System) => ChoiceKind::Ocr(OcrEngine::Paddle),
+            ChoiceKind::Ocr(OcrEngine::Paddle) => ChoiceKind::Ocr(OcrEngine::System),
+            ChoiceKind::Pii(PiiMode::Basic) => ChoiceKind::Pii(PiiMode::Model),
+            ChoiceKind::Pii(PiiMode::Model) => ChoiceKind::Pii(PiiMode::Basic),
+        };
+    }
+
+    fn confirm_action(&self) -> Action {
+        match self.kind {
+            ChoiceKind::Ocr(engine) => Action::ReadText(engine),
+            ChoiceKind::Pii(mode) => Action::RunAutoPii(mode),
+        }
+    }
+
+    fn is_pii(&self) -> bool {
+        matches!(self.kind, ChoiceKind::Pii(_))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -652,8 +684,10 @@ pub struct EditorView {
     format_menu: bool,
     shortcuts: bool,
     discard_choice: Option<DiscardChoice>,
-    ocr_prompt: Option<OcrPrompt>,
+    prompt: Option<ChoicePrompt>,
     ocr_status: Option<&'static str>,
+    /// Per-editor OCR/PII cache, exclusive flight state, status notice, and cancel handle.
+    pii: crate::pii::PiiSession,
     /// Copy shows a short confirmation ("Copied", "Copied text", "Copied #RRGGBB") briefly; the
     /// counter ignores timers from earlier copies.
     copied: Option<(usize, SharedString)>,
@@ -680,6 +714,7 @@ impl EditorView {
         let close = hooks.close.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = this.update(cx, |this, _| {
+                this.pii.cancel_all();
                 if this.star.showing {
                     this.answer_star();
                 }
@@ -732,8 +767,9 @@ impl EditorView {
             format_menu: false,
             shortcuts: false,
             discard_choice: None,
-            ocr_prompt: None,
+            prompt: None,
             ocr_status: None,
+            pii: crate::pii::PiiSession::new(0),
             copied: None,
             copies: 0,
             copy_request: 0,
@@ -820,6 +856,7 @@ impl EditorView {
 
     /// Closes the editor window, answering the star reminder if it shows.
     fn close(&mut self, window: &mut Window) {
+        self.pii.cancel_all();
         if self.star.showing {
             self.answer_star();
         }
@@ -994,6 +1031,7 @@ impl EditorView {
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_pii();
         self.discard_frame(window);
         cx.notify();
     }
@@ -1199,6 +1237,12 @@ impl EditorView {
 
 }
 
+impl Drop for EditorView {
+    fn drop(&mut self) {
+        self.pii.cancel_all();
+    }
+}
+
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_timer = crate::debug::start_frame();
@@ -1250,7 +1294,7 @@ impl Render for EditorView {
 
         let ime_active = self.typing.is_some()
             && !self.shortcuts
-            && self.ocr_prompt.is_none()
+            && self.prompt.is_none()
             && !self.format_menu
             && self.sampling_return.is_none()
             && !self.hex_focus.is_focused(window);
@@ -1401,7 +1445,7 @@ impl Render for EditorView {
             })
             .child(div().absolute().right(px(12.)).bottom(px(12.)).child(self.zoom_pill(zoom, scale, cx)))
             .when(self.star.showing, |s| s.child(div().absolute().left(px(12.)).bottom(px(12.)).child(self.star_card(cx))))
-            .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, window, cx)))
+            .when_some(self.prompt.as_ref(), |s, prompt| s.child(self.choice_panel(prompt, window, cx)))
             .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)))
             .when_some(self.discard_choice, |s, choice| s.child(self.discard_panel(choice, cx)));
         #[cfg(target_os = "linux")]
@@ -1635,6 +1679,7 @@ mod tests {
             Control::SaveAs,
             Control::PickerCopy,
             Control::PickerSample,
+            Control::AutoPii,
         ];
         all.extend((0..TOOLS.len()).map(Control::Tool));
         all.extend((0..2).map(Control::Slider));

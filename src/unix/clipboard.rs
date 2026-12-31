@@ -19,7 +19,10 @@ fn image_data(image: &RgbaImage) -> arboard::ImageData<'_> {
 }
 
 /// Puts `clip` on the clipboard this process owns, remembering it for `hold_clipboard`.
-pub(super) fn set_clip(clip: Clip) -> Result<(), arboard::Error> {
+pub(super) fn set_clip(mut clip: Clip) -> Result<(), arboard::Error> {
+    if let Clip::Image(image) = &mut clip {
+        crate::render::scrub_transparent_rgb_in_place(image);
+    }
     let span = crate::debug::span("unix.clipboard_set");
     let mut state = state().lock().unwrap();
     let clipboard = state.clipboard.as_mut().ok_or(arboard::Error::ClipboardNotSupported)?;
@@ -46,7 +49,10 @@ pub(super) fn apply_clip(clip: Clip) -> bool {
 
 /// The owner's copy: sets it, then runs the after-capture command on an image (a link it prints
 /// replaces the image).
-pub(super) fn on_copy(clip: Clip, quick: bool) -> bool {
+pub(super) fn on_copy(mut clip: Clip, quick: bool) -> bool {
+    if let Clip::Image(image) = &mut clip {
+        crate::render::scrub_transparent_rgb_in_place(image);
+    }
     let image = match &clip {
         Clip::Image(image) => Some(image.clone()),
         Clip::Text(_) => None,

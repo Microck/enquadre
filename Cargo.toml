@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "pii"]
+default-members = ["."]
+
 [package]
 name = "enquadre"
 version = "0.1.23"
@@ -98,7 +102,7 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSColorSpace", 
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "CFData"] }
 objc2-core-graphics = { version = "0.3", features = ["CGColor", "CGColorSpace", "CGDataProvider", "CGImage", "CGWindow"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSRange", "NSString", "NSValue"] }
 objc2-vision = { version = "0.3", features = ["VNRequest", "VNRequestHandler", "VNRecognizeTextRequest", "VNObservation", "VNTypes", "objc2-core-foundation"] }
 tray-icon = "0.27"
 
@@ -116,6 +120,8 @@ strip = "symbols"
 [profile.dist]
 inherits = "release"
 panic = "abort"
+# Strip symbol tables from both Enquadre and optional workspace helpers like enquadre-pii.
+strip = "symbols"
 # Whole-program optimization removes unused codec code and duplicate embedded fonts.
 lto = "fat"
 # One codegen unit per crate shrinks the compressed downloads a little more.
@@ -126,6 +132,32 @@ opt-level = "z"
 # Layout and software rasterization run on every frame.
 [profile.dist.package.gpui]
 opt-level = 2
+
+# Optional enquadre-pii sidecar math/OCR crates need opt-level = 3 for SIMD GEMM/kernel
+# vectorization; none of these crates link into the core Enquadre binary.
+[profile.dist.package.enquadre-pii]
+opt-level = 3
+strip = "symbols"
+[profile.dist.package.rten]
+opt-level = 3
+[profile.dist.package.rten-base]
+opt-level = 3
+[profile.dist.package.rten-gemm]
+opt-level = 3
+[profile.dist.package.rten-parallel]
+opt-level = 3
+[profile.dist.package.rten-simd]
+opt-level = 3
+[profile.dist.package.rten-tensor]
+opt-level = 3
+[profile.dist.package.rten-vecmath]
+opt-level = 3
+[profile.dist.package.qppocr]
+opt-level = 3
+[profile.dist.package.qppocr-core]
+opt-level = 3
+[profile.dist.package.qppocr-kernels]
+opt-level = 3
 
 # Windows packaging has a tighter installed-size budget; qualify its speed separately.
 [profile.dist-windows]

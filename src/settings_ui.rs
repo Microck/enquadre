@@ -10,12 +10,12 @@ use crate::ui::{
     ACCENT, BG, CaptureShortcut, EDGE, FOCUS, HOVER, MONO_FONT, PRESSED, QUIET, RAISED, SUBTLE, TEXT, UI_FONT,
     icon_svg, switch,
 };
-use crate::settings::{self, OcrEngine, Quick, Settings, Trigger};
+use crate::settings::{self, OcrEngine, PiiMode, Quick, Settings, Trigger};
 use crate::shortcuts::{accelerator, hotkey_label, quick_accelerator, shortcut_conflict};
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardEntry, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
-    Window, div, px, rgb, rgba, size,
+    App, Bounds, ClipboardEntry, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Pixels,
+    SharedString, Window, div, point, px, rgb, rgba, size,
 };
 
 /// Two columns side by side: the shortcut and capture screen on the left, saving, after-capture
@@ -26,8 +26,8 @@ const GUTTER: f32 = 24.;
 const PAD: f32 = 14.;
 const WIDTH: f32 = 2. * COLUMN + GUTTER + 2. * PAD;
 // Fits both columns, including two Own quick-shortcut fields on the left and Capture sounds,
-// Notifications (or Dock icon on macOS), and the PaddleOCR status row on the right.
-const HEIGHT: f32 = 660.;
+// Notifications (or Dock icon on macOS), Text recognition, and Auto-redact on the right.
+const HEIGHT: f32 = 736.;
 
 enum UpdateStatus {
     Idle,
@@ -41,11 +41,63 @@ enum UpdateStatus {
     },
 }
 
-enum PaddleStatus {
+enum PackStatus {
     Idle,
     Downloading,
     Installed,
+    Removed,
     Error(String),
+}
+
+#[derive(Clone, Copy)]
+enum PackKind {
+    Paddle,
+    Pii,
+}
+
+/// Cached local install state for an optional downloadable pack so `Render::render` never stats
+/// the filesystem on paint frames.
+struct PackState {
+    kind: PackKind,
+    status: PackStatus,
+    installed: bool,
+    has_files: bool,
+    size_mb: f64,
+}
+
+impl PackState {
+    fn probe(kind: PackKind) -> Option<Self> {
+        let mut s = Self { kind, status: PackStatus::Idle, installed: false, has_files: false, size_mb: 0. };
+        s.refresh().then_some(s)
+    }
+
+    fn refresh(&mut self) -> bool {
+        match self.kind {
+            PackKind::Paddle => {
+                let Some(pkg) = crate::paddle::package() else { return false };
+                self.installed = pkg.installed();
+                self.has_files = false;
+                self.size_mb = pkg.download_size_mb();
+                true
+            }
+            PackKind::Pii => {
+                let Some(pkg) = crate::pii::package() else { return false };
+                self.installed = pkg.installed();
+                self.has_files = pkg.has_files();
+                self.size_mb = pkg.download_size_mb();
+                true
+            }
+        }
+    }
+}
+
+type PackAction = fn(&mut SettingsView, &mut Context<SettingsView>);
+
+struct PackRow {
+    text: SharedString,
+    color: u32,
+    action: Option<(&'static str, &'static str, PackAction)>,
+    remove: Option<(&'static str, PackAction)>,
 }
 
 fn system_ocr_label() -> &'static str {
@@ -76,7 +128,8 @@ struct SettingsView {
     flips: usize,
     install: crate::update::InstallMethod,
     update_status: UpdateStatus,
-    paddle_status: PaddleStatus,
+    paddle: Option<PackState>,
+    pii: Option<PackState>,
 }
 
 impl SettingsView {
@@ -412,11 +465,31 @@ impl SettingsView {
             .child(div().px(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(QUIET)).child(title))
     }
 
+    fn pack_mut(&mut self, kind: PackKind) -> Option<&mut PackState> {
+        match kind {
+            PackKind::Paddle => self.paddle.as_mut(),
+            PackKind::Pii => self.pii.as_mut(),
+        }
+    }
+
     fn select_ocr(&mut self, engine: OcrEngine, cx: &mut Context<Self>) {
-        if !matches!(self.paddle_status, PaddleStatus::Downloading) {
-            self.paddle_status = PaddleStatus::Idle;
+        if let Some(pack) = self.pack_mut(PackKind::Paddle)
+            && !matches!(pack.status, PackStatus::Downloading)
+        {
+            pack.status = PackStatus::Idle;
+            pack.refresh();
         }
         self.change(|s| s.ocr_engine = Some(engine), cx);
+    }
+
+    fn select_pii(&mut self, mode: PiiMode, cx: &mut Context<Self>) {
+        if let Some(pack) = self.pack_mut(PackKind::Pii)
+            && !matches!(pack.status, PackStatus::Downloading)
+        {
+            pack.status = PackStatus::Idle;
+            pack.refresh();
+        }
+        self.change(|s| s.pii_mode = Some(mode), cx);
     }
 
     fn run_background<T: Send + 'static>(
@@ -440,25 +513,94 @@ impl SettingsView {
         .detach();
     }
 
-    fn download_paddle(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.paddle_status, PaddleStatus::Downloading) {
+    fn download_pack(&mut self, kind: PackKind, cx: &mut Context<Self>) {
+        let Some(pack) = self.pack_mut(kind) else { return };
+        if matches!(pack.status, PackStatus::Downloading) {
             return;
         }
-        let Some(package) = crate::paddle::package() else {
-            return;
-        };
-        self.paddle_status = PaddleStatus::Downloading;
+        pack.status = PackStatus::Downloading;
         cx.notify();
         self.run_background(
-            move || package.install(),
-            |this, result| {
-                this.paddle_status = match result {
-                    Ok(()) => PaddleStatus::Installed,
-                    Err(error) => PaddleStatus::Error(error),
-                };
+            move || match kind {
+                PackKind::Paddle => crate::paddle::package().ok_or_else(|| "Unsupported device.".to_owned())?.install(),
+                PackKind::Pii => crate::pii::package().ok_or_else(|| "Unsupported device.".to_owned())?.install(None),
+            },
+            move |this, result| {
+                if let Some(pack) = this.pack_mut(kind) {
+                    pack.refresh();
+                    pack.status = match result {
+                        Ok(()) => PackStatus::Installed,
+                        Err(error) => PackStatus::Error(error),
+                    };
+                }
             },
             cx,
         );
+    }
+
+    fn download_paddle(&mut self, cx: &mut Context<Self>) {
+        self.download_pack(PackKind::Paddle, cx);
+    }
+
+    fn download_pii(&mut self, cx: &mut Context<Self>) {
+        self.download_pack(PackKind::Pii, cx);
+    }
+
+    fn remove_pii(&mut self, cx: &mut Context<Self>) {
+        let Some(pack) = self.pack_mut(PackKind::Pii) else { return };
+        if matches!(pack.status, PackStatus::Downloading) {
+            return;
+        }
+        let Some(package) = crate::pii::package() else { return };
+        let result = package.remove();
+        if let Some(pack) = self.pack_mut(PackKind::Pii) {
+            pack.refresh();
+            pack.status = match result {
+                Ok(()) => PackStatus::Removed,
+                Err(error) => PackStatus::Error(error),
+            };
+        }
+        cx.notify();
+    }
+
+    fn pack_section<T: Copy + PartialEq + 'static>(
+        &self,
+        title: &'static str,
+        current: T,
+        choices: [(&'static str, &'static str, T); 2],
+        on_select: fn(&mut Self, T, &mut Window, &mut Context<Self>),
+        row: Option<PackRow>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut block = div().flex().flex_col().gap(px(4.)).child(
+            Self::row(title).child(self.segments(current, choices, on_select, cx)),
+        );
+        if let Some(PackRow { text, color, action, remove }) = row {
+            block = block.child(
+                div()
+                    .flex().items_center().justify_between().gap(px(12.)).px(px(10.))
+                    .child(div().min_w_0().flex_1().text_size(px(12.)).text_color(rgb(color)).child(text))
+                    .when(action.is_some() || remove.is_some(), |r| {
+                        r.child(
+                            div().flex().items_center().gap(px(6.)).flex_none()
+                                .when_some(action, |a, (id, label, handler)| {
+                                    a.child(
+                                        Self::small_button(id).font_weight(FontWeight::MEDIUM).child(label)
+                                            .on_click(cx.listener(move |this, _, _, cx| handler(this, cx))),
+                                    )
+                                })
+                                .when_some(remove, |a, (id, handler)| {
+                                    a.child(
+                                        Self::small_button(id).font_weight(FontWeight::MEDIUM).text_color(rgb(SUBTLE))
+                                            .child("Remove")
+                                            .on_click(cx.listener(move |this, _, _, cx| handler(this, cx))),
+                                    )
+                                }),
+                        )
+                    }),
+            );
+        }
+        block
     }
 
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
@@ -868,59 +1010,57 @@ impl Render for SettingsView {
                     cx,
                 ))
             })
-            .when_some(crate::paddle::package(), |view, package| {
-                let installed = package.installed();
-                let mut ocr = div().flex().flex_col().gap(px(4.)).child(
-                    Self::row("Text recognition").child(self.segments(
-                        s.ocr_engine,
-                        [
-                            ("ocr-system", system_ocr_label(), Some(OcrEngine::System)),
-                            ("ocr-paddle", "PaddleOCR", Some(OcrEngine::Paddle)),
-                        ],
-                        |this, engine, _, cx| {
-                            if let Some(engine) = engine {
-                                this.select_ocr(engine, cx);
-                            }
-                        },
-                        cx,
-                    )),
-                );
-                if s.ocr_engine == Some(OcrEngine::Paddle) {
-                    let status: Option<(SharedString, u32, Option<&'static str>)> = match &self.paddle_status {
-                        PaddleStatus::Downloading => Some(("Downloading PaddleOCR...".into(), SUBTLE, None)),
-                        PaddleStatus::Installed => Some(("PaddleOCR is ready.".into(), SUBTLE, None)),
-                        PaddleStatus::Error(error) if !installed => {
-                            Some((error.clone().into(), 0xff8a8a, Some("Retry")))
-                        }
-                        _ if !installed => Some((
-                            format!("Downloads {:.1} MB on first use.", package.download_size_mb()).into(),
-                            QUIET,
-                            Some("Download"),
-                        )),
+            .when_some(self.paddle.as_ref(), |view, pack| {
+                let row = if s.ocr_engine == Some(OcrEngine::Paddle) {
+                    let dl = |label| Some(("download-paddle", label, Self::download_paddle as fn(&mut Self, &mut Context<Self>)));
+                    match &pack.status {
+                        PackStatus::Downloading => Some(PackRow { text: "Downloading PaddleOCR...".into(), color: SUBTLE, action: None, remove: None }),
+                        PackStatus::Installed => Some(PackRow { text: "PaddleOCR is ready.".into(), color: SUBTLE, action: None, remove: None }),
+                        PackStatus::Error(e) if !pack.installed => Some(PackRow { text: e.clone().into(), color: 0xff8a8a, action: dl("Retry"), remove: None }),
+                        _ if !pack.installed => Some(PackRow { text: format!("Downloads {:.1} MB on first use.", pack.size_mb).into(), color: QUIET, action: dl("Download"), remove: None }),
                         _ => None,
-                    };
-                    if let Some((text, color, action)) = status {
-                        ocr = ocr.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.))
-                                .px(px(10.))
-                                .child(div().min_w_0().flex_1().text_size(px(12.)).text_color(rgb(color)).child(text))
-                                .when_some(action, |row, label| {
-                                    row.child(
-                                        Self::small_button("download-paddle")
-                                            .flex_none()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(label)
-                                            .on_click(cx.listener(|this, _, _, cx| this.download_paddle(cx))),
-                                    )
-                                }),
-                        );
                     }
-                }
-                view.child(ocr)
+                } else {
+                    None
+                };
+                view.child(self.pack_section(
+                    "Text recognition",
+                    s.ocr_engine,
+                    [("ocr-system", system_ocr_label(), Some(OcrEngine::System)), ("ocr-paddle", "PaddleOCR", Some(OcrEngine::Paddle))],
+                    |this, engine, _, cx| { if let Some(engine) = engine { this.select_ocr(engine, cx); } },
+                    row,
+                    cx,
+                ))
+            })
+            .when_some(self.pii.as_ref(), |view, pack| {
+                let show = s.pii_mode == Some(PiiMode::Model)
+                    || pack.installed
+                    || pack.has_files
+                    || matches!(pack.status, PackStatus::Downloading | PackStatus::Removed | PackStatus::Error(_));
+                let row = if show {
+                    let dl = |label| Some(("download-pii", label, Self::download_pii as fn(&mut Self, &mut Context<Self>)));
+                    let rm = |on: bool| on.then_some(("remove-pii", Self::remove_pii as fn(&mut Self, &mut Context<Self>)));
+                    match &pack.status {
+                        PackStatus::Downloading => Some(PackRow { text: "Downloading PII model...".into(), color: SUBTLE, action: None, remove: None }),
+                        PackStatus::Error(e) if !pack.installed => Some(PackRow { text: e.clone().into(), color: 0xff8a8a, action: dl("Retry"), remove: rm(pack.has_files) }),
+                        PackStatus::Error(e) => Some(PackRow { text: e.clone().into(), color: 0xff8a8a, action: None, remove: rm(true) }),
+                        _ if pack.installed => Some(PackRow { text: format!("PII model ready ({:.1} MB).", pack.size_mb).into(), color: SUBTLE, action: None, remove: rm(true) }),
+                        _ if pack.has_files => Some(PackRow { text: "PII model files partially installed.".into(), color: SUBTLE, action: dl("Download"), remove: rm(true) }),
+                        PackStatus::Removed => Some(PackRow { text: "PII model removed.".into(), color: SUBTLE, action: dl("Download"), remove: None }),
+                        _ if s.pii_mode == Some(PiiMode::Model) => Some(PackRow { text: format!("Downloads {:.1} MB on first use.", pack.size_mb).into(), color: QUIET, action: dl("Download"), remove: None }),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                view.child(self.pack_section(
+                    "Auto-redact",
+                    s.pii_mode,
+                    [("pii-basic", "Basic", Some(PiiMode::Basic)), ("pii-model", "PII model", Some(PiiMode::Model))],
+                    |this, mode, _, cx| { if let Some(mode) = mode { this.select_pii(mode, cx); } },
+                    row,
+                    cx,
+                ))
             })
             .child(updates);
 
@@ -935,11 +1075,18 @@ impl Render for SettingsView {
             .font_family(UI_FONT)
             .text_size(px(14.))
             .text_color(rgb(TEXT))
-            .child(div().flex().gap(px(GUTTER)).child(column().child(shortcuts).child(capture)).child(right))
-            .child(div().flex_1())
+            .child(
+                div()
+                    .id("settings-body")
+                    .min_w_0()
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_scroll()
+                    .child(div().flex().gap(px(GUTTER)).child(column().child(shortcuts).child(capture)).child(right)),
+            )
             .child(
                 // The version, so bug reports can say which build they came from.
-                div().flex().items_center().justify_between().child(
+                div().flex_none().flex().items_center().justify_between().child(
                     div().text_size(px(12.)).text_color(rgb(SUBTLE)).child(concat!("Enquadre ", env!("CARGO_PKG_VERSION"))),
                 ).child(
                     Self::small_button("file")
@@ -1001,7 +1148,7 @@ pub fn run() {
             crate::unix::apply_mac_activation_policy(settings::load().dock_icon);
             crate::unix::observe_dock_icon_changes(crate::unix::sync_mac_child_dock_policy);
         }
-        let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
+        let bounds = settings_window_bounds(cx.primary_display().map(|d| d.bounds()));
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions { title: Some("Enquadre settings".into()), ..Default::default() }),
@@ -1039,12 +1186,64 @@ pub fn run() {
                     flips: 0,
                     install: crate::update::install_method(),
                     update_status: UpdateStatus::Idle,
-                    paddle_status: PaddleStatus::Idle,
+                    paddle: PackState::probe(PackKind::Paddle),
+                    pii: PackState::probe(PackKind::Pii),
                 }
             })
         });
         cx.activate(true);
     });
     wait_for_standalone_update();
+}
+
+/// Reserve vertical headroom for the OS titlebar and taskbar/dock so the Settings footer never
+/// extends behind the taskbar on compact (for example 1366x768) displays.
+const WORK_AREA_MARGIN: f32 = 96.;
+
+fn settings_window_bounds(display: Option<Bounds<Pixels>>) -> Bounds<Pixels> {
+    let Some(area) = display else {
+        return Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(WIDTH), px(HEIGHT)),
+        };
+    };
+    let disp_h = f32::from(area.size.height);
+    let max_h = (disp_h - WORK_AREA_MARGIN).max(disp_h.min(480.));
+    let h = HEIGHT.min(max_h);
+    let w = WIDTH.min(f32::from(area.size.width).max(320.));
+    let top_inset = f32::from(area.origin.y);
+    let usable_bottom = top_inset + (disp_h - WORK_AREA_MARGIN * 0.5).max(h);
+    let mut bounds = Bounds::centered_at(area.center(), size(px(w), px(h)));
+    let bottom = f32::from(bounds.origin.y) + h;
+    if bottom > usable_bottom {
+        bounds.origin.y = px((usable_bottom - h).max(top_inset));
+    }
+    bounds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_window_clamps_above_taskbar_on_768p_and_keeps_full_height_on_1080p() {
+        let small = settings_window_bounds(Some(Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1366.), px(768.)),
+        }));
+        assert!(f32::from(small.size.height) <= 672., "{small:?}");
+        assert!(f32::from(small.origin.y) >= 0., "{small:?}");
+        assert!(
+            f32::from(small.origin.y) + f32::from(small.size.height) <= 720.,
+            "footer would sit behind bottom taskbar: {small:?}"
+        );
+
+        let full = settings_window_bounds(Some(Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1920.), px(1080.)),
+        }));
+        assert_eq!(f32::from(full.size.height), HEIGHT);
+        assert_eq!(f32::from(full.size.width), WIDTH);
+    }
 }
 

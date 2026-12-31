@@ -2,7 +2,7 @@
 
 ## Scope
 
-Enquadre is a single-crate Rust desktop screenshot tool (`src/`) for Windows, macOS, and Linux, along with its packaging (`packaging/`), benchmark harnesses and run records (`bench/`), and Next.js + Fumadocs site (`website/`).
+Enquadre is a Rust desktop screenshot tool (`src/`) with an optional standalone PII helper crate (`pii/`) for Windows, macOS, and Linux, along with its packaging (`packaging/`), benchmark harnesses and run records (`bench/`), and Next.js + Fumadocs site (`website/`).
 
 Keep contributions aligned with the project scope: bug fixes, lower latency or footprint, and small quality-of-life refinements. Enquadre stays offline by default with no accounts, cloud sync, telemetry, or screen recording.
 

@@ -324,49 +324,145 @@ impl EditorView {
             )
     }
 
-    pub(super) fn ocr_panel(&self, prompt: &OcrPrompt, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let system = match std::env::consts::OS {
-            "windows" => "Use Windows text recognition",
-            "macos" => "Use macOS text recognition",
-            _ => "Use Tesseract",
+    pub(super) fn choice_panel(
+        &self,
+        prompt: &ChoicePrompt,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (menu_id, backdrop_id, heading, error_color, options) = match prompt.kind {
+            ChoiceKind::Ocr(choice) => {
+                let system = match std::env::consts::OS {
+                    "windows" => "Use Windows text recognition",
+                    "macos" => "Use macOS text recognition",
+                    _ => "Use Tesseract",
+                };
+                let paddle = crate::paddle::package().unwrap().label(prompt.installed);
+                (
+                    "ocr-menu",
+                    "ocr-backdrop",
+                    "Copy text from this capture",
+                    TEXT,
+                    [
+                        (
+                            "ocr-system",
+                            choice == OcrEngine::System,
+                            Action::ReadText(OcrEngine::System),
+                            system.to_owned(),
+                            "Copy text now without a download.",
+                        ),
+                        (
+                            "ocr-paddle",
+                            choice == OcrEngine::Paddle,
+                            Action::ReadText(OcrEngine::Paddle),
+                            paddle,
+                            "For more accurate text recognition across languages. Works offline after download.",
+                        ),
+                    ],
+                )
+            }
+            ChoiceKind::Pii(choice) => {
+                let model_label = crate::pii::package()
+                    .map(|package| package.label(prompt.installed))
+                    .unwrap_or_else(|| {
+                        if prompt.installed {
+                            "Use PII model".into()
+                        } else {
+                            "Download PII model".into()
+                        }
+                    });
+                (
+                    "pii-menu",
+                    "pii-backdrop",
+                    "Auto-redact PII in this capture",
+                    0xff8a8a,
+                    [
+                        (
+                            "pii-basic",
+                            choice == PiiMode::Basic,
+                            Action::RunAutoPii(PiiMode::Basic),
+                            "Use basic scan".to_owned(),
+                            "Redacts emails, phones, cards, keys, and tokens now without a download.",
+                        ),
+                        (
+                            "pii-model",
+                            choice == PiiMode::Model,
+                            Action::RunAutoPii(PiiMode::Model),
+                            model_label,
+                            "Also detects names, addresses, handles, QR codes, and barcodes. Works offline after download.",
+                        ),
+                    ],
+                )
+            }
         };
+
         let mut menu = panel()
-            .id("ocr-menu")
-            .flex_col().items_start().w(px(OCR_PANEL_WIDTH)).gap(px(6.)).p(px(12.))
+            .id(menu_id)
+            .flex_col()
+            .items_start()
+            .w(px(OCR_PANEL_WIDTH))
+            .gap(px(6.))
+            .p(px(12.))
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Copy text from this capture"));
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(heading));
         if let Some(error) = &prompt.error {
-            menu = menu.child(div().text_size(px(12.)).child(error.clone()));
+            menu = menu.child(div().text_size(px(12.)).text_color(rgb(error_color)).child(error.clone()));
         }
-        let paddle = crate::paddle::package().unwrap().label(prompt.installed);
-        for (id, engine, title, hint) in [
-            ("ocr-system", OcrEngine::System, system.to_owned(), "Copy text now without a download."),
-            ("ocr-paddle", OcrEngine::Paddle, paddle, "For more accurate text recognition across languages. Works offline after download."),
-        ] {
+        for (id, selected, action, title, hint) in options {
             menu = menu.child(
-                div().id(id).flex().flex_col().w_full().rounded(px(8.)).p(px(8.))
-                    .when(prompt.choice == engine, |s| s.bg(rgba(HOVER)))
-                    .cursor_pointer().hover(|s| s.bg(rgba(HOVER)))
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .rounded(px(8.))
+                    .p(px(8.))
+                    .when(selected, |s| s.bg(rgba(HOVER)))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(HOVER)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.apply(Action::ReadText(engine), window, cx);
+                        this.apply(action, window, cx);
                     }))
                     .child(title)
                     .child(div().text_size(px(12.)).text_color(rgb(SUBTLE)).child(hint)),
             );
         }
-        let menu = menu.child(div().text_size(px(12.)).text_color(rgb(SUBTLE)).child("Change this later in Settings."));
-        let left = ocr_panel_left(
-            f32::from(window.viewport_size().width),
-            self.ocr_button_inset.get(),
-            OCR_PANEL_WIDTH,
+        let menu = menu.child(
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(SUBTLE))
+                .child("Change this later in Settings."),
         );
-        div().id("ocr-backdrop").absolute().size_full().occlude()
+
+        let positioned = match prompt.kind {
+            ChoiceKind::Ocr(_) => {
+                let left = ocr_panel_left(
+                    f32::from(window.viewport_size().width),
+                    self.ocr_button_inset.get(),
+                    OCR_PANEL_WIDTH,
+                );
+                div().absolute().top(px(HEADER - 6.)).left(px(left)).child(menu)
+            }
+            ChoiceKind::Pii(_) => div()
+                .absolute()
+                .top(px(HEADER + 96.))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(menu),
+        };
+        div()
+            .id(backdrop_id)
+            .absolute()
+            .size_full()
+            .occlude()
             .on_click(cx.listener(|this, _, _, cx| {
-                this.ocr_prompt = None;
+                this.prompt = None;
                 cx.notify();
             }))
-            .child(div().absolute().top(px(HEADER - 6.)).left(px(left)).child(menu))
+            .child(positioned)
     }
 
     pub(super) fn discard_panel(&self, focused: DiscardChoice, cx: &Context<Self>) -> impl IntoElement {
@@ -400,7 +496,7 @@ impl EditorView {
                 ("Color picker", "I"),
             ]),
             ("Edit", &[
-                ("Undo / redo", "Ctrl+Z · Ctrl+Y"), ("Copy image", "Ctrl+C"), ("Copy text (OCR)", "Ctrl+Shift+C"), ("Save / Save as", "Ctrl+S · Ctrl+Shift+S"),
+                ("Undo / redo", "Ctrl+Z · Ctrl+Y"), ("Copy image", "Ctrl+C"), ("Copy text (OCR)", "Ctrl+Shift+C"), ("Auto-redact PII", "Ctrl+Shift+R"), ("Save / Save as", "Ctrl+S · Ctrl+Shift+S"),
                 ("Paste an image as a layer", "Ctrl+V"),
                 ("Delete selection", "Del"), ("Duplicate", "Ctrl+D"), ("Forward / backward", "Ctrl+] · Ctrl+["),
                 ("Nudge (Shift: 10 px)", "Arrows"), ("Rotate / flip / reset", "] · F · 0"),
