@@ -94,8 +94,19 @@ def main():
     }}
     commands = {"display": ["system_profiler", "SPDisplaysDataType", "-json"]} if mac else {
         "display": ["xrandr"], "renderer": ["glxinfo", "-B"]}
+    environment["host"] = {
+        "image": os.environ["ImageOS"], "version": os.environ["ImageVersion"],
+        "processors": os.cpu_count(),
+        "cpu": (subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+                if mac else next(line.split(":", 1)[1].strip() for line in
+                    subprocess.check_output(["lscpu"], text=True).splitlines() if line.startswith("Model name:"))),
+    }
     for name, command in commands.items():
         environment[name] = subprocess.check_output(command, text=True, timeout=30)
+    if not mac:
+        # llvmpipe reports free system memory as GPU memory. Keep the driver and device identity.
+        environment["renderer"] = [line for line in environment["renderer"].splitlines()
+                                   if line.startswith(("OpenGL ", "direct rendering:", "    Device:"))]
     (output / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
 
     def measure(name, mode, count, *options):
