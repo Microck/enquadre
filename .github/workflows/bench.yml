@@ -416,7 +416,10 @@ jobs:
         with:
           name: bench-macos-arm64
           path: pkg
-      - run: bash bench/vm-ci/run-unix.sh "macos"
+      # A fresh macos-26 session can leave the Dock's login wallpaper above the test pattern.
+      - name: Clear the hosted Mac's login wallpaper
+        run: killall -u "$USER" Dock
+      - run: bash bench/vm-ci/run-unix.sh macos
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
