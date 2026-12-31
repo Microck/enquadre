@@ -17,9 +17,9 @@ Competitor numbers are only comparable with enquadre's when both came from the s
 
 Otherwise reuse its stored results and re-measure only enquadre. Note in the run's `run-record.md` which harness version and machine each reused number came from.
 
-Machines: Windows x64 is `blacksmith-4vcpu-windows-2025` (dispatched via `micr-dev/enquadre-blacksmith-probe`, running enquadre only against `bench/vm-ci/blacksmith-x64-baseline.json.gz`); macOS and Linux run serially in OSMates VMs on `macbook-lan` (`osmates-bench`).
+Windows x64 runs on standard GitHub-hosted `windows-2025` VMs. Follow [Windows capture timing](docs/performance/windows-capture.md) to collect the three independent runs for each tool and refresh `bench/vm-ci/windows-x64-baseline.json.gz`. Only retry a CPU allocation rejected before measurement. Retain all measured results, including losses.
 
-Windows Blacksmith quota (`blacksmith-4vcpu-windows-2025` counts 4x against the `micr-dev` monthly pool): use `.github/workflows/latency-probe.yml` in `micr-dev/enquadre-blacksmith-probe` (`mode=capture`, `editor`, or `both`) for debugging and iterating on candidate fixes — it skips the 4-minute idle RAM soak (~2–4 min instead of ~9.2 min) while keeping the same display pin, `Start-Sleep 20` settle, and observers. Never count `latency-probe.yml` as release qualification; keep `qualify-ci.yml` untouched and run it only for final release qualification once candidate fixes pass `latency-probe.yml`. In `.github/workflows/bench.yml`, heavy benchmarks are skipped on draft PRs, and `bench-windows-x64` only dispatches Blacksmith after the local macOS/Linux `gate` passes (or when manually dispatched via `workflow_dispatch` with `platforms=windows`), so debugging a Linux/macOS issue does not burn Blacksmith quota until Unix passes.
+macOS and Linux run serially in OSMates VMs on `macbook-lan` (`osmates-bench`). Heavy benchmarks skip draft PRs. Windows follows the Unix gate unless you dispatch `bench.yml` with `platforms=windows`.
 
 ## Releases and Windows code signing
 

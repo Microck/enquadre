@@ -11,7 +11,7 @@ import { BenchmarkTables } from '@/components/site/BenchmarksClient';
 
 <BenchmarkTables />
 
-These tables use the same qualified release results as the benchmark page. Windows runs on an AMD EPYC 4565P with four logical processors, Windows Server 2025 and a 1920 × 1080 display. macOS runs in a Darwin 27.2 Arm64 VM. Linux runs in a Debian 13 Arm64 X11 VM at 1920 × 1080.
+These tables use the same qualified release results as the benchmark page. Windows uses four logical processors, Windows Server 2025 and a 1920 × 1080 display. The release results identify the CPU for each comparison. macOS runs in a Darwin 27.2 Arm64 VM. Linux runs in a Debian 13 Arm64 X11 VM at 1920 × 1080.
 
 For standalone editors, timing starts on mouse release and ends when the captured image and editor controls appear. Warm time is the median of ten trials after the first. Private memory is sampled three seconds after opening and closing. Overlay editors have no separate editor-open time.
 
@@ -41,7 +41,7 @@ The macOS observer uses ScreenCaptureKit and the Linux observer reads the X serv
 - **ShareX** opens a welcome window on its first start. The script closes it before the idle period, as a new user would.
 - **ksnip, Snipaste, PicPick and Snagit** lose memory steadily while they sit idle, as Windows trims them. Their idle numbers depend on timing more than the others'.
 - **XerahS** needs "Start minimized to tray" turned on, or closing its window quits it.
-- **Snagit** 13.1.2 uses the [signed TechSmith installer](https://download.techsmith.com/snagit/enu/1312/snagit.exe) for its download size.
+- [Historical Snagit 13.1.2 results](https://github.com/Microck/enquadre/blob/main/docs/performance/windows-capture.md#historical-snagit-results) used a different CPU and timer from the GitHub-hosted runs.
 - **Snow Shot**'s memory includes the text recognition helper it starts at launch.
 - **Snipaste** and **PixPin** ask whether to stop the capture when you press Esc. The script answers yes.
 

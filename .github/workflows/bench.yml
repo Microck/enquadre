@@ -111,7 +111,7 @@ jobs:
         if: always() && steps.cpu.outputs.mismatch != 'true'
         with:
           name: baseline-${{ matrix.tool }}
-          path: |
+          path: &measurement-files |
             ${{ runner.temp }}/benchmark/receipt.json
             ${{ runner.temp }}/benchmark/evidence/*.jsonl
             ${{ runner.temp }}/benchmark/evidence/*-stderr.txt
@@ -143,6 +143,12 @@ jobs:
         env:
           VERSION: ${{ inputs.candidate_version }}
         run: ./bench/vm-ci/windows/run.ps1 -Tool enquadre
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure() && steps.cpu.outputs.mismatch != 'true'
+        with:
+          name: windows-diagnostics
+          path: *measurement-files
+          retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: bench-receipt-windows-x64
@@ -471,8 +477,12 @@ jobs:
                 if gh api "$endpoint" --silent; then break; fi
                 sleep 2
               done
-              while [[ $(gh api "$endpoint" --jq .status) != completed ]]; do sleep 15; done
-              if [[ $(gh api "$endpoint" --jq .conclusion) == success ]]; then
+              while true; do
+                run=$(gh api "$endpoint")
+                [[ $(jq -r .status <<< "$run") == completed ]] && break
+                sleep 15
+              done
+              if [[ $(jq -r .conclusion <<< "$run") == success ]]; then
                 gh run download "$run_id" -n bench-receipt-windows-x64 -D "receipts-x64/$run_id"
                 break
               fi

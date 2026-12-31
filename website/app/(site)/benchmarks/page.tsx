@@ -4,9 +4,9 @@ import { RelatedLinks } from '@/components/site/SitePrimitives';
 import { REPO_URL, BENCHMARK_SOURCE } from '@/lib/site/data';
 
 export const metadata: Metadata = {
-  title: { absolute: 'Benchmarks: enquadre vs. 12 screenshot tools' },
+  title: { absolute: 'Benchmarks: enquadre and other screenshot tools' },
   description:
-    'Shortcut-to-capture latency, idle memory, editor memory, and download size for enquadre and 12 other screenshot tools under matching conditions.',
+    'Shortcut-to-capture latency, idle memory, editor memory, and download size for enquadre and other screenshot tools under matching conditions.',
 };
 
 export default function BenchmarksPage() {

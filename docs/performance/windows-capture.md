@@ -42,7 +42,7 @@ the self-test. A solid cover must also fail to produce a capture time.
 ## How to compare tools
 
 Use the same observer binary and pinned machine configuration for all
-13 tools. Each tool runs alone on three separate Blacksmith VMs. Each run
+12 tools. Each tool runs alone on three separate GitHub-hosted VMs. Each run
 starts the resident tool, waits three minutes, samples memory every five
 seconds for one minute, then records 21 presses. Keep every measurement.
 Report the median of the three first presses and the median of the three
@@ -50,7 +50,7 @@ run medians for presses 2 through 21. Show the run range alongside the
 median. A missing, repeated or incomparable run invalidates the comparison.
 Never retry a completed measurement to get a better time.
 
-The release JSON includes every press in order, the Blacksmith run ID,
+The release JSON includes every press in order, the GitHub Actions run ID,
 the first press and the repeat median for each VM. Memory and editor
 metrics use the median of all eligible samples. Package sizes come from
 the same installer and file inventory across the three runs.
@@ -70,37 +70,42 @@ Routine CI runs only enquadre. Refresh all competitors once after a change
 to the observer, machine or OS. When one tool changes version, replace just
 that tool's three receipts. Keep the existing receipts for the other tools.
 
-1. Build the Windows observer from `bench/latency` with its lockfile. In
-   the Blacksmith runner checkout, update `harness/bin/capture-latency.exe`
-   and `observer-build.json` together. Verify the self-test, a delayed
-   screenshot, a blank cover and the short `latency-probe.yml` workflow
-   before qualification. Diagnostic runs never count toward a score.
-2. On the pinned runner, collect three independent `competitors.yml` runs
-   of the 11 pinned packages and three `snagit-voxl.yml` runs of the
-   licensed Snagit installation. Each matrix job has its own VM. Keep
-   every complete run. Match the CPU, OS image, display and observer
-   hashes across the set. Save the original receipts before they expire.
-3. Use a fresh directory with one subdirectory per tool, using the exact
-   names from `roster.json` plus `Snagit`. For each run, save the
-   artifact's `receipt.json` under `<tool>/<run ID>/`. For example,
-   from the enquadre root, with `RUNNER` pointing to the runner checkout
-   and `RECEIPTS` to the receipt directory, download one ShareX run with
+Use standard `windows-2025` runners with four logical processors on an
+AMD EPYC 7763. The Hyper-V display reports 1920 × 1080 at 64 Hz. The
+workflow builds the observer from the locked Rust project and the editor
+fixture from source. All machines must match the CPU, image, memory,
+display, driver and observer hashes.
+
+1. Dispatch `bench.yml` with a JSON array of IDs from
+   [roster.json](../../bench/vm-ci/windows/roster.json). For example,
+   `gh workflow run bench.yml -f 'competitors=["sharex22","ksnip"]'`.
+   Each tool gets a fresh VM. If GitHub allocates a different CPU, the
+   job stops before measurement. Request only the missing tools until
+   each has three valid runs. Investigate any other failure first.
+2. Save each artifact's `receipt.json` in a fresh directory under
+   `<tool name>/<run ID>/`. Use the exact name from the roster.
 
    ```sh
-   gh run download "$RUN_ID" -R micr-dev/enquadre-blacksmith-probe \
-     -n baseline-sharex22 -D "$RECEIPTS/ShareX/$RUN_ID"
+   gh run download "$RUN_ID" -n baseline-sharex22 -D "$RECEIPTS/ShareX/$RUN_ID"
    ```
 
-4. Build and check the replacement before changing the stored file.
+3. Assemble the 33 receipts outside the input directory. Check the
+   resulting baseline before replacing the one in the repository.
 
    ```sh
-   python3 bench/vm-ci/windows-series.py --runner "$RUNNER" \
-     --baseline "$RECEIPTS" --output "$RECEIPTS/windows.json.gz"
-   python3 bench/vm-ci/windows-series.py --check-baseline "$RECEIPTS/windows.json.gz"
-   cp "$RECEIPTS/windows.json.gz" bench/vm-ci/blacksmith-x64-baseline.json.gz
+   python3 bench/vm-ci/windows-series.py --runner bench/vm-ci/windows \
+     --baseline "$RECEIPTS" --output windows.json.gz
+   python3 bench/vm-ci/windows-series.py --check-baseline windows.json.gz
+   cp windows.json.gz bench/vm-ci/windows-x64-baseline.json.gz
    ```
 
-The builder checks the runner's binary and source hashes, pinned package
-identities and all 36 receipts. The gate checks the saved source hashes
-against the checkout before spending a Windows runner minute. Never mix
-the old pause-based results with marker readings.
+## Historical Snagit results
+
+[Version 0.1.21](https://github.com/Microck/enquadre/releases/download/v0.1.21/benchmark-results.json)
+includes Snagit 13.1.2 on Blacksmith's AMD EPYC 4565P. Its first press
+took 121.2 ms and repeat presses took 104.5 ms with the old timer. Both
+times are unverified. Idle memory was 120.7 MiB, editor open time was
+175.5 ms, and memory with the editor open and after closing it was
+213.3 and 213.2 MiB. The download was 106,232,264 bytes and the installed
+files totaled 182,387,955 bytes. These figures remain historical because
+the machine and timer changed. They do not set thresholds for GitHub VMs.

@@ -14,6 +14,7 @@ from gate import (
     PLATFORMS,
     ROSTER,
     WINDOWS_RUNS,
+    baseline_measurements,
     capture_sources,
     environments_match,
     evaluate,
@@ -126,13 +127,8 @@ class PublicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             runner = root / "runner"
-            binary = runner / "harness/bin/capture-latency.exe"
-            binary.parent.mkdir(parents=True)
-            binary.write_bytes(b"fixture observer")
-            observer = hashlib.sha256(binary.read_bytes()).hexdigest()
-            (runner / "observer-build.json").write_text(json.dumps({
-                "binary_sha256": observer, "source_sha256": capture_sources(),
-            }))
+            runner.mkdir()
+            observer = hashlib.sha256(b"fixture observer").hexdigest()
             rivals = root / "competitors"
             receipts = root / "candidate"
             roster = {}
@@ -563,9 +559,7 @@ class GateTests(unittest.TestCase):
         self.assertTrue(ref["qualified"])
         self.assertEqual(ref["environment"]["vm"]["runner_label"], "windows-2025")
         self.assertEqual(set(ref["competitors"]), set(ROSTER["windows"]))
-        for name, entry in ref["competitors"].items():
-            derived = measurements(entry, "windows", name)
-            self.assertTrue(derived)
+        baseline_measurements("windows", ref)
 
 
 if __name__ == "__main__":

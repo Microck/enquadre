@@ -16,6 +16,7 @@ from gate import (
     validate_windows_series,
 )
 
+SOURCES = capture_sources()
 
 
 def combine(folder, name, filename):
@@ -26,7 +27,7 @@ def combine(folder, name, filename):
         receipt = load_json(path)
         environment = receipt["environment"]
         tool = receipt["tool"]
-        require(tool.pop("capture_sources") == capture_sources(), f"{path}: wrong observer source")
+        require(tool.pop("capture_sources") == SOURCES, f"{path}: wrong observer source")
         require(path.parent.name == environment["vm"]["runner"]["GITHUB_RUN_ID"],
                 f"{path}: wrong GitHub job")
         require(receipt["run_environments"] == [environment] and len(tool["runs"]) == 1,
@@ -57,7 +58,7 @@ def baseline(folder, runner):
     require(len({tool["executable_sha256"] for tool in tools.values()}) == len(tools),
             "The same executable appears under multiple competitor names")
     environment = next(iter(receipts.values()))["environment"]
-    reference = {"environment": environment, "capture_sources": capture_sources(),
+    reference = {"environment": environment, "capture_sources": SOURCES,
                  "qualified": True, "competitors": tools}
     baseline_measurements("windows", reference)
     return {"schema": 1, "platforms": {"windows": reference}}

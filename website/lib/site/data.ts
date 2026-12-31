@@ -64,7 +64,7 @@ function measuredRows<T extends { tool: string; logo: string }>(rows: T[], platf
   return rows.map((row) => {
     const isEnquadre = row.tool === 'enquadre';
     const metrics = isEnquadre ? results.metrics : competitors[row.tool];
-    const version = isEnquadre ? VERSION : versions[row.tool];
+    const version = isEnquadre ? BENCHMARK_SOURCE.version : versions[row.tool];
     if (!metrics || !version) throw new Error(`Missing qualified result for ${platform}/${row.tool}`);
     return {
       ...row, tool: row.tool === 'ShareX 21' ? 'ShareX' : row.tool, isEnquadre, version,
@@ -259,7 +259,7 @@ export const WINDOWS_BENCH: WindowsBenchRow[] = measuredRows([
   { tool: 'enquadre', logo: '/enquadre-icon.png', featured: true },
   { tool: 'Snipaste', logo: '/logos/snipaste.png', featured: true },
   { tool: 'Snow Shot', logo: '/logos/snowshot.png' },
-  { tool: 'Snagit', logo: '/logos/snagit.svg' },
+  ...('Snagit' in windows.competitors ? [{ tool: 'Snagit', logo: '/logos/snagit.svg' }] : []),
   { tool: 'Flameshot', logo: '/logos/flameshot.svg', featured: true },
   { tool: 'PixPin', logo: '/logos/pixpin.png' },
   { tool: 'Lightshot', logo: '/logos/lightshot.png', featured: true },

@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Play, RotateCcw } from 'lucide-react';
 import {
   LINUX_BENCH,
   MAC_BENCH,
+  BENCHMARK_SOURCE,
   WINDOWS_BENCH,
   VERIFIED_WINDOWS_TIMING,
   WINDOWS_TIMING_NOTE,
@@ -260,7 +261,7 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
       <p className="docs-caption">
         {platform === 'windows'
           ? VERIFIED_WINDOWS_TIMING
-            ? 'Windows Server 2025 · AMD EPYC 4565P x64 · Median across three VMs'
+            ? `Windows Server 2025 · ${BENCHMARK_SOURCE.platforms.windows.environment.cpu.Name.trim()} · Median across three VMs`
             : WINDOWS_TIMING_NOTE
           : platform === 'macos'
             ? 'macOS Arm64 · Apple Silicon VM'
@@ -483,7 +484,7 @@ export function BenchmarkTables() {
           aria-selected={platform === 'windows'}
           onClick={() => selectPlatform('windows')}
         >
-          Windows (13 tools)
+          Windows ({WINDOWS_BENCH.length} tools)
         </button>
         <button
           type="button"
@@ -507,7 +508,12 @@ export function BenchmarkTables() {
       {platform === 'windows' ? (
         <div role="tabpanel" aria-label="Windows benchmark results">
           <h3>Capture screen and idle footprint</h3>
-          <p className="docs-caption">{WINDOWS_TIMING_NOTE}</p>
+          <p className="docs-caption">
+            {WINDOWS_TIMING_NOTE}
+            {VERIFIED_WINDOWS_TIMING && (
+              <> <a href="https://github.com/Microck/enquadre/blob/main/docs/performance/windows-capture.md#historical-snagit-results">Historical Snagit results</a> used a different machine and timer.</>
+            )}
+          </p>
           <div className="table-scroll">
             <table className="docs-reference-table">
               <thead>

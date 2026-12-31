@@ -16,7 +16,7 @@ The gate rejects mismatched environments, incomplete trials and any tie or loss 
 
 ## Required configuration
 
-`Microck/enquadre` needs `BLACKSMITH_DISPATCH_TOKEN` to dispatch and read the private Windows qualification in `micr-dev/enquadre-blacksmith-probe`. Use a fine-grained token restricted to that repository with Actions read/write and Contents read. Store it as a repository Actions secret, never in source.
+The Windows controller uses the repository's built-in Actions token to dispatch the three measurement jobs and read their artifacts. Each VM gets read access to the build artifact and source. The controller checks the source hashes and combines all three receipts before it scores the candidate.
 
 Before tagging, let the complete qualification finish for the exact release tree. Windows qualification must pass its baseline CPU preflight and the actual gate. An allocated CPU mismatch is not a performance result; missing identity, network errors and measured failures are not reasons to retry for luck.
 
