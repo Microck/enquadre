@@ -176,7 +176,7 @@ static int editor_cmd(int argc, char **argv) {
     XSetErrorHandler(transient_window_error);
     Window root = DefaultRootWindow(d);
     W = DisplayWidth(d, DefaultScreen(d)); H = DisplayHeight(d, DefaultScreen(d));
-    XSetWindowAttributes attrs = {.background_pixel=0x808080};
+    XSetWindowAttributes attrs = {.background_pixel=0x32ba75};
     Window pattern = XCreateWindow(d, root, 0, 0, W, H, 0, CopyFromParent, InputOutput,
         CopyFromParent, CWBackPixel, &attrs);
     Atom fullscreen = XInternAtom(d, "_NET_WM_STATE_FULLSCREEN", False);
@@ -281,6 +281,35 @@ static int editor_cmd(int argc, char **argv) {
         Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL), &shown);
         if (!editor) fail("no editor window");
         if (overlay) shown = now_ms();
+        // Diagnostic only. Read a vertical strip of the desktop through the client centre.
+        double last_absent = 0;
+        for (int probe=0; probe<500; probe++) {
+            XWindowAttributes attr;
+            Window child;
+            int x, y;
+            if (!XGetWindowAttributes(d, editor, &attr) ||
+                !XTranslateCoordinates(d, editor, root, attr.width/2, 0, &x, &y, &child)) fail("editor gone");
+            int top = y > 0 ? y : 0;
+            int end = y+attr.height < H ? y+attr.height : H;
+            if (x<0 || x>=W || end<=top) fail("editor offscreen");
+            XImage *image = XGetImage(d, root, x, top, 1, end-top, AllPlanes, ZPixmap);
+            if (!image) fail("no pixels");
+            int longest=0, run=0;
+            for (int row=0; row<end-top; ++row) {
+                unsigned long rgb = XGetPixel(image, 0, row) & 0xffffff;
+                run = rgb == 0x32ba75 ? run+1 : 0;
+                if (run>longest) longest=run;
+            }
+            XDestroyImage(image);
+            double elapsed = now_ms()-asked;
+            if ((longest >= 60 && longest < attr.height-40) || probe==499) {
+                fprintf(stderr,"visible window %.3f last_absent %.3f strip %.3f rows %d size %dx%d\n",
+                    shown-asked,last_absent,elapsed,longest,attr.width,attr.height);
+                break;
+            }
+            last_absent=elapsed;
+            sleep_ms(1);
+        }
         double displayed = shown;
         const char *method = overlay ? "overlay" : "window";
         if (!overlay && present) {
