@@ -19,7 +19,7 @@ Otherwise reuse its stored results and re-measure only enquadre. Note in the run
 
 Windows x64 runs on standard GitHub-hosted `windows-2025` VMs. Follow [Windows capture timing](docs/performance/windows-capture.md) to collect the three independent runs for each tool and refresh `bench/vm-ci/windows-x64-baseline.json.gz`. Only retry a CPU allocation rejected before measurement. Retain all measured results, including losses.
 
-macOS and Linux run serially in OSMates VMs on `macbook-lan` (`osmates-bench`). Heavy benchmarks skip draft PRs. Windows follows the Unix gate unless you dispatch `bench.yml` with `platforms=windows`.
+macOS and Linux run on separate GitHub-hosted ARM64 runners (`macos-26` and `ubuntu-24.04-arm`). Qualify competitors on the same runner image, CPU, display and observer as Enquadre. Heavy benchmarks skip draft PRs. Windows follows the Unix gate unless you dispatch `bench.yml` with `platforms=windows`.
 
 ## Releases and Windows code signing
 

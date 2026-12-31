@@ -55,7 +55,7 @@ def sha256(value, label):
 def environment_identity(environment, platform):
     """Exclude run-specific guest identifiers while retaining the measurement environment."""
     if platform in ("macos", "linux") and "vm" not in environment and isinstance(environment.get("os"), list):
-        # OSMates derives uname's nodename from the disposable clone name.
+        # GitHub assigns each runner a unique host name.
         system, _, release, version, machine = environment["os"]
         return {**environment, "os": [system, release, version, machine]}
     if "vm" not in environment:

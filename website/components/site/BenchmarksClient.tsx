@@ -265,7 +265,7 @@ export function SpeedRace({ compact = false }: { compact?: boolean }) {
             : WINDOWS_TIMING_NOTE
           : platform === 'macos'
             ? 'macOS Arm64 · Apple Silicon VM'
-            : 'Debian 13 VM · X11'}
+            : 'Linux Arm64 VM · X11 · 1920 × 1080'}
       </p>
     </div>
   );

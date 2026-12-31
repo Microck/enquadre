@@ -238,7 +238,7 @@ class PublicationTests(unittest.TestCase):
 
 
 class EnvironmentTests(unittest.TestCase):
-    def test_unix_clone_nodename_is_not_part_of_the_benchmark_identity(self):
+    def test_unix_host_identity_ignores_only_runner_name(self):
         baseline = load_json(Path(__file__).with_name("baseline.json.gz"))
         for platform in ("macos", "linux"):
             reference = baseline["platforms"][platform]["environment"]
@@ -246,7 +246,10 @@ class EnvironmentTests(unittest.TestCase):
             measured["os"][1] = f"bench-{platform}-20261212-120000-123"
             self.assertTrue(environments_match(reference, measured, platform))
             self.assertEqual(measured["os"][1], f"bench-{platform}-20261212-120000-123")
-            for key in ("display", "observer_sha256"):
+            for key in ("cpu", "processors", "image", "version"):
+                host = {**reference["host"], key: "different"}
+                self.assertFalse(environments_match(reference, {**measured, "host": host}, platform))
+            for key in ("display", "observer_sha256", "renderer" if platform == "linux" else "display_bounds"):
                 self.assertFalse(environments_match(reference, {**measured, key: "different"}, platform))
             measured["os"][2] += "-different"
             self.assertFalse(environments_match(reference, measured, platform))
