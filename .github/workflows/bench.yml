@@ -53,16 +53,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - id: serial
-            flags: ''
-          - id: serial-compact
-            flags: -C llvm-args=-enable-machine-outliner=always -C llvm-args=-enable-merge-functions -C llvm-args=-machine-outliner-reruns=2 -C llvm-args=-inline-threshold=0
+          - id: merge
+            flags: -C llvm-args=-enable-merge-functions
+          - id: inline
+            flags: -C llvm-args=-enable-merge-functions -C llvm-args=-inline-threshold=0
+          - id: ir
+            flags: -C llvm-args=-ir-outliner -C llvm-args=-enable-merge-functions
     needs: evaluator
     runs-on: windows-latest
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.evaluator.outputs.version }}
-      RUSTFLAGS: -C target-feature=+crt-static ${{ matrix.flags }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -71,7 +72,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: "!inputs.pr"
-      - run: cargo build --profile dist-windows --locked --target x86_64-pc-windows-msvc
+      - run: cargo rustc --profile dist-windows --locked --target x86_64-pc-windows-msvc --bin Enquadre -- ${{ matrix.flags }}
       - name: Package installer and record installed inventory
         shell: pwsh
         run: |
