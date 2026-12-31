@@ -41,6 +41,6 @@ jobs:
             wait $pid || true
             ksnip &
             sleep 3
-            "$RUNNER_TEMP/linux-latency" editor --procs ksnip --keys run --run "ksnip -r" --action release --runs 3 --out timings
+            "$RUNNER_TEMP/linux-latency" editor --procs ksnip --keys run --run "ksnip -r" --action release --runs 2 --out timings
             cat timings
           '

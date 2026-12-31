@@ -281,6 +281,18 @@ static int editor_cmd(int argc, char **argv) {
         Window editor = overlay ? capture : new_window(d, root, names, &old, 0, opt(argc, argv, "editor-title-suffix", NULL), &shown);
         if (!editor) fail("no editor window");
         if (overlay) shown = now_ms();
+        for (int probe=0; probe<10; probe++) {
+            XWindowAttributes attr;
+            XGetWindowAttributes(d,editor,&attr);
+            Window under, focus; int x,y,rx,ry,revert;
+            XTranslateCoordinates(d,editor,root,attr.width/2,attr.height/2,&x,&y,&under);
+            XTranslateCoordinates(d,root,root,x,y,&rx,&ry,&under);
+            XGetInputFocus(d,&focus,&revert);
+            char *title=NULL; XFetchName(d,editor,&title);
+            fprintf(stderr,"visible %.3f seen %.3f id %lx frame %lx top %lx focus %lx at %d %d %dx%d %s\n",now_ms()-asked,shown-asked,editor,root_frame(d,root,editor),under,focus,x,y,attr.width,attr.height,title?title:"");
+            if(title) XFree(title);
+            sleep_ms(probe<5?1:10);
+        }
         double displayed = shown;
         const char *method = overlay ? "overlay" : "window";
         if (!overlay && present) {
