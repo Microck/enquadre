@@ -126,11 +126,8 @@ def main():
     def start():
         if args.on_demand:
             return
-        if mac:
-            subprocess.run(["open", "-g", "--env", f"ENQUADRE_SETTINGS_DIR={settings}", str(app)], check=True)
-        else:
-            with (output / "app.log").open("a") as log:
-                subprocess.Popen([str(app), *args.resident_arg], stdout=log, stderr=log)
+        with (output / "app.log").open("a") as log:
+            subprocess.Popen([str(executable(app)), *args.resident_arg], stdout=log, stderr=log)
         time.sleep(20)
         if not pids(app):
             raise RuntimeError("App did not start")
