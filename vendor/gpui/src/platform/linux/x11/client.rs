@@ -183,6 +183,7 @@ pub struct X11ClientState {
     pub(crate) xcb_connection: Rc<XCBConnection>,
     xkb_device_id: i32,
     client_side_decorations_supported: bool,
+    moveresize_supported: bool,
     pub(crate) x_root_index: usize,
     pub(crate) _resource_database: Database,
     pub(crate) atoms: XcbAtoms,
@@ -365,8 +366,9 @@ impl X11Client {
 
         let root = xcb_connection.setup().roots[0].root;
         let compositor_present = check_compositor_present(&xcb_connection, root);
-        let gtk_frame_extents_supported =
-            check_gtk_frame_extents_supported(&xcb_connection, &atoms, root);
+        let supported = supported_wm_atoms(&xcb_connection, &atoms, root);
+        let gtk_frame_extents_supported = supported.contains(&atoms._GTK_FRAME_EXTENTS);
+        let moveresize_supported = supported.contains(&atoms._NET_WM_MOVERESIZE);
         let client_side_decorations_supported = compositor_present && gtk_frame_extents_supported;
         log::info!(
             "x11: compositor present: {}, gtk_frame_extents_supported: {}",
@@ -499,6 +501,7 @@ impl X11Client {
             xcb_connection,
             xkb_device_id,
             client_side_decorations_supported,
+            moveresize_supported,
             x_root_index,
             _resource_database: resource_database,
             atoms,
@@ -1470,13 +1473,17 @@ impl LinuxClient for X11Client {
             .generate_id()
             .context("X11: Failed to generate window ID")?;
 
+        // The editor draws its resize handles inside the window, so it needs
+        // interactive move/resize but no compositor-managed shadow insets.
+        let client_decorations = state.client_side_decorations_supported
+            || (params.is_movable && params.is_resizable && state.moveresize_supported);
         let window = X11Window::new(
             handle,
             X11ClientStatePtr(Rc::downgrade(&self.0)),
             state.common.foreground_executor.clone(),
             params,
             &state.xcb_connection,
-            state.client_side_decorations_supported,
+            client_decorations,
             state.x_root_index,
             x_window,
             &state.atoms,
@@ -1984,11 +1991,11 @@ fn check_compositor_present(xcb_connection: &XCBConnection, root: u32) -> bool {
     method1 || method2 || method3
 }
 
-fn check_gtk_frame_extents_supported(
+fn supported_wm_atoms(
     xcb_connection: &XCBConnection,
     atoms: &XcbAtoms,
     root: xproto::Window,
-) -> bool {
+) -> Vec<u32> {
     let Some(supported_atoms) = get_reply(
         || "Failed to get _NET_SUPPORTED",
         xcb_connection.get_property(
@@ -2001,16 +2008,14 @@ fn check_gtk_frame_extents_supported(
         ),
     )
     .log_with_level(Level::Debug) else {
-        return false;
+        return Vec::new();
     };
 
-    let supported_atom_ids: Vec<u32> = supported_atoms
+    supported_atoms
         .value
         .chunks_exact(4)
         .filter_map(|chunk| chunk.try_into().ok().map(u32::from_ne_bytes))
-        .collect();
-
-    supported_atom_ids.contains(&atoms._GTK_FRAME_EXTENTS)
+        .collect()
 }
 
 fn xdnd_is_atom_supported(atom: u32, atoms: &XcbAtoms) -> bool {
