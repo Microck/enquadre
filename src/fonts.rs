@@ -6,6 +6,18 @@ static SEMIBOLD: OnceLock<Vec<u8>> = OnceLock::new();
 pub(crate) fn inflate(bytes: &[u8]) -> Vec<u8> {
     let (length, deflate) = bytes.split_at(4);
     let mut asset = vec![0; u32::from_le_bytes(length.try_into().unwrap()) as usize];
+    #[cfg(windows)]
+    let written = unsafe {
+        use windows_sys::Win32::Storage::Compression::*;
+        let mut handle = std::ptr::null_mut();
+        let mut written = 0;
+        assert_ne!(CreateDecompressor(COMPRESS_ALGORITHM_LZMS, std::ptr::null(), &mut handle), 0);
+        let ok = Decompress(handle, deflate.as_ptr().cast(), deflate.len(), asset.as_mut_ptr().cast(), asset.len(), &mut written);
+        CloseDecompressor(handle);
+        assert_ne!(ok, 0);
+        written
+    };
+    #[cfg(not(windows))]
     let written = miniz_oxide::inflate::decompress_slice_iter_to_slice(
         &mut asset,
         std::iter::once(deflate),

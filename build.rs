@@ -4,21 +4,31 @@ mod outline;
 // the taskbar and Alt+Tab show the Crop mark. Linux preview builds skip it.
 fn main() {
     let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    outline::generate(&output);
+
     let base = "assets/fonts/Inter-Medium.ttf";
     println!("cargo:rerun-if-changed={base}");
     let medium = std::fs::read(base).expect("read bundled Inter Medium");
     // Spend more time compressing at build time. The runtime still reads raw DEFLATE.
+    #[cfg(not(windows))]
     let mut compressor = libdeflater::Compressor::new(libdeflater::CompressionLvl::best());
     let mut write_asset = |name: String, bytes: &[u8]| {
         let size = u32::try_from(bytes.len()).expect("bundled asset size fits u32");
+        #[cfg(windows)]
+        let compressed = compress(bytes);
+        #[cfg(not(windows))]
+        let compressed = {
         let mut compressed = vec![0; 4 + compressor.deflate_compress_bound(bytes.len())];
         compressed[..4].copy_from_slice(&size.to_le_bytes());
         let length = compressor
             .deflate_compress(bytes, &mut compressed[4..])
             .expect("compress bundled asset");
-        std::fs::write(output.join(name), &compressed[..4 + length]).expect("write compressed asset");
+        compressed.truncate(4 + length);
+        compressed
+        };
+        println!("cargo:warning={name}: {} bytes", compressed.len());
+        std::fs::write(output.join(name), &compressed).expect("write compressed asset");
     };
+    write_asset("capture-type.bin".into(), &outline::generate(&output));
     for (name, bytes) in [
         ("Inter-Medium", medium.as_slice()),
         ("ioskeley-mono-medium", include_bytes!("assets/fonts/ioskeley-mono-medium.ttf").as_slice()),
@@ -100,5 +110,23 @@ fn main() {
                 println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}.dll");
             }
         }
+    }
+}
+
+#[cfg(windows)]
+fn compress(bytes: &[u8]) -> Vec<u8> {
+    use windows_sys::Win32::Storage::Compression::*;
+    let mut handle = std::ptr::null_mut();
+    let mut length = 0;
+    unsafe {
+        assert_ne!(CreateCompressor(COMPRESS_ALGORITHM_LZMS, std::ptr::null(), &mut handle), 0);
+        Compress(handle, bytes.as_ptr().cast(), bytes.len(), std::ptr::null_mut(), 0, &mut length);
+        let mut packed = vec![0u8; length + 4];
+        packed[..4].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+        let ok = Compress(handle, bytes.as_ptr().cast(), bytes.len(), packed[4..].as_mut_ptr().cast(), length, &mut length);
+        CloseCompressor(handle);
+        assert_ne!(ok, 0);
+        packed.truncate(length + 4);
+        packed
     }
 }
