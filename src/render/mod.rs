@@ -8,6 +8,8 @@ mod export;
 mod frame;
 
 pub use export::{Format, save, save_new, save_png, write_png};
+#[cfg(unix)]
+pub(crate) use export::scrub_transparent_rgb_in_place;
 pub use frame::{PRESETS, rgb};
 pub(crate) use frame::preview_backdrop;
 

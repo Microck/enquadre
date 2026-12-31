@@ -2,9 +2,9 @@
 # whose version matches Cargo.toml also packages every platform into one release candidate, waits for
 # approval in the `release` environment, then publishes those exact files as a GitHub release:
 #
-#   windows         enquadre-<v>-windows-{x64,arm64}-Setup.exe, enquadre-<v>-windows-{x64,arm64}-portable.zip
-#   macos           enquadre-<v>-macos-arm64.dmg, enquadre-<v>-macos-x64.dmg
-#   linux           enquadre-<v>-linux-{amd64,arm64}.{AppImage,flatpak,tar.xz}
+#   windows         enquadre-<v>-windows-{x64,arm64}-Setup.exe, enquadre-<v>-windows-{x64,arm64}-portable.zip, enquadre-pii-<v>-windows-{x64,arm64}.tar.gz
+#   macos           enquadre-<v>-macos-arm64.dmg, enquadre-<v>-macos-x64.dmg, enquadre-pii-<v>-macos-{arm64,x64}.tar.gz
+#   linux           enquadre-<v>-linux-{amd64,arm64}.{AppImage,flatpak,tar.xz}, enquadre-pii-<v>-linux-{x64,arm64}.tar.gz
 #   all             enquadre-<v>-source.tar.gz, SHA256SUMS.txt, SHA256SUMS.txt.minisig (when signed), Scoop and Homebrew manifests
 #
 # macOS signing and notarization run when these repository secrets exist:

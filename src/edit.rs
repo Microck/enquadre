@@ -582,6 +582,7 @@ pub struct Editor {
     index: usize,
     live: Option<Document>,
     saved: Document,
+    revision: u64,
 }
 
 impl Editor {
@@ -601,7 +602,13 @@ impl Editor {
             history: vec![document],
             index: 0,
             live: None,
+            revision: 0,
         }
+    }
+
+    /// Monotonically increasing edit generation bumped on every mutation, commit, cancel, undo, or redo.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The document as currently shown, including a gesture in progress.
@@ -620,6 +627,7 @@ impl Editor {
 
     /// Starts or continues a gesture and returns the document to change.
     pub fn edit(&mut self) -> &mut Document {
+        self.revision = self.revision.wrapping_add(1);
         self.live
             .get_or_insert_with(|| self.history[self.index].clone())
     }
@@ -632,11 +640,14 @@ impl Editor {
             self.history.truncate(self.index + 1);
             self.history.push(live);
             self.index += 1;
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
     pub fn cancel(&mut self) {
-        self.live = None;
+        if self.live.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -648,14 +659,22 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
-        self.live = None;
+        let had_live = self.live.take().is_some();
+        let prev = self.index;
         self.index = self.index.saturating_sub(1);
+        if had_live || self.index != prev {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub fn redo(&mut self) {
-        self.live = None;
+        let had_live = self.live.take().is_some();
+        let prev = self.index;
         if self.can_redo() {
             self.index += 1;
+        }
+        if had_live || self.index != prev {
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -851,15 +870,26 @@ impl Editor {
         }
     }
 
-    /// Composes the document into the output image used by the preview, Copy and Save.
-    pub fn render(&self, uncropped: bool) -> RgbaImage {
-        let framed = !uncropped && self.doc().frame.enabled;
+    /// Copies the source display frame into a writable RGBA image.
+    pub fn source_rgba(&self) -> RgbaImage {
         let size = self.source.size(0);
         let mut pixels = self.source.as_bytes(0).expect("screenshot frame").to_vec();
         swap_red_blue(&mut pixels);
-        let image = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
-            .expect("screenshot dimensions");
-        render::compose(image, self.doc(), self.orient(), self.layout(uncropped), framed)
+        RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
+            .expect("screenshot dimensions")
+    }
+
+    /// Unframed output layout used for OCR and PII detection coordinate mapping.
+    pub fn detection_layout(&self) -> Layout {
+        let mut layout = self.layout(false);
+        layout.padding = 0.;
+        layout
+    }
+
+    /// Composes the document into the output image used by the preview, Copy and Save.
+    pub fn render(&self, uncropped: bool) -> RgbaImage {
+        let framed = !uncropped && self.doc().frame.enabled;
+        render::compose(self.source_rgba(), self.doc(), self.orient(), self.layout(uncropped), framed)
     }
 
     /// Inserts a batch of source-space PII redaction rectangles as opaque `RedactStyle::Black`
@@ -885,17 +915,11 @@ impl Editor {
     /// decorative frame padding never obscure or distort detected text boxes.
     pub fn render_for_detection(&self) -> (RgbaImage, Orient, Layout) {
         let orient = self.orient();
-        let mut layout = self.layout(false);
-        layout.padding = 0.;
+        let layout = self.detection_layout();
         let mut clean_doc = self.doc().clone();
         clean_doc.shapes.clear();
         clean_doc.frame.enabled = false;
-        let size = self.source.size(0);
-        let mut pixels = self.source.as_bytes(0).expect("screenshot frame").to_vec();
-        swap_red_blue(&mut pixels);
-        let image = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
-            .expect("screenshot dimensions");
-        let rendered = render::compose(image, &clean_doc, orient, layout, false);
+        let rendered = render::compose(self.source_rgba(), &clean_doc, orient, layout, false);
         (rendered, orient, layout)
     }
 

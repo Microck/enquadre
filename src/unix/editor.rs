@@ -164,7 +164,8 @@ fn copy_from_child(clip: Clip, cx: &mut gpui::App) -> bool {
     }
     let (item, image) = match clip {
         Clip::Text(text) => (gpui::ClipboardItem::new_string(text), None),
-        Clip::Image(image) => {
+        Clip::Image(mut image) => {
+            crate::render::scrub_transparent_rgb_in_place(&mut image);
             let mut png = Vec::new();
             if crate::render::write_png(&image, &mut png).is_err() {
                 return false;

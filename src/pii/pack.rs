@@ -1,22 +1,22 @@
 //! Optional PII NER model pack (`newmean-ai/pii-small` Q4, Apache-2.0) and pure-Rust
-//! `enquadre-pii` helper management. Mirrors `src/paddle.rs` with HTTPS-only `curl`,
-//! exact byte-count + SHA-256 verification, tempdir staging, and atomic directory publish.
+//! `enquadre-pii` helper management, backed by `crate::pack_io`.
 
 use crate::ocr::{OcrBox, OcrChar, OcrLine, OcrResult, OcrWord};
+use crate::pack_io::{command, commit_staged_dir, download_file, download_verified, run_child_cancellable, unpack_tar};
 use crate::pii::detect::{PiiBox, PiiCategory, PiiSpan};
 use image::RgbaImage;
-use sha2::{Digest, Sha256};
 use std::{
-    fs,
-    io::{self, Read, Write},
+    fs, io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
 };
 
 const HF_COMMIT: &str = "8bc82e6df72c0066f959ebac8e61512500cb69cb";
 const MODEL_DIR_NAME: &str = "pii-newmean-small-q4";
+const HELPER_DIR_PREFIX: &str = "enquadre-pii-";
+/// Approximate compressed `enquadre-pii` release archive size (stripped `opt-level = 3`)
+/// included in `download_size_mb()` when no sibling helper is installed next to Enquadre.
+const ESTIMATED_HELPER_ARCHIVE_BYTES: usize = 3_000_000;
 const MAX_HELPER_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SUMS_BYTES: usize = 64 * 1024;
 
@@ -93,105 +93,26 @@ pub fn model_installed() -> bool {
     MODEL_FILES.iter().all(|f| dir.join(f.local_name).is_file())
 }
 
-fn command(path: impl AsRef<Path>) -> Command {
-    #[allow(unused_mut)]
-    let mut cmd = Command::new(path.as_ref());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    cmd
-}
-
-#[cfg(windows)]
-fn windows_system_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
-        .join("System32")
-}
-
-fn system_tool(name: &str) -> PathBuf {
-    #[cfg(windows)]
-    return windows_system_dir().join(format!("{name}.exe"));
-    #[cfg(target_os = "macos")]
-    return Path::new("/usr/bin").join(name);
-    #[cfg(target_os = "linux")]
-    PathBuf::from(name)
-}
-
-fn run_curl(url: &str, path: &Path, max_bytes: usize, cancel: Option<&AtomicBool>) -> io::Result<()> {
-    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "Download cancelled."));
-    }
-    let mut child = command(system_tool("curl"))
-        .args([
-            "-q",
-            "--fail",
-            "--location",
-            "--silent",
-            "--show-error",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-time",
-            "180",
-            "--max-filesize",
-            &max_bytes.to_string(),
-            "--output",
-        ])
-        .arg(path)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    loop {
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "Download cancelled."));
-        }
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                return Err(io::Error::other(
-                    "Download failed. Check your connection and retry.",
-                ));
-            }
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn download_verified(
-    url: &str,
-    path: &Path,
-    exact_bytes: Option<usize>,
-    max_bytes: usize,
-    expected_sha256: &str,
-    cancel: Option<&AtomicBool>,
-) -> io::Result<()> {
-    run_curl(url, path, max_bytes, cancel)?;
-    let mut file = fs::File::open(path)?;
-    let mut digest = Sha256::new();
-    let copied = io::copy(&mut file, &mut digest)?;
-    if exact_bytes.is_some_and(|b| copied != b as u64) {
-        return Err(io::Error::other(
-            "Downloaded file size did not match. Retry the download.",
-        ));
-    }
-    if format!("{:x}", digest.finalize()) != expected_sha256 {
-        return Err(io::Error::other(
-            "Downloaded file failed verification. Retry the download.",
-        ));
-    }
-    Ok(())
+fn helper_dirs_in(parent: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name.starts_with(HELPER_DIR_PREFIX))
+        })
+        .collect()
 }
 
 impl Package {
     fn helper_stem(&self) -> String {
-        format!("enquadre-pii-{}-{}", env!("CARGO_PKG_VERSION"), self.target)
+        format!("{HELPER_DIR_PREFIX}{}-{}", env!("CARGO_PKG_VERSION"), self.target)
     }
 
     fn helper_folder(&self) -> PathBuf {
@@ -203,11 +124,17 @@ impl Package {
     }
 
     pub fn has_files(&self) -> bool {
-        model_folder().exists() || self.helper_folder().exists()
+        let model = model_folder();
+        if model.exists() || self.helper_folder().exists() {
+            return true;
+        }
+        model
+            .parent()
+            .is_some_and(|parent| !helper_dirs_in(parent).is_empty())
     }
 
-    /// Downloads and verifies the model pack and, if not already bundled beside Enquadre,
-    /// the signed `enquadre-pii` helper binary.
+    /// Downloads and verifies the pinned model pack and, when no sibling binary is present beside
+    /// Enquadre, the `enquadre-pii` helper verified with `SHA256SUMS.txt.minisig`.
     pub fn install(&self, cancel: Option<&AtomicBool>) -> Result<(), String> {
         let _lock = PackLock::acquire()?;
         self.install_model(cancel)?;
@@ -216,7 +143,10 @@ impl Package {
     }
 
     pub fn download_size_mb(&self) -> f64 {
-        let bytes: usize = MODEL_FILES.iter().map(|f| f.bytes).sum();
+        let mut bytes: usize = MODEL_FILES.iter().map(|f| f.bytes).sum();
+        if find_local_helper(Some(&self.helper_folder())).is_none() {
+            bytes += ESTIMATED_HELPER_ARCHIVE_BYTES;
+        }
         bytes as f64 / 1e6
     }
 
@@ -233,7 +163,9 @@ impl Package {
         if model_installed() {
             return Ok(folder);
         }
-        let parent = folder.parent().ok_or("Settings directory is unavailable.")?;
+        let parent = folder
+            .parent()
+            .ok_or("Settings directory is unavailable. Check ENQUADRE_SETTINGS_DIR and retry.")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let stage = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
         let root = stage.path().to_path_buf();
@@ -256,45 +188,49 @@ impl Package {
         Ok(folder)
     }
 
-    /// Removes the installed PII model pack and any downloaded helper folder.
+    /// Removes the installed PII model pack and all versioned `enquadre-pii-*` helper folders.
     pub fn remove(&self) -> Result<(), String> {
         let _lock = PackLock::acquire()?;
         let folder = model_folder();
         if folder.exists() {
-            fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+            fs::remove_dir_all(&folder)
+                .map_err(|e| format!("Could not remove the PII model folder ({e}). Close other Enquadre windows and retry."))?;
         }
-        let helper_dir = self.helper_folder();
-        if helper_dir.exists() {
-            fs::remove_dir_all(&helper_dir).map_err(|e| e.to_string())?;
+        if let Some(parent) = folder.parent() {
+            remove_helper_dirs(parent)?;
         }
         Ok(())
     }
 
     /// Resolves `enquadre-pii` beside `Enquadre`, via `ENQUADRE_PII_BIN`, in the settings
-    /// folder, or (when `allow_download` is true on a signed release) downloads it.
+    /// folder, or (when `allow_download` is true on a release build) downloads and verifies it.
     pub fn helper_executable(&self, allow_download: bool, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
         if let Some(found) = find_local_helper(Some(&self.helper_folder())) {
             return Ok(found);
         }
         if !allow_download {
-            return Err("PII helper is not installed.".into());
+            return Err("PII helper is not installed. Download the PII model in Settings or use Basic scan.".into());
         }
         self.download_helper(cancel).map_err(|e| e.to_string())
     }
 
     fn download_helper(&self, cancel: Option<&AtomicBool>) -> io::Result<PathBuf> {
         let pubkey = crate::update::embedded_public_key().ok_or_else(|| {
-            io::Error::other("PII helper is missing next to Enquadre and no release signing key is embedded.")
+            io::Error::other(
+                "PII helper is missing beside Enquadre and this build has no release signing key. Place enquadre-pii next to Enquadre or switch to Basic scan.",
+            )
         })?;
         let version = crate::update::Version::parse(env!("CARGO_PKG_VERSION"))
-            .ok_or_else(|| io::Error::other("Invalid Enquadre version."))?;
+            .ok_or_else(|| io::Error::other("Invalid Enquadre version. Reinstall Enquadre or switch to Basic scan."))?;
         let folder = self.helper_folder();
         let bin_name = format!("enquadre-pii{}", std::env::consts::EXE_SUFFIX);
         let installed_bin = folder.join(&bin_name);
         if installed_bin.is_file() {
             return Ok(installed_bin);
         }
-        let parent = folder.parent().ok_or_else(|| io::Error::other("Missing settings folder."))?;
+        let parent = folder
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing settings folder. Check ENQUADRE_SETTINGS_DIR and retry."))?;
         fs::create_dir_all(parent)?;
         let stage = tempfile::tempdir_in(parent)?;
         let root = stage.path().to_path_buf();
@@ -302,8 +238,8 @@ impl Package {
         let base = format!("https://github.com/Microck/enquadre/releases/download/v{version}");
         let sums_path = root.join("SHA256SUMS.txt");
         let sig_path = root.join("SHA256SUMS.txt.minisig");
-        run_curl(&format!("{base}/SHA256SUMS.txt"), &sums_path, MAX_SUMS_BYTES, cancel)?;
-        run_curl(&format!("{base}/SHA256SUMS.txt.minisig"), &sig_path, MAX_SUMS_BYTES, cancel)?;
+        download_file(&format!("{base}/SHA256SUMS.txt"), &sums_path, MAX_SUMS_BYTES, cancel)?;
+        download_file(&format!("{base}/SHA256SUMS.txt.minisig"), &sig_path, MAX_SUMS_BYTES, cancel)?;
         let sums_text = fs::read_to_string(&sums_path)?;
         let sig_text = fs::read_to_string(&sig_path)?;
 
@@ -313,17 +249,18 @@ impl Package {
             .map_err(io::Error::other)?;
 
         let archive = root.join(&asset);
-        download_verified(&format!("{base}/{asset}"), &archive, None, MAX_HELPER_ARCHIVE_BYTES, &expected_sha, cancel)?;
-        if !command(system_tool("tar"))
-            .arg("-xf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&root)
-            .status()?
-            .success()
-            || !root.join(&bin_name).is_file()
-        {
-            return Err(io::Error::other("Could not unpack the PII helper."));
+        download_verified(
+            &format!("{base}/{asset}"),
+            &archive,
+            None,
+            MAX_HELPER_ARCHIVE_BYTES,
+            &expected_sha,
+            cancel,
+        )?;
+        if !unpack_tar(&archive, &root)? || !root.join(&bin_name).is_file() {
+            return Err(io::Error::other(
+                "Could not unpack the PII helper. Check free disk space and retry the download.",
+            ));
         }
         let _ = fs::remove_file(&archive);
         let _ = fs::remove_file(&sums_path);
@@ -333,22 +270,13 @@ impl Package {
     }
 }
 
-fn commit_staged_dir(
-    stage: tempfile::TempDir,
-    dest: &Path,
-    ready: impl Fn() -> bool,
-) -> io::Result<()> {
-    if dest.exists() && !ready() {
-        let _ = fs::remove_dir_all(dest);
+fn remove_helper_dirs(parent: &Path) -> Result<(), String> {
+    for dir in helper_dirs_in(parent) {
+        fs::remove_dir_all(&dir).map_err(|e| {
+            format!("Could not remove the PII helper folder ({e}). Close other Enquadre windows and retry.")
+        })?;
     }
-    match fs::rename(stage.path(), dest) {
-        Ok(()) => {
-            let _ = stage.keep();
-            Ok(())
-        }
-        Err(_) if ready() => Ok(()),
-        Err(error) => Err(error),
-    }
+    Ok(())
 }
 
 /// Looks for an already-available `enquadre-pii` executable without network access:
@@ -392,6 +320,7 @@ pub fn run_helper(
     model_dir: Option<&Path>,
     paddle_models: Option<&Path>,
     text: Option<&str>,
+    detect_qr: bool,
     cancel: Option<&AtomicBool>,
 ) -> Result<HelperOutput, String> {
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -408,69 +337,34 @@ pub fn run_helper(
         "paddle_models": paddle_models.and_then(|p| p.to_str()),
         "text": text,
         "png_bytes": png.len(),
+        "detect_qr": detect_qr,
     });
-    let mut header_line = serde_json::to_string(&header).map_err(|e| e.to_string())?;
-    header_line.push('\n');
+    let mut payload = serde_json::to_vec(&header).map_err(|e| e.to_string())?;
+    payload.push(b'\n');
+    payload.extend_from_slice(&png);
 
-    let mut child = command(helper)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Could not start PII helper: {e}"))?;
+    let out = run_child_cancellable(command(helper), Some(payload), true, true, 10, cancel)
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::Interrupted {
+                "Scan cancelled.".to_owned()
+            } else {
+                format!("Could not start the PII helper ({e}). Re-download the PII model in Settings or use Basic scan.")
+            }
+        })?;
 
-    let mut stdin = child.stdin.take().ok_or("PII helper stdin unavailable.")?;
-    let write_thread = std::thread::spawn(move || -> io::Result<()> {
-        stdin.write_all(header_line.as_bytes())?;
-        stdin.write_all(&png)?;
-        stdin.flush()?;
-        Ok(())
-    });
-
-    // Read stdout/stderr in parallel so large JSON responses never deadlock on pipe buffers.
-    let mut stdout_pipe = child.stdout.take().ok_or("PII helper stdout unavailable.")?;
-    let mut stderr_pipe = child.stderr.take().ok_or("PII helper stderr unavailable.")?;
-    let stdout_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let stderr_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buf);
-        buf
-    });
-
-    let status = loop {
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = write_thread.join();
-            let _ = stdout_thread.join();
-            let _ = stderr_thread.join();
-            return Err("Scan cancelled.".into());
+    if !out.status.success() {
+        let raw_err = String::from_utf8_lossy(&out.stderr);
+        let trimmed = raw_err.trim();
+        if !trimmed.is_empty() && crate::debug::enabled() {
+            eprintln!("[enquadre] pii.helper_error: {trimmed}");
         }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(e) => return Err(format!("PII helper failed: {e}")),
-        }
-    };
-
-    let _ = write_thread.join();
-    let stdout = stdout_thread.join().unwrap_or_default();
-    let stderr = stderr_thread.join().unwrap_or_default();
-    if !status.success() {
-        let msg = String::from_utf8_lossy(&stderr);
-        let msg = msg.trim();
-        return Err(if msg.is_empty() {
-            "PII helper failed to analyze the capture.".into()
-        } else {
-            msg.to_owned()
-        });
+        return Err(
+            "PII helper could not analyze the capture. Retry, re-download the model in Settings, or use Basic scan."
+                .into(),
+        );
     }
 
-    parse_helper_response(&stdout)
+    parse_helper_response(&out.stdout)
 }
 
 fn parse_box(v: &serde_json::Value) -> Option<OcrBox> {
@@ -478,26 +372,32 @@ fn parse_box(v: &serde_json::Value) -> Option<OcrBox> {
     if arr.len() != 4 {
         return None;
     }
-    let b = OcrBox {
-        x0: arr[0].as_f64()? as f32,
-        y0: arr[1].as_f64()? as f32,
-        x1: arr[2].as_f64()? as f32,
-        y1: arr[3].as_f64()? as f32,
-    };
+    let x0 = arr[0].as_f64()? as f32;
+    let y0 = arr[1].as_f64()? as f32;
+    let x1 = arr[2].as_f64()? as f32;
+    let y1 = arr[3].as_f64()? as f32;
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+        return None;
+    }
+    let b = OcrBox { x0, y0, x1, y1 };
     b.is_valid().then_some(b)
 }
 
 fn parse_helper_response(bytes: &[u8]) -> Result<HelperOutput, String> {
-    let val: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("Invalid PII helper response: {e}"))?;
+    let val: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| {
+        if crate::debug::enabled() {
+            eprintln!("[enquadre] pii.helper_json_error: {e}");
+        }
+        "PII helper returned an unreadable response. Re-download the PII model in Settings or use Basic scan.".to_owned()
+    })?;
 
     let ocr = val.get("ocr").and_then(|o| {
         let width = o.get("width")?.as_u64()? as u32;
         let height = o.get("height")?.as_u64()? as u32;
         let mut lines = Vec::new();
         for line in o.get("lines")?.as_array()? {
-            let text = line.get("text")?.as_str()?.to_owned();
-            let bbox = parse_box(line.get("bbox")?)?;
+            let Some(text) = line.get("text").and_then(|t| t.as_str()) else { continue };
+            let Some(bbox) = line.get("bbox").and_then(parse_box) else { continue };
             let confidence = line.get("confidence").and_then(|c| c.as_f64()).map(|c| c as f32);
             let mut words = Vec::new();
             if let Some(w_arr) = line.get("words").and_then(|w| w.as_array()) {
@@ -529,7 +429,7 @@ fn parse_helper_response(bytes: &[u8]) -> Result<HelperOutput, String> {
                 }
             }
             lines.push(OcrLine {
-                text,
+                text: text.to_owned(),
                 bbox,
                 confidence,
                 words,
@@ -601,10 +501,10 @@ impl PackLock {
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file }),
             Err(fs::TryLockError::WouldBlock) => {
-                Err("Another PII model install or removal is already in progress.".to_owned())
+                Err("Another PII model install or removal is already in progress. Wait for it to finish and retry.".to_owned())
             }
             Err(fs::TryLockError::Error(err)) => {
-                Err(format!("Could not lock PII package state: {err}"))
+                Err(format!("Could not lock PII package state ({err}). Retry after closing other Enquadre windows."))
             }
         }
     }
@@ -622,5 +522,42 @@ mod tests {
         assert!(PackLock::acquire_at(&lock_path).is_err(), "second lock must fail while held");
         drop(first);
         PackLock::acquire_at(&lock_path).expect("lock succeeds after release");
+    }
+
+    #[test]
+    fn remove_helper_dirs_prunes_stale_versioned_folders_and_keeps_unrelated_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_ver = dir.path().join("enquadre-pii-0.1.20-linux-amd64");
+        let cur_ver = dir.path().join("enquadre-pii-0.1.23-linux-amd64");
+        let unrelated = dir.path().join("qppocr-0.5.0-x86_64-unknown-linux-gnu");
+        fs::create_dir_all(&old_ver).unwrap();
+        fs::create_dir_all(&cur_ver).unwrap();
+        fs::create_dir_all(&unrelated).unwrap();
+        remove_helper_dirs(dir.path()).expect("prune succeeds");
+        assert!(!old_ver.exists());
+        assert!(!cur_ver.exists());
+        assert!(unrelated.exists());
+    }
+
+    #[test]
+    fn parse_helper_response_skips_single_bad_line_without_aborting_valid_ocr() {
+        let payload = serde_json::json!({
+            "ocr": {
+                "width": 200,
+                "height": 100,
+                "lines": [
+                    { "text": "bad", "bbox": [10.0, 10.0, 10.0, 20.0], "words": [] },
+                    { "text": "good", "bbox": [10.0, 30.0, 60.0, 50.0], "words": [
+                        { "text": "good", "bbox": [10.0, 30.0, 60.0, 50.0], "chars": [] }
+                    ]}
+                ]
+            },
+            "ner_spans": [],
+            "qr_boxes": []
+        });
+        let out = parse_helper_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        let ocr = out.ocr.expect("valid lines preserved");
+        assert_eq!(ocr.lines.len(), 1);
+        assert_eq!(ocr.lines[0].text, "good");
     }
 }

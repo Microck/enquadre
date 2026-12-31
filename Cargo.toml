@@ -120,6 +120,8 @@ strip = "symbols"
 [profile.dist]
 inherits = "release"
 panic = "abort"
+# Strip symbol tables from both Enquadre and optional workspace helpers like enquadre-pii.
+strip = "symbols"
 # Whole-program optimization removes unused codec code and duplicate embedded fonts.
 lto = "fat"
 # One codegen unit per crate shrinks the compressed downloads a little more.
@@ -135,6 +137,7 @@ opt-level = 2
 # vectorization; none of these crates link into the core Enquadre binary.
 [profile.dist.package.enquadre-pii]
 opt-level = 3
+strip = "symbols"
 [profile.dist.package.rten]
 opt-level = 3
 [profile.dist.package.rten-base]

@@ -30,6 +30,16 @@ impl Format {
     }
 }
 
+/// Zeroes RGB channels on fully transparent pixels in place so clipboard encoders and
+/// after-capture commands never see hidden pixel data under alpha == 0.
+pub(crate) fn scrub_transparent_rgb_in_place(image: &mut RgbaImage) {
+    for px in image.pixels_mut() {
+        if px.0[3] == 0 {
+            px.0 = [0, 0, 0, 0];
+        }
+    }
+}
+
 /// Zeroes RGB channels on fully transparent pixels so PNG and lossless WebP never leak
 /// hidden pixel data under alpha == 0. Borrows without copying when already clean.
 fn scrub_transparent_rgb(image: &RgbaImage) -> std::borrow::Cow<'_, RgbaImage> {
@@ -40,11 +50,7 @@ fn scrub_transparent_rgb(image: &RgbaImage) -> std::borrow::Cow<'_, RgbaImage> {
         return std::borrow::Cow::Borrowed(image);
     }
     let mut clean = image.clone();
-    for px in clean.pixels_mut() {
-        if px.0[3] == 0 {
-            px.0 = [0, 0, 0, 0];
-        }
-    }
+    scrub_transparent_rgb_in_place(&mut clean);
     std::borrow::Cow::Owned(clean)
 }
 

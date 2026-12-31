@@ -139,181 +139,10 @@ impl EditorView {
                     }
                 }).detach();
             }
-            Action::CopyText => {
-                if self.ocr_status.is_some() { return; }
-                self.finish_text(window);
-                let Some(package) = crate::paddle::package() else {
-                    return self.apply(Action::ReadText(OcrEngine::System), window, cx);
-                };
-                if let Some(engine) = crate::settings::load().ocr_engine {
-                    return self.apply(Action::ReadText(engine), window, cx);
-                }
-                self.format_menu = false;
-                self.pii_prompt = None;
-                self.ocr_prompt = Some(OcrPrompt { choice: OcrEngine::System, installed: package.installed(), error: None });
-                self.focus.focus(window);
-            }
-            Action::ReadText(engine) => {
-                if self.ocr_status.is_some() { return; }
-                let prompt = self.ocr_prompt.take();
-                if prompt.is_some() {
-                    let _ = crate::settings::update(|s| s.ocr_engine = Some(engine));
-                }
-                let det_key = crate::pii::DetectionKey::for_editor(&self.model);
-                let cache_safe = crate::pii::can_use_ocr_cache(&self.model.doc().shapes);
-                if cache_safe
-                    && let Some(cached) = self.pii_cache.cached_ocr(det_key, engine)
-                {
-                    self.copy_request += 1;
-                    let orient = self.model.orient();
-                    let mut det_layout = self.model.layout(false);
-                    det_layout.padding = 0.;
-                    let text = crate::pii::visible_plain_text(
-                        &cached,
-                        orient,
-                        det_layout,
-                        &self.model.doc().shapes,
-                    );
-                    let label = if text.is_empty() {
-                        "No text found"
-                    } else if (self.hooks.copy_text)(text, cx) {
-                        "Copied text"
-                    } else {
-                        "Could not copy text"
-                    };
-                    self.confirm(label, cx);
-                    return;
-                }
-                let download = engine == OcrEngine::Paddle
-                    && crate::paddle::package().is_some_and(|package| !package.installed());
-                self.ocr_status = Some(if download { "Downloading PaddleOCR…" } else { "Reading text…" });
-                self.copy_request += 1;
-                let request = self.copy_request;
-                let structured_cache = cache_safe
-                    && !download
-                    && (engine == OcrEngine::System
-                        || crate::pii::preferred_ocr_engine(Some(OcrEngine::Paddle)) == OcrEngine::Paddle);
-                let (image, cache_ctx) = if structured_cache {
-                    let (det_image, orient, det_layout) = self.model.render_for_detection();
-                    (det_image, Some((orient, det_layout, self.model.doc().shapes.clone())))
-                } else {
-                    (self.model.render(false), None)
-                };
-                let copy_text = self.hooks.copy_text.clone();
-                cx.spawn_in(window, async move |this, cx| {
-                    let res = cx.background_executor().spawn(async move {
-                        if let Some((orient, det_layout, shapes)) = cache_ctx {
-                            let ocr = match engine {
-                                OcrEngine::System => crate::ocr::recognize_structured(&image)?,
-                                OcrEngine::Paddle => crate::pii::recognize_paddle_structured(&image, None)?
-                                    .ok_or_else(|| "PaddleOCR helper unavailable.".to_owned())?,
-                            };
-                            let text = crate::pii::visible_plain_text(&ocr, orient, det_layout, &shapes);
-                            Ok::<_, String>((Some(ocr), text))
-                        } else {
-                            let text = match engine {
-                                OcrEngine::System => crate::ocr::recognize(&image)?,
-                                OcrEngine::Paddle => crate::paddle::package().ok_or("Unsupported device")?.recognize(&image, download)?,
-                            };
-                            Ok((None, text))
-                        }
-                    }).await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.ocr_status = None;
-                        cx.notify();
-                        if this.copy_request != request { return; }
-                        let (ocr, text) = match res {
-                            Ok(pair) => pair,
-                            Err(error) => {
-                                if let Some(package) = crate::paddle::package() {
-                                    let fallback = match engine {
-                                        OcrEngine::System => OcrEngine::Paddle,
-                                        OcrEngine::Paddle => OcrEngine::System,
-                                    };
-                                    this.pii_prompt = None;
-                                    this.ocr_prompt = Some(OcrPrompt { choice: fallback, installed: package.installed(), error: Some(error) });
-                                    this.focus.focus(window);
-                                } else {
-                                    this.confirm("No text recognition", cx);
-                                }
-                                return;
-                            }
-                        };
-                        if let Some(ocr) = ocr
-                            && crate::pii::DetectionKey::for_editor(&this.model) == det_key
-                        {
-                            this.pii_cache.store_ocr(det_key, engine, Arc::new(ocr));
-                        }
-                        let label = if text.is_empty() { "No text found" }
-                            else if copy_text(text, cx) { "Copied text" } else { "Could not copy text" };
-                        this.confirm(label, cx);
-                    });
-                }).detach();
-            }
-            Action::AutoPii => {
-                if self.pii_status.is_some() || !matches!(self.drag, Drag::None) {
-                    return;
-                }
-                self.finish_text(window);
-                self.format_menu = false;
-                self.ocr_prompt = None;
-                let Some(package) = crate::pii::package() else {
-                    return self.apply(Action::RunAutoPii(PiiMode::Basic), window, cx);
-                };
-                if let Some(mode) = crate::settings::load().pii_mode {
-                    return self.apply(Action::RunAutoPii(mode), window, cx);
-                }
-                self.pii_prompt = Some(PiiPrompt {
-                    choice: PiiMode::Model,
-                    installed: package.installed(),
-                    error: None,
-                });
-                self.focus.focus(window);
-            }
-            Action::RunAutoPii(mode) => {
-                self.pii_cache.cancel_hover_debounce();
-                if self.pii_status.is_some() || !matches!(self.drag, Drag::None) {
-                    return;
-                }
-                let prompt = self.pii_prompt.take();
-                if prompt.is_some() {
-                    let _ = crate::settings::update(|s| s.pii_mode = Some(mode));
-                }
-                let need_download = mode == PiiMode::Model
-                    && crate::pii::package().is_some_and(|p| !p.installed());
-                let det_key = crate::pii::DetectionKey::for_editor(&self.model);
-                let ocr_engine = crate::settings::load().ocr_engine;
-
-                // Fast path 1: full scan already completed (e.g. from hover pre-warm or repeat click).
-                if !need_download
-                    && let Some(cached_scan) = self.pii_cache.cached_scan(det_key, mode, ocr_engine).cloned()
-                {
-                    let orient = self.model.orient();
-                    let mut det_layout = self.model.layout(false);
-                    det_layout.padding = 0.;
-                    let outcome = cached_scan.to_outcome(
-                        orient,
-                        det_layout,
-                        &self.model.doc().shapes,
-                        None,
-                    );
-                    self.apply_pii_outcome(mode, outcome, window, cx);
-                    return;
-                }
-
-                // Fast path 2: matching hover pre-warm is still in flight — attach seamlessly without
-                // restarting OCR or NER.
-                if !need_download
-                    && self.pii_cache.promote_prewarm(det_key, mode, ocr_engine).is_some()
-                {
-                    self.pii_prewarm_doc = Some(self.model.doc().clone());
-                    self.pii_status = Some("Scanning for PII…");
-                    cx.notify();
-                    return;
-                }
-
-                self.spawn_pii_scan(det_key, mode, ocr_engine, need_download, false, window, cx);
-            }
+            Action::CopyText => return self.open_copy_text(window, cx),
+            Action::ReadText(engine) => return self.read_text(engine, true, window, cx),
+            Action::AutoPii => return self.open_auto_pii(window, cx),
+            Action::RunAutoPii(mode) => return self.run_auto_pii(mode, window, cx),
             Action::FormatMenu => {
                 if !self.format_menu {
                     self.commit_composition(window);
@@ -344,7 +173,6 @@ impl EditorView {
                 });
             }
             Action::Undo | Action::Redo => {
-                self.cancel_pii_scan();
                 self.drag = Drag::None;
                 if matches!(action, Action::Undo) {
                     self.finish_text(window);
@@ -368,7 +196,6 @@ impl EditorView {
             }
             Action::Actual => self.zoom = Some(1. / window.scale_factor()),
             Action::Rotate | Action::Flip | Action::Reset => {
-                self.cancel_pii_scan();
                 self.finish_text(window);
                 let oriented = self.model.orient().size();
                 let doc = self.model.edit();
@@ -415,7 +242,7 @@ impl EditorView {
                 return;
             }
             Action::SampleColor => {
-                self.cancel_pii_prewarm();
+                self.pii.cancel_prewarm();
                 self.commit_composition(window);
                 self.picker = None;
                 self.hex_select_all = false;
@@ -444,7 +271,6 @@ impl EditorView {
                 });
             }
             Action::Aspect(index) => {
-                self.cancel_pii_scan();
                 self.aspect = index;
                 self.apply_aspect();
             }
@@ -469,7 +295,6 @@ impl EditorView {
                 self.model.commit();
             }
             Action::Forward | Action::Backward => {
-                self.cancel_pii_scan();
                 self.finish_text(window);
                 if let Some(index) = self.selected {
                     let len = self.model.doc().shapes.len();
@@ -484,7 +309,6 @@ impl EditorView {
                 }
             }
             Action::Duplicate => {
-                self.cancel_pii_scan();
                 self.finish_text(window);
                 if let Some(index) = self.selected {
                     let offset = pt(10., 10.);
@@ -498,7 +322,6 @@ impl EditorView {
             }
             Action::Delete => {
                 if let Some(index) = self.selected.take() {
-                    self.cancel_pii_scan();
                     if self.typing.take().is_some() {
                         window.reset_ime();
                     }
@@ -531,259 +354,11 @@ impl EditorView {
         self.changed(window, cx);
     }
 
-    /// Arms the 70 ms hover-intent debounce on `Auto PII` so brushing across the button never
-    /// spawns a background OCR/NER worker.
-    pub(super) fn arm_pii_prewarm_hover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tool != Tool::Redact
-            || !matches!(self.drag, Drag::None)
-            || self.pii_status.is_some()
-            || self.pii_prompt.is_some()
-            || self.ocr_prompt.is_some()
-        {
-            return;
-        }
-        let saved = crate::settings::load();
-        let Some(mode) = crate::pii::prewarm_eligible(saved.pii_mode) else {
-            return;
-        };
-        let det_key = crate::pii::DetectionKey::for_editor(&self.model);
-        let Some(token) = self.pii_cache.arm_hover_debounce(det_key, mode, saved.ocr_engine) else {
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(crate::pii::PREWARM_HOVER_DELAY_MS))
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.pii_cache.consume_hover_debounce(token) {
-                    this.maybe_start_pii_prewarm(window, cx);
-                }
-            });
-        }).detach();
-    }
-
-    pub(super) fn cancel_pii_hover_debounce(&mut self) {
-        self.pii_cache.cancel_hover_debounce();
-    }
-
-    /// Starts a silent, cancellable hover pre-warm on the `Auto PII` button only when `pii_mode`
-    /// is already configured and every local file required for that mode is already on disk.
-    fn maybe_start_pii_prewarm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tool != Tool::Redact
-            || !matches!(self.drag, Drag::None)
-            || self.pii_status.is_some()
-            || self.pii_prompt.is_some()
-            || self.ocr_prompt.is_some()
-        {
-            return;
-        }
-        let saved = crate::settings::load();
-        let Some(mode) = crate::pii::prewarm_eligible(saved.pii_mode) else {
-            return;
-        };
-        let ocr_engine = saved.ocr_engine;
-        let det_key = crate::pii::DetectionKey::for_editor(&self.model);
-        if !self.pii_cache.should_start_prewarm(det_key, mode, ocr_engine) {
-            return;
-        }
-
-        self.spawn_pii_scan(det_key, mode, ocr_engine, false, true, window, cx);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn spawn_pii_scan(
-        &mut self,
-        det_key: crate::pii::DetectionKey,
-        mode: PiiMode,
-        ocr_engine: Option<OcrEngine>,
-        need_download: bool,
-        silent_prewarm: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pii_cache.clear_prewarm();
-        self.pii_prewarm_doc = None;
-        self.pii_request = self.pii_request.wrapping_add(1);
-        let request = self.pii_request;
-        let cancel = Arc::new(AtomicBool::new(false));
-        if let Some(prev) = self.pii_cancel.replace(cancel.clone()) {
-            prev.store(true, Ordering::Relaxed);
-        }
-        let doc_snapshot = if silent_prewarm {
-            self.pii_cache.begin_prewarm(request, det_key, mode, ocr_engine);
-            None
-        } else {
-            self.pii_status = Some(if need_download { "Downloading PII model…" } else { "Scanning for PII…" });
-            Some(self.model.doc().clone())
-        };
-        let (det_image, orient, det_layout) = self.model.render_for_detection();
-        let want_engine = crate::pii::preferred_ocr_engine(ocr_engine);
-        let cached_ocr = (!need_download)
-            .then(|| self.pii_cache.cached_ocr(det_key, want_engine).map(|o| (want_engine, o)))
-            .flatten();
-
-        cx.spawn_in(window, async move |this, cx| {
-            if need_download {
-                let cancel_dl = cancel.clone();
-                let dl = cx.background_executor().spawn(async move {
-                    crate::pii::package()
-                        .ok_or_else(|| "Unsupported device.".to_owned())?
-                        .install(Some(&cancel_dl))
-                }).await;
-                if let Err(error) = dl {
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        if this.pii_request != request || cancel.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        this.pii_status = None;
-                        this.pii_cancel = None;
-                        this.handle_pii_error(PiiMode::Model, error, window, cx);
-                    });
-                    return;
-                }
-                let still_live = this.update(cx, |this, cx| {
-                    if this.pii_request != request || cancel.load(Ordering::Relaxed) {
-                        return false;
-                    }
-                    this.pii_status = Some("Scanning for PII…");
-                    cx.notify();
-                    true
-                }).unwrap_or(false);
-                if !still_live {
-                    return;
-                }
-            }
-
-            let cancel_scan = cancel.clone();
-            let result = cx.background_executor().spawn(async move {
-                crate::pii::scan_image_with_cache(
-                    crate::pii::ScanTarget {
-                        image: &det_image,
-                        orient,
-                        layout: det_layout,
-                        existing_shapes: &[],
-                    },
-                    det_key,
-                    mode,
-                    ocr_engine,
-                    cached_ocr,
-                    &cancel_scan,
-                )
-            }).await;
-
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.pii_request != request || cancel.load(Ordering::Relaxed) {
-                    return;
-                }
-                let flight = this.pii_cache.take_prewarm(request);
-                let expected_doc = if silent_prewarm {
-                    this.pii_prewarm_doc.take()
-                } else {
-                    doc_snapshot
-                };
-                this.pii_cancel = None;
-                let should_apply = !silent_prewarm || flight.is_some_and(|f| f.promoted);
-                if should_apply {
-                    this.pii_status = None;
-                }
-                match result {
-                    Ok((outcome, cached_scan)) => {
-                        if crate::pii::DetectionKey::for_editor(&this.model) == det_key {
-                            if let Some((eng, ocr)) = &outcome.ocr {
-                                this.pii_cache.store_ocr(det_key, *eng, ocr.clone());
-                            }
-                            if cached_scan.complete {
-                                this.pii_cache.store_scan(cached_scan.clone());
-                            }
-                        }
-                        if should_apply {
-                            if !matches!(this.drag, Drag::None)
-                                || expected_doc.as_ref().is_some_and(|d| this.model.doc() != d)
-                            {
-                                cx.notify();
-                                return;
-                            }
-                            let fresh = cached_scan.to_outcome(
-                                orient,
-                                det_layout,
-                                &this.model.doc().shapes,
-                                None,
-                            );
-                            this.apply_pii_outcome(mode, fresh, window, cx);
-                        }
-                    }
-                    Err(error) => {
-                        if should_apply {
-                            this.handle_pii_error(mode, error, window, cx);
-                        }
-                    }
-                }
-            });
-        }).detach();
-    }
-
-    fn apply_pii_outcome(
-        &mut self,
-        mode: PiiMode,
-        outcome: crate::pii::ScanOutcome,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let added = self.model.add_auto_redactions(&outcome.rects);
-        if added > 0 {
-            self.selected = None;
-            self.discard_frame(window);
-        }
-        let note = if outcome.ocr_unavailable {
-            " (QR only; text OCR unavailable)"
-        } else if mode == PiiMode::Model && !outcome.used_ner {
-            " (basic scan)"
-        } else {
-            ""
-        };
-        let label: SharedString = if added == 0 && outcome.total_detected > 0 {
-            format!("Already redacted{note}").into()
-        } else if added == 0 {
-            format!("No PII found{note}").into()
-        } else if added == 1 {
-            format!("Redacted 1 item{note}").into()
-        } else {
-            format!("Redacted {added} items{note}").into()
-        };
-        self.confirm(label, cx);
-    }
-
-    fn handle_pii_error(
-        &mut self,
-        mode: PiiMode,
-        error: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(package) = crate::pii::package() {
-            let fallback = match mode {
-                PiiMode::Model => PiiMode::Basic,
-                PiiMode::Basic => PiiMode::Model,
-            };
-            self.ocr_prompt = None;
-            self.pii_prompt = Some(PiiPrompt {
-                choice: fallback,
-                installed: package.installed(),
-                error: Some(error),
-            });
-            self.focus.focus(window);
-            cx.notify();
-        } else {
-            self.confirm(error, cx);
-        }
-    }
-
     fn refocus_typing(&self, window: &mut Window) {
         if self.typing.is_some()
             && !self.format_menu
             && !self.shortcuts
-            && self.ocr_prompt.is_none()
-            && self.pii_prompt.is_none()
+            && self.prompt.is_none()
             && self.sampling_return.is_none()
             && !self.hex_focus.is_focused(window)
         {
@@ -855,29 +430,14 @@ impl EditorView {
             cx.notify();
             return;
         }
-        // Check pii_prompt before ocr_prompt to match paint z-order (pii_panel renders last).
-        if let Some(prompt) = &mut self.pii_prompt {
-            let choice = prompt.choice;
+        if let Some(prompt) = &mut self.prompt {
             match key {
-                "escape" => self.pii_prompt = None,
-                "enter" | "space" => self.apply(Action::RunAutoPii(choice), window, cx),
-                "tab" | "up" | "down" => prompt.choice = match choice {
-                    PiiMode::Basic => PiiMode::Model, PiiMode::Model => PiiMode::Basic,
-                },
-                _ => {}
-            }
-            cx.notify();
-            cx.stop_propagation();
-            return;
-        }
-        if let Some(prompt) = &mut self.ocr_prompt {
-            let choice = prompt.choice;
-            match key {
-                "escape" => self.ocr_prompt = None,
-                "enter" | "space" => self.apply(Action::ReadText(choice), window, cx),
-                "tab" | "up" | "down" => prompt.choice = match choice {
-                    OcrEngine::System => OcrEngine::Paddle, OcrEngine::Paddle => OcrEngine::System,
-                },
+                "escape" => self.prompt = None,
+                "enter" | "space" => {
+                    let action = prompt.confirm_action();
+                    self.apply(action, window, cx);
+                }
+                "tab" | "up" | "down" => prompt.toggle(),
                 _ => {}
             }
             cx.notify();

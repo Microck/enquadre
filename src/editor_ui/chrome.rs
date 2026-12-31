@@ -131,9 +131,10 @@ impl EditorView {
         // shifts; other notices (text recognition) show beside the image size instead.
         let copied = self.copied.as_ref().is_some_and(|(_, label)| label.as_ref() == "Copied");
         let notice: Option<SharedString> = self
-            .pii_status
-            .or(self.ocr_status)
-            .map(SharedString::from)
+            .pii
+            .status()
+            .map(|s| SharedString::from(s.to_owned()))
+            .or_else(|| self.ocr_status.map(SharedString::from))
             .or_else(|| self.copied.as_ref().map(|(_, label)| label.clone()).filter(|label| label.as_ref() != "Copied"));
         let brand = div()
             .flex()
@@ -527,6 +528,7 @@ impl EditorView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.pii.cancel_all();
                     this.controls[Control::Slider(slot).index()].focus(window);
                     this.slide(probe, event.position, true);
                     cx.stop_propagation();
@@ -650,8 +652,9 @@ impl EditorView {
                 items.push(self.slider(0, Probe::Strength, "Strength", cx).into_any_element());
             }
             if selected.is_none() {
-                let active = self.pii_prompt.is_some() || self.pii_status.is_some();
-                let label = if self.pii_status.is_some() { "Scanning…" } else { "Auto PII" };
+                let active = self.prompt.as_ref().is_some_and(ChoicePrompt::is_pii)
+                    || self.pii.is_busy_for_user();
+                let label = if self.pii.is_busy_for_user() { "Scanning…" } else { "Auto PII" };
                 items.push(divider().into_any_element());
                 items.push(
                     self.control(

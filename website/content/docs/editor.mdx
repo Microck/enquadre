@@ -45,12 +45,12 @@ PaddleOCR runs offline after installation. The optional download is available on
 
 **Auto PII** in the Redact bar (or **Ctrl+Shift+R**) scans the capture locally and covers detected sensitive data with solid black boxes. Every box stays editable afterward, and one **Ctrl+Z** undoes the entire batch.
 
-The first time you run **Auto PII**, choose **Use basic scan** or **Download PII model (9.7 MB)**:
+The first time you run **Auto PII**, choose **Use basic scan** or **Download PII model** (about 12.7 MB total for the local model and helper; the button shows the exact download size for your device):
 
-- **Basic scan** works immediately with no download. It detects emails, phone numbers, payment cards, IBANs, IP addresses, API keys, and bearer tokens from recognized text.
-- **PII model** downloads the local `newmean-ai/pii-small` model and helper once, then runs offline. It adds detection for person names, street addresses, account handles, and QR codes.
+- **Basic scan** works immediately with no download. It detects emails, phone numbers, payment cards, IBANs, Spanish IDs, US SSNs, IP addresses, API keys, and bearer tokens from recognized text.
+- **PII model** downloads the local `newmean-ai/pii-small` model and helper once, then runs offline. It adds detection for person names, street addresses, account handles, QR codes, and 1D barcodes.
 
-Change your default mode, download the model, or remove it anytime under **Settings → Auto-redact**. Flatpak builds use basic scan only.
+Change your default mode, download the model, or remove it anytime under **Settings → Auto-redact**. The Flatpak runtime does not include Tesseract or optional downloads, so **Auto PII** is unavailable in the Flatpak; use the AppImage or the tarball.
 
 ## Shortcuts
 

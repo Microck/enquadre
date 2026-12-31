@@ -13,6 +13,7 @@
 mod actions;
 mod canvas;
 mod chrome;
+mod detection;
 mod panels;
 
 use crate::edit::{Background, Editor, Kind, Pt, Rect, RedactStyle, Shape, pt};
@@ -34,7 +35,7 @@ use std::{
     cell::Cell,
     ops::Range,
     rc::Rc,
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -344,16 +345,38 @@ pub struct Hooks {
     pub prefs: Option<String>,
 }
 
-struct OcrPrompt {
-    choice: OcrEngine,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChoiceKind {
+    Ocr(OcrEngine),
+    Pii(PiiMode),
+}
+
+struct ChoicePrompt {
+    kind: ChoiceKind,
     installed: bool,
     error: Option<String>,
 }
 
-struct PiiPrompt {
-    choice: PiiMode,
-    installed: bool,
-    error: Option<String>,
+impl ChoicePrompt {
+    fn toggle(&mut self) {
+        self.kind = match self.kind {
+            ChoiceKind::Ocr(OcrEngine::System) => ChoiceKind::Ocr(OcrEngine::Paddle),
+            ChoiceKind::Ocr(OcrEngine::Paddle) => ChoiceKind::Ocr(OcrEngine::System),
+            ChoiceKind::Pii(PiiMode::Basic) => ChoiceKind::Pii(PiiMode::Model),
+            ChoiceKind::Pii(PiiMode::Model) => ChoiceKind::Pii(PiiMode::Basic),
+        };
+    }
+
+    fn confirm_action(&self) -> Action {
+        match self.kind {
+            ChoiceKind::Ocr(engine) => Action::ReadText(engine),
+            ChoiceKind::Pii(mode) => Action::RunAutoPii(mode),
+        }
+    }
+
+    fn is_pii(&self) -> bool {
+        matches!(self.kind, ChoiceKind::Pii(_))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -661,17 +684,10 @@ pub struct EditorView {
     format_menu: bool,
     shortcuts: bool,
     discard_choice: Option<DiscardChoice>,
-    ocr_prompt: Option<OcrPrompt>,
+    prompt: Option<ChoicePrompt>,
     ocr_status: Option<&'static str>,
-    pii_prompt: Option<PiiPrompt>,
-    pii_status: Option<&'static str>,
-    /// Independent generation and cancellation token for single-flight PII scans.
-    pii_request: usize,
-    pii_cancel: Option<Arc<AtomicBool>>,
-    /// Shared per-editor OCR/PII detection cache and in-flight hover pre-warm state.
-    pii_cache: crate::pii::PiiCache,
-    /// Document snapshot recorded when a click promotes an in-flight hover pre-warm.
-    pii_prewarm_doc: Option<crate::edit::Document>,
+    /// Per-editor OCR/PII cache, exclusive flight state, status notice, and cancel handle.
+    pii: crate::pii::PiiSession,
     /// Copy shows a short confirmation ("Copied", "Copied text", "Copied #RRGGBB") briefly; the
     /// counter ignores timers from earlier copies.
     copied: Option<(usize, SharedString)>,
@@ -698,7 +714,7 @@ impl EditorView {
         let close = hooks.close.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = this.update(cx, |this, _| {
-                this.cancel_pii_scan();
+                this.pii.cancel_all();
                 if this.star.showing {
                     this.answer_star();
                 }
@@ -751,14 +767,9 @@ impl EditorView {
             format_menu: false,
             shortcuts: false,
             discard_choice: None,
-            ocr_prompt: None,
+            prompt: None,
             ocr_status: None,
-            pii_prompt: None,
-            pii_status: None,
-            pii_request: 0,
-            pii_cancel: None,
-            pii_cache: crate::pii::PiiCache::default(),
-            pii_prewarm_doc: None,
+            pii: crate::pii::PiiSession::new(0),
             copied: None,
             copies: 0,
             copy_request: 0,
@@ -843,29 +854,9 @@ impl EditorView {
         let _ = crate::settings::update(|saved| saved.star_answered = true);
     }
 
-    /// Cancels any in-flight PII scan so stale boxes can never apply after edits or close.
-    pub(super) fn cancel_pii_scan(&mut self) {
-        self.pii_request = self.pii_request.wrapping_add(1);
-        if let Some(cancel) = self.pii_cancel.take() {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        self.pii_status = None;
-        self.pii_cache.clear_prewarm();
-        self.pii_prewarm_doc = None;
-    }
-
-    /// Cancels a pending hover-intent debounce or unpromoted silent hover pre-warm without
-    /// disturbing a user-clicked scan.
-    pub(super) fn cancel_pii_prewarm(&mut self) {
-        self.pii_cache.cancel_hover_debounce();
-        if self.pii_cache.has_unpromoted_prewarm() {
-            self.cancel_pii_scan();
-        }
-    }
-
     /// Closes the editor window, answering the star reminder if it shows.
     fn close(&mut self, window: &mut Window) {
-        self.cancel_pii_scan();
+        self.pii.cancel_all();
         if self.star.showing {
             self.answer_star();
         }
@@ -971,7 +962,6 @@ impl EditorView {
     /// Adds a pasted or dropped picture as an image layer around `center` (oriented space),
     /// selected and ready to move with the Select tool.
     fn add_layer(&mut self, pixels: RgbaImage, center: Pt, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_pii_scan();
         self.finish_text(window);
         self.drag = Drag::None;
         self.selected = self.model.add_layer(pixels, center);
@@ -1041,8 +1031,7 @@ impl EditorView {
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pii_cache
-            .prune_for_key(crate::pii::DetectionKey::for_editor(&self.model));
+        self.sync_pii();
         self.discard_frame(window);
         cx.notify();
     }
@@ -1238,9 +1227,6 @@ impl EditorView {
         self.sampling_return = None;
         self.hover_sample = None;
         self.picker = None;
-        if tool != Tool::Redact {
-            self.cancel_pii_prewarm();
-        }
         self.tool = tool;
         self.editing_fill = false;
         self.store_prefs();
@@ -1253,7 +1239,7 @@ impl EditorView {
 
 impl Drop for EditorView {
     fn drop(&mut self) {
-        self.cancel_pii_scan();
+        self.pii.cancel_all();
     }
 }
 
@@ -1308,8 +1294,7 @@ impl Render for EditorView {
 
         let ime_active = self.typing.is_some()
             && !self.shortcuts
-            && self.ocr_prompt.is_none()
-            && self.pii_prompt.is_none()
+            && self.prompt.is_none()
             && !self.format_menu
             && self.sampling_return.is_none()
             && !self.hex_focus.is_focused(window);
@@ -1460,8 +1445,7 @@ impl Render for EditorView {
             })
             .child(div().absolute().right(px(12.)).bottom(px(12.)).child(self.zoom_pill(zoom, scale, cx)))
             .when(self.star.showing, |s| s.child(div().absolute().left(px(12.)).bottom(px(12.)).child(self.star_card(cx))))
-            .when_some(self.ocr_prompt.as_ref(), |s, prompt| s.child(self.ocr_panel(prompt, window, cx)))
-            .when_some(self.pii_prompt.as_ref(), |s, prompt| s.child(self.pii_panel(prompt, cx)))
+            .when_some(self.prompt.as_ref(), |s, prompt| s.child(self.choice_panel(prompt, window, cx)))
             .when(self.shortcuts, |s| s.child(self.shortcuts_panel(cx)))
             .when_some(self.discard_choice, |s, choice| s.child(self.discard_panel(choice, cx)));
         #[cfg(target_os = "linux")]

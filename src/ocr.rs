@@ -58,6 +58,15 @@ impl OcrBox {
     pub fn is_valid(self) -> bool {
         self.x1 > self.x0 && self.y1 > self.y0
     }
+
+    pub fn to_rect(self) -> crate::edit::Rect {
+        crate::edit::Rect {
+            x: self.x0,
+            y: self.y0,
+            w: self.x1 - self.x0,
+            h: self.y1 - self.y0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -519,11 +528,11 @@ mod platform {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::{OcrResult, parse_tesseract_tsv};
+    use crate::pack_io::run_child_cancellable;
     use image::RgbaImage;
-    use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
+    use std::io::ErrorKind;
+    use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
 
     pub fn recognize(image: &RgbaImage, cancel: Option<&AtomicBool>) -> Result<OcrResult, String> {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -531,52 +540,25 @@ mod platform {
         }
         let mut png = Vec::new();
         crate::render::write_png(image, &mut png).map_err(|e| e.to_string())?;
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            return Err("Scan cancelled.".into());
-        }
-        let mut child = Command::new("tesseract")
-            .args(["-", "-", "--psm", "6", "tsv"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "Text recognition needs Tesseract: install the tesseract-ocr package.".to_owned())?;
-        let mut stdin = child.stdin.take().ok_or("tesseract has no input")?;
-        let write_thread = std::thread::spawn(move || stdin.write_all(&png));
-        let mut stdout_pipe = child.stdout.take().ok_or("tesseract has no output")?;
-        let stdout_thread = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stdout_pipe.read_to_end(&mut buf);
-            buf
-        });
-
-        let status = loop {
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = write_thread.join();
-                let _ = stdout_thread.join();
-                return Err("Scan cancelled.".into());
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = write_thread.join();
-                    let _ = stdout_thread.join();
-                    return Err(e.to_string());
+        let mut cmd = Command::new("tesseract");
+        cmd.args(["-", "-", "--psm", "6", "tsv"]);
+        let out = run_child_cancellable(cmd, Some(png), true, false, 10, cancel).map_err(|e| {
+            if e.kind() == ErrorKind::Interrupted {
+                "Scan cancelled.".to_owned()
+            } else if e.kind() == ErrorKind::NotFound {
+                if crate::update::install_method() == crate::update::InstallMethod::Flatpak {
+                    "Text recognition is unavailable in the Flatpak sandbox. Use a native package or AppImage to enable Tesseract or PaddleOCR.".to_owned()
+                } else {
+                    "Text recognition needs Tesseract. Install the tesseract-ocr package or switch to PaddleOCR in Settings.".to_owned()
                 }
+            } else {
+                format!("Could not run Tesseract ({e}). Check your tesseract-ocr install or switch to PaddleOCR in Settings.")
             }
-        };
-
-        let _ = write_thread.join();
-        let stdout = stdout_thread.join().unwrap_or_default();
-        if !status.success() {
-            return Err("tesseract could not read the image".into());
+        })?;
+        if !out.status.success() {
+            return Err("Tesseract could not read the capture. Retry or switch to PaddleOCR in Settings.".into());
         }
-        let tsv = String::from_utf8_lossy(&stdout);
+        let tsv = String::from_utf8_lossy(&out.stdout);
         Ok(parse_tesseract_tsv(&tsv, image.width(), image.height()))
     }
 }
