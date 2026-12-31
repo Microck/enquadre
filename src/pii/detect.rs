@@ -190,7 +190,10 @@ mod tests {
             "notapassword=should_not_match_123\n",
             "PASSWORD_HINT=should_not_match_456\n",
             "REDIS_URL=redis://:S3cr3tPass@host:6379/0\n",
-            "PG_URL=postgres://user:p@ss@word@db.internal:5432/prod\n"
+            "PG_URL=postgres://user:p@ss@word@db.internal:5432/prod\n",
+            "redis://admin:S3cr3t,Pass@localhost:6379/0\n",
+            "postgres://ops:p'a(s)s;w@rd@db.internal:5432/prod\n",
+            "https://host:8080?email=alice@example.com\n"
         );
         let hits = found(text, &scan_deterministic(text));
         assert!(hits.contains(&(PiiCategory::Secret, "pg_secret_val_99")), "{hits:?}");
@@ -201,6 +204,10 @@ mod tests {
         assert!(!hits.iter().any(|(_, v)| *v == "should_not_match_456"), "{hits:?}");
         assert!(hits.contains(&(PiiCategory::Secret, ":S3cr3tPass")), "{hits:?}");
         assert!(hits.contains(&(PiiCategory::Secret, "user:p@ss@word")), "{hits:?}");
+        assert!(hits.contains(&(PiiCategory::Secret, "admin:S3cr3t,Pass")), "{hits:?}");
+        assert!(hits.contains(&(PiiCategory::Secret, "ops:p'a(s)s;w@rd")), "{hits:?}");
+        assert!(!hits.iter().any(|(c, v)| *c == PiiCategory::Secret && v.contains("host:8080")), "{hits:?}");
+        assert!(hits.contains(&(PiiCategory::Email, "alice@example.com")), "{hits:?}");
     }
 
     #[test]

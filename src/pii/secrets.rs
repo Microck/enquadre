@@ -273,9 +273,10 @@ pub(super) fn scan_uri_credentials(text: &str, push: &mut impl FnMut(usize, usiz
         let mut colon = None;
         let mut at = None;
         for (idx, &ch) in rest.iter().enumerate() {
-            if ch.is_ascii_whitespace()
-                || matches!(ch, b'/' | b'?' | b'#' | b'"' | b'\'' | b')' | b']' | b'>' | b',' | b';')
-            {
+            // Stop only at RFC 3986 authority terminators (whitespace, '/', '?', '#') or
+            // non-URI wrappers ('"', '>') so valid userinfo punctuation (',', ';', '\'', '(', ')')
+            // inside passwords stays covered.
+            if ch.is_ascii_whitespace() || matches!(ch, b'/' | b'?' | b'#' | b'"' | b'>') {
                 break;
             }
             if ch == b':' && colon.is_none() {
