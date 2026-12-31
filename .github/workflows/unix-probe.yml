@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [enquadre]
-        trace: [1, 2, 3, 4]
+        tool: [ksnip]
+        trace: [1, 2, 3]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 22
     env:
@@ -29,30 +29,18 @@ jobs:
           sed -i '/tool_windows(d, root, names, .visible, capture, title_suffix);/a\        if (!capture) fprintf(stderr, "scan %.3f %.3f %zu\\n", deadline-10000, now_ms(), visible.count);' bench/linux-latency/editor.h
           bash bench/vm-ci/setup-linux.sh
           cc -O2 events.c -lX11 -o events
-      - if: matrix.tool == 'enquadre'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: bench-linux-arm64
-          path: pkg
-          run-id: 53039112330
-          github-token: ${{ github.token }}
-      - if: matrix.tool == 'enquadre'
-        run: |
-          mkdir app
-          tar -xf pkg/*.tar.xz -C app
-          mkdir -p ~/Pictures
-          printf 'onboarded on\n' > "$RUNNER_TEMP/settings.txt"
-          export ENQUADRE_TRACE=1 ENQUADRE_SETTINGS_DIR="$RUNNER_TEMP"
+      - run: |
+          sudo apt-get -y install ksnip
           xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash bench/vm-ci/linux-desktop.sh bash -ec '
             ./events &
-            app/*/Enquadre &
+            ksnip &
             sleep 3
-            "$RUNNER_TEMP/linux-latency" editor --procs Enquadre --keys ctrl+shift+F9 --action shift+Tab,return --runs 1 --out proof
+            "$RUNNER_TEMP/linux-latency" editor --procs ksnip --keys run --run "ksnip -r" --action release --runs 1 --out proof
             pid=$!
             kill $pid
             wait $pid || true
-            app/*/Enquadre &
+            ksnip &
             sleep 3
-            "$RUNNER_TEMP/linux-latency" editor --procs Enquadre --keys ctrl+shift+F9 --action shift+Tab,return --runs 4 --out timings
+            "$RUNNER_TEMP/linux-latency" editor --procs ksnip --keys run --run "ksnip -r" --action release --runs 3 --out timings
             cat timings
           '
