@@ -72,8 +72,19 @@ jobs:
           wait "$pid" || true
           defaults write "$id" LAVAtakeArea -data "$(printf '%s' '{"carbonModifiers":2560,"carbonKey":21}' | xxd -p | tr -d '\n')"
           cd "$GITHUB_WORKSPACE"
-          ( sleep 21; for i in {1..15}; do sleep 1; screencapture -x "probe-$i.png"; done ) &
-          python3 bench/vm-ci/unix.py --app "/Applications/$app" --harness bench/mac-latency/MacBench.app --output trial --keys alt+shift+4 --action thumbnail --probe-only
+          harness=bench/mac-latency/MacBench.app/Contents/MacOS/mac-latency
+          "/Applications/$app/Contents/MacOS/$exe" >/tmp/onboard.log 2>&1 &
+          pid=$!
+          sleep 8
+          "$harness" editor --app "/Applications/$app" --keys alt+shift+4 --action thumbnail --runs 1 --out setup.jsonl &
+          observer=$!
+          sleep 4
+          "$harness" input --steps 'click:120,494' --out click.json
+          wait "$observer"
+          kill "$pid"
+          wait "$pid" || true
+          python3 bench/vm-ci/unix.py --app "/Applications/$app" --harness bench/mac-latency/MacBench.app --output trial --keys alt+shift+4 --action thumbnail
+          python3 bench/vm-ci/receipts.py macos 'CleanShot X' 5.0.4 arm64 --package tool.dmg --installed "/Applications/$app" --output clean.json trial
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -81,6 +92,6 @@ jobs:
           path: |
             trial/*.jsonl
             trial/environment.json
-            probe-*.png
-            trial/*stderr.txt
+            setup.jsonl
+            clean.json
           retention-days: 7
