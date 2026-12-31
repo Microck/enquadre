@@ -1,14 +1,23 @@
 # Native cross-platform benchmark CI gate for Enquadre.
 #
 # - Builds release-shaped x64 (Windows) and ARM64 (macOS, Linux) artifacts on GitHub-hosted runners.
-# - Measures Windows x64 (Enquadre only) on Blacksmith via org dispatch against
-#   bench/vm-ci/blacksmith-x64-baseline.json.gz, and macOS then Linux strictly serially in
+# - Measures Windows x64 (Enquadre only) on GitHub-hosted Windows Server 2025 against
+#   bench/vm-ci/windows-x64-baseline.json.gz, and macOS then Linux strictly serially in
 #   OSMates VMs on the shared MacBook against bench/vm-ci/baseline.json.gz.
 name: bench
 
 on:
   workflow_dispatch:
     inputs:
+      candidate_run:
+        description: Parent bench run ID for a single Windows qualification VM
+        type: string
+      harness_sha:
+        description: Trusted benchmark source revision from the parent run
+        type: string
+      candidate_version:
+        description: Expected installer version from the parent run
+        type: string
       competitors:
         description: Optional JSON list of pinned Windows tool IDs for a baseline refresh
         type: string
@@ -67,7 +76,7 @@ env:
 
 jobs:
   benchmark:
-    if: github.event_name == 'workflow_dispatch' && inputs.competitors && !inputs.pr && !inputs.reviewed_sha
+    if: github.event_name == 'workflow_dispatch' && inputs.competitors && !inputs.candidate_run && !inputs.pr && !inputs.reviewed_sha
     runs-on: windows-2025
     timeout-minutes: 22
     strategy:
@@ -75,13 +84,20 @@ jobs:
       matrix:
         tool: ${{ fromJSON(inputs.competitors || '[]') }}
     steps:
-      - name: Require baseline CPU before qualification
+      - &cpu-check
+        name: Identify Windows CPU
+        id: cpu
         run: |
           $cpu = Get-CimInstance Win32_Processor
           Write-Host $cpu.Name
-          if ($cpu.Name.Trim() -cne 'AMD EPYC 7763 64-Core Processor' -or $cpu.NumberOfLogicalProcessors -ne 4) {
-            throw 'Different CPU allocation. No measurement started.'
+          if (!$cpu.Name -or $cpu.NumberOfLogicalProcessors -ne 4) { throw 'Invalid CPU inventory' }
+          if ($cpu.Name.Trim() -cne 'AMD EPYC 7763 64-Core Processor') {
+            'mismatch=true' >> $env:GITHUB_OUTPUT
           }
+      - &cpu-reject
+        if: steps.cpu.outputs.mismatch == 'true'
+        name: Reject different CPU allocation
+        run: throw 'Different CPU allocation. No measurement started.'
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
@@ -92,7 +108,7 @@ jobs:
           if ($env:TOOL -eq 'enquadre') { throw 'Use the candidate job for enquadre' }
           ./bench/vm-ci/windows/run.ps1 -Tool $env:TOOL
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always() && hashFiles('bench/vm-ci/windows/roster.json') != ''
+        if: always() && steps.cpu.outputs.mismatch != 'true'
         with:
           name: baseline-${{ matrix.tool }}
           path: |
@@ -103,8 +119,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  qualify-enquadre:
+    if: github.event_name == 'workflow_dispatch' && inputs.candidate_run && !inputs.competitors && !inputs.pr
+    runs-on: windows-2025
+    timeout-minutes: 22
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - *cpu-check
+      - *cpu-reject
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ inputs.harness_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bench-windows-x64
+          path: artifact
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+      - name: Measure installed Enquadre
+        env:
+          VERSION: ${{ inputs.candidate_version }}
+        run: ./bench/vm-ci/windows/run.ps1 -Tool enquadre
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: bench-receipt-windows-x64
+          path: ${{ runner.temp }}/benchmark/windows-candidate.json
+          if-no-files-found: error
+          retention-days: 7
+
   evaluator:
-    if: "!inputs.competitors"
+    if: "!inputs.competitors && !inputs.candidate_run"
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -392,88 +439,57 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    permissions:
+      actions: write
+      contents: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Dispatch Enquadre-only Blacksmith Windows x64 benchmark and evaluate gate
+      - name: Validate the Windows baseline
+        run: python3 bench/vm-ci/windows-series.py --check-baseline bench/vm-ci/windows-x64-baseline.json.gz
+      - name: Measure Enquadre on three independent Windows VMs
         env:
-          GH_TOKEN: ${{ secrets.BLACKSMITH_DISPATCH_TOKEN }}
-          RUNNER_REPO: ${{ vars.BLACKSMITH_RUNNER_REPO || 'micr-dev/enquadre-blacksmith-probe' }}
-          SOURCE_REPO: ${{ github.repository }}
-          SOURCE_RUN_ID: ${{ github.run_id }}
-          PR: ${{ inputs.pr }}
-          COMMIT_SHA: ${{ env.BENCH_SHA }}
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.head_ref || github.ref_name }}
           VERSION: ${{ needs.evaluator.outputs.version }}
         run: |
           set -euo pipefail
-          if [ -z "$GH_TOKEN" ]; then
-            if [[ -n "$PR" ]]; then
-              echo "::error::Reviewed PRs require the Blacksmith dispatch token"
-              exit 1
-            fi
-            echo "BLACKSMITH_DISPATCH_TOKEN is not configured; skipping org Blacksmith x64 dispatch."
-            exit 0
-          fi
-          python3 bench/vm-ci/windows-series.py --check-baseline bench/vm-ci/blacksmith-x64-baseline.json.gz
-          measure_windows_vm() {
-            local max_attempts=3 run_id attempt succeeded
-            succeeded=0
-            for attempt in $(seq 1 "$max_attempts"); do
-              run_id=$(gh api "repos/$RUNNER_REPO/actions/workflows/qualify-ci.yml/dispatches" \
-                -f ref=main -F return_run_details=true \
-                -f "inputs[source_repo]=$SOURCE_REPO" \
-                -f "inputs[source_run_id]=$SOURCE_RUN_ID" \
-                -f "inputs[commit]=$COMMIT_SHA" \
-                -f "inputs[version]=$VERSION" \
-                --jq '.workflow_run_id')
-              [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::Missing Blacksmith run ID"; exit 1; }
-              echo "Watching Blacksmith Enquadre-only run $series/3 (attempt $attempt/$max_attempts): https://github.com/$RUNNER_REPO/actions/runs/$run_id"
-              # return_run_details=true can return the run ID ~0.5s before GET /actions/runs/$run_id
-              # stops returning 404 on GitHub's read replicas.
-              for _ in $(seq 1 10); do
-                if gh api "repos/$RUNNER_REPO/actions/runs/$run_id" >/dev/null 2>&1; then
-                  break
-                fi
+          for series in 1 2 3; do
+            for attempt in {1..10}; do
+              run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/bench.yml/dispatches" \
+                -f "ref=$REF" -F return_run_details=true \
+                -f "inputs[candidate_run]=$GITHUB_RUN_ID" \
+                -f "inputs[harness_sha]=$GITHUB_SHA" \
+                -f "inputs[reviewed_sha]=$BENCH_SHA" \
+                -f "inputs[candidate_version]=$VERSION" --jq '.workflow_run_id')
+              [[ "$run_id" =~ ^[0-9]+$ ]]
+              echo "Windows VM $series/3, allocation $attempt: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+              endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$run_id"
+              # The dispatch response can precede visibility on GitHub's read replicas.
+              for _ in {1..10}; do
+                if gh api "$endpoint" --silent; then break; fi
                 sleep 2
               done
-              if gh run watch "$run_id" -R "$RUNNER_REPO" --exit-status; then
-                succeeded=1
+              while [[ $(gh api "$endpoint" --jq .status) != completed ]]; do sleep 15; done
+              if [[ $(gh api "$endpoint" --jq .conclusion) == success ]]; then
+                gh run download "$run_id" -n bench-receipt-windows-x64 -D "receipts-x64/$run_id"
                 break
               fi
-              # Only retry when the run completed with conclusion "failure" solely because
-              # Blacksmith landed on a non-baseline host CPU in the fast preflight step.
-              run_failed=$(gh api "repos/$RUNNER_REPO/actions/runs/$run_id" \
-                --jq '.status == "completed" and .conclusion == "failure"' \
-                2>/dev/null || echo false)
-              is_cpu_mismatch=false
-              if [[ "$run_failed" == "true" ]]; then
-                is_cpu_mismatch=$(gh api "repos/$RUNNER_REPO/actions/runs/$run_id/jobs" \
-                  --jq '(.jobs | length > 0 and all(.status == "completed" and (.conclusion == "failure" or .conclusion == "success")) and any(.conclusion == "failure")) and ([.jobs[] | select(.conclusion == "failure") | [.steps[]? | select(.conclusion == "failure") | .name] | length > 0 and all(. == "Require baseline CPU before qualification")] | all)' \
-                  2>/dev/null || echo false)
-              fi
-              if [[ "$is_cpu_mismatch" == "true" ]]; then
-                if (( attempt < max_attempts )); then
-                  echo "::warning::Blacksmith run $run_id failed baseline CPU preflight (attempt $attempt/$max_attempts); retrying in 10s."
-                  sleep 10
-                  continue
-                fi
-                echo "::error::Blacksmith run $run_id failed baseline CPU preflight after $max_attempts attempts."
-              fi
-              exit 1
+              # Never replace a measurement. Retry only an explicit CPU rejection before setup.
+              gh api "$endpoint/jobs" |
+                jq -e '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name] == ["Reject different CPU allocation"]'
+              (( attempt < 10 )) || exit 1
             done
-            [[ "$succeeded" -eq 1 ]] || exit 1
-            gh run download "$run_id" -R "$RUNNER_REPO" -n bench-receipt-windows-x64 -D "receipts-x64/$run_id"
-          }
-          for series in 1 2 3; do
-            measure_windows_vm
           done
+      - name: Evaluate the Windows series
+        run: |
           python3 bench/vm-ci/windows-series.py --candidate receipts-x64 --output receipts-x64/windows-candidate.json
           python3 bench/vm-ci/summarize.py \
-            --baseline bench/vm-ci/blacksmith-x64-baseline.json.gz \
+            --baseline bench/vm-ci/windows-x64-baseline.json.gz \
             --receipts-dir receipts-x64 \
             --platforms windows \
-            --commit "$COMMIT_SHA" \
+            --commit "$BENCH_SHA" \
             --candidate-out candidate-x64.json \
             --report-out gate-report-x64.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
