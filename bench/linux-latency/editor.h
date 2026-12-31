@@ -159,6 +159,10 @@ static Window root_frame(Display *d, Window root, Window client) {
     return None;
 }
 
+static unsigned long marker_color(unsigned run) {
+    return (0x8340d0u + 0x030000u * run) & 0xffffffu;
+}
+
 // The drag spans 30-60% of the screen. Put three broad bands across that crop
 // so a scaled preview still has solid pixels away from the band boundaries.
 static void paint_marker(Display *d, Window pattern, unsigned long colors[3]) {
@@ -258,7 +262,7 @@ static int editor_cmd(int argc, char **argv) {
         }
         XFree(children);
         if (!count) fail("pattern is missing");
-        unsigned long colors[] = {0x32ba75, 0x8340d0 + 0x030000 * run, 0xea7231};
+        unsigned long colors[] = {0x32ba75, marker_color(run), 0xea7231};
         paint_marker(d, pattern, colors);
         WindowSet old = {0};
         tool_windows(d, root, names, &old, 0, NULL);

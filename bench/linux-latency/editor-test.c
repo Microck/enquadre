@@ -94,12 +94,14 @@ int main(void) {
     Window root = DefaultRootWindow(d);
     Window target = XCreateSimpleWindow(d, root, 0, 0, W, H, 0, 0, 0);
     XMapWindow(d, target);
-    unsigned long colors[] = {0x32ba75, 0x8340d0, 0xea7231};
+    unsigned long colors[] = {0x32ba75, marker_color(41), 0xea7231};
     assert(!marker_visible(d, root, target, colors));
     paint_marker(d, target, colors);
     assert(marker_visible(d, root, target, colors));
-    colors[1] += 0x030000;
+    colors[1] = marker_color(42);
     assert(!marker_visible(d, root, target, colors));
+    paint_marker(d, target, colors);
+    assert(marker_visible(d, root, target, colors));
     Window cover = XCreateSimpleWindow(d, root, 0, 0, W, H, 0, 0, 0);
     XMapWindow(d, cover);
     paint_marker(d, cover, colors);
