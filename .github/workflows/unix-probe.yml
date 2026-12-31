@@ -1,0 +1,35 @@
+name: Unix desktop qualification
+on:
+  push:
+    branches: [ci/verified-linux-rivals]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [flameshot, ksnip, kde-spectacle, shutter]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    env:
+      TOOL: ${{ matrix.tool }}
+      PYTHONDONTWRITEBYTECODE: 1
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify Neoverse N2 before installing
+        run: |
+          lscpu | grep -E '^Model name: +Neoverse-N2$'
+      - run: bash bench/vm-ci/setup-linux.sh
+      - run: bash bench/vm-ci/linux-series.sh "$TOOL"
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ matrix.tool }}-linux
+          path: |
+            trial
+            *.json
+          retention-days: 7
