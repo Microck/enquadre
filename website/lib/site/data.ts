@@ -754,7 +754,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: 'How does Auto PII redaction work?',
         answer: [
-          'Press Ctrl+Shift+R (Cmd+Shift+R on macOS) or click Auto PII in the Redact bar. Basic scan runs immediately with no download using local OCR and deterministic rules for emails, phone numbers, payment cards, IBANs, Spanish IDs, US SSNs, IP addresses, API keys, URI credentials, and bearer tokens.',
+          'Press Ctrl+Shift+R (Cmd+Shift+R on macOS) or click Auto PII in the Redact bar. Basic scan needs no PII download and uses local OCR (built-in on Windows and macOS, or tesseract-ocr on Linux; see the Linux docs for PaddleOCR reuse) with deterministic rules for emails, phone numbers, payment cards, IBANs, Spanish IDs, US SSNs, IP addresses, API keys, URI credentials, and bearer tokens.',
           'An optional 12.7 MB local download adds the pinned newmean-ai/pii-small model (Apache-2.0) and the short-lived enquadre-pii helper (verified by SHA-256 and minisign) to also detect person names, street addresses, account handles, dates of birth, QR codes, and 1D barcodes offline. Auto-redacted boxes default to solid black, stay editable, and undo in one Ctrl+Z. Auto PII is unavailable in the Flatpak sandbox; use the AppImage or tarball on Linux.',
         ],
       },

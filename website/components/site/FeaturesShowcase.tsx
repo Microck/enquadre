@@ -988,6 +988,7 @@ export function WorkflowVisualGrid() {
   const [piiMode, setPiiMode] = useState<PiiDemoMode>('model');
   const [piiStep, setPiiStep] = useState<'idle' | 'hover' | 'scan' | 'redacted'>('redacted');
   const [piiPaused, setPiiPaused] = useState(false);
+  const [piiAnnouncement, setPiiAnnouncement] = useState('');
   const piiManualTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   // Card 9: Miniature Alloy settings.txt + live after-capture hook output feed.
@@ -1031,6 +1032,8 @@ export function WorkflowVisualGrid() {
   // Card 8 autoplay: cursor clicks Auto PII -> local scan sweep -> solid black redaction boxes applied.
   useEffect(() => {
     if (!visible || piiPaused) return;
+    piiManualTimersRef.current.forEach(clearTimeout);
+    piiManualTimersRef.current = [];
     let timers: ReturnType<typeof setTimeout>[] = [];
 
     const runCycle = () => {
@@ -1067,11 +1070,19 @@ export function WorkflowVisualGrid() {
     ocrManualTimersRef.current = [t];
   };
 
-  const triggerManualPii = () => {
+  const triggerManualPii = (targetMode: PiiDemoMode = piiMode) => {
     setPiiPaused(true);
     piiManualTimersRef.current.forEach(clearTimeout);
+    setPiiAnnouncement('');
     setPiiStep('scan');
-    const t = setTimeout(() => setPiiStep('redacted'), 860);
+    const t = setTimeout(() => {
+      setPiiStep('redacted');
+      setPiiAnnouncement(
+        targetMode === 'basic'
+          ? 'Basic scan complete: redacted 2 items in solid black.'
+          : 'PII model scan complete: redacted 4 items including name and QR code in solid black.',
+      );
+    }, 860);
     piiManualTimersRef.current = [t];
   };
 
@@ -1242,7 +1253,10 @@ export function WorkflowVisualGrid() {
       {/* Card 8: Local PII auto-redaction inside miniature GPUI Editor chrome */}
       <div
         className="feat-card"
-        onMouseEnter={() => setPiiPaused(true)}
+        onMouseEnter={() => {
+          setPiiPaused(true);
+          setPiiStep((s) => (s === 'scan' ? 'redacted' : s));
+        }}
         onMouseLeave={() => setPiiPaused(false)}
       >
         <div className="feat-stage feat-stage-capture feat-stage-dots">
@@ -1260,7 +1274,7 @@ export function WorkflowVisualGrid() {
                   className={`feat-chip${piiMode === id ? ' is-on' : ''}`}
                   onClick={() => {
                     setPiiMode(id);
-                    triggerManualPii();
+                    triggerManualPii(id);
                   }}
                 >
                   {label}
@@ -1294,8 +1308,14 @@ export function WorkflowVisualGrid() {
                 type="button"
                 className={`feat-ocr-btn${piiStep === 'hover' ? ' is-hover' : ''}${piiStep === 'scan' ? ' is-active' : ''}${piiStep === 'redacted' ? ' is-done' : ''}`}
                 title="Auto-redact PII (Ctrl+Shift+R)"
-                aria-label="Run local Auto PII redaction"
-                onClick={triggerManualPii}
+                aria-label={
+                  piiStep === 'redacted'
+                    ? 'Redacted: run local Auto PII again'
+                    : piiStep === 'scan'
+                      ? 'Scanning capture locally'
+                      : 'Run local Auto PII redaction'
+                }
+                onClick={() => triggerManualPii(piiMode)}
               >
                 <MaskIcon name={piiStep === 'redacted' ? 'tick.svg' : 'scan-text.svg'} size={12} />
                 <span>{piiStep === 'redacted' ? 'Redacted' : 'Auto PII'}</span>
@@ -1375,11 +1395,14 @@ export function WorkflowVisualGrid() {
               clicking={piiStep === 'scan'}
               visible={!piiPaused}
             />
+            <span className="docs-sr-only" role="status" aria-live="polite">
+              {piiAnnouncement}
+            </span>
           </div>
         </div>
         <div className="feat-meta">
           <h3>Local PII auto-redaction</h3>
-          <p>Cover secrets, emails, cards, and IBANs with no download, or add the 12.7 MB local model for names, addresses, QR codes, and 1D barcodes in solid black.</p>
+          <p>Cover secrets, emails, cards, and IBANs with local OCR and no PII download (tesseract-ocr on Linux), or add the 12.7 MB model for names, addresses, QR codes, and 1D barcodes in solid black.</p>
         </div>
       </div>
 
