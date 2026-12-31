@@ -49,11 +49,22 @@ jobs:
     if: >-
       (github.event_name != 'workflow_dispatch' || inputs.platforms != 'unix') &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: outline
+            flags: -C llvm-args=-enable-machine-outliner=always
+          - id: merge
+            flags: -C llvm-args=-enable-machine-outliner=always -C llvm-args=-enable-merge-functions -C llvm-args=-machine-outliner-reruns=2
+          - id: compact
+            flags: -C llvm-args=-enable-machine-outliner=always -C llvm-args=-enable-merge-functions -C llvm-args=-machine-outliner-reruns=2 -C llvm-args=-inline-threshold=0
     needs: evaluator
     runs-on: windows-latest
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.evaluator.outputs.version }}
+      RUSTFLAGS: -C target-feature=+crt-static ${{ matrix.flags }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -91,6 +102,7 @@ jobs:
               sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLower()
             }
           })
+          Write-Host "Installed bytes: $(($files | Measure-Object bytes -Sum).Sum)"
           $files | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath bench-dist/installed-inventory.json
           [ordered]@{
             commit         = $env:BENCH_SHA
@@ -101,7 +113,7 @@ jobs:
           } | ConvertTo-Json | Set-Content -LiteralPath bench-dist/metadata.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: bench-windows-x64
+          name: bench-windows-x64-${{ matrix.id }}
           path: bench-dist/*
           if-no-files-found: error
           retention-days: 7
@@ -112,13 +124,14 @@ jobs:
     timeout-minutes: 18
     env:
       VERSION: ${{ needs.evaluator.outputs.version }}
+      RUSTFLAGS: -C target-feature=+crt-static ${{ matrix.flags }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: bench-windows-x64
+          name: bench-windows-x64-${{ matrix.id }}
           path: artifact
       - run: ./bench/vm-ci/windows/run.ps1 -Tool enquadre -ProbeOnly
       - if: always()
