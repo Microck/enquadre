@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - run: bash bench/vm-ci/setup-linux.sh
+      - run: bash bench/vm-ci/setup-linux.sh && sudo apt-get install -y scrot
       - if: matrix.tool == 'enquadre'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -51,21 +51,23 @@ jobs:
       matrix:
         tool: [CleanShot]
     runs-on: macos-26
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       TOOL: ${{ matrix.tool }}
     steps:
+      - name: Install downloader
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q git+https://github.com/Microck/ravenbin-cli.git@c683a8456551c683298ecfc341146c0ff2357b89
+      - name: Verify the original benchmark package
+        env:
+          URL: ${{ secrets.BENCH_91_DMG }}
+          RAVENBIN_CHROMIUM_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: |
+          "$RUNNER_TEMP/venv/bin/ravenbin" download "$URL" --output tool.dmg >/dev/null 2>&1
+          echo "548bf424e9779aca821665b77b5e983841059a0c4e5db2462c054f92fab9d5f1  tool.dmg" | shasum -a 256 -c
       - name: Check first-run requirements
         run: |
-          if [[ $TOOL = Shottr ]]; then
-            url=https://shottr.cc/dl/Shottr-1.10.0b.dmg
-            hash=2294be936928096f328fae2f82583c765cf5352c28b6942eabaed1cbf61369b4
-          else
-            url=https://updates.getcleanshot.com/v3/CleanShot-X-5.0.4.dmg
-            hash=6c185fa72f1b3c9c0523667c5092d123b1580b94d6f29b24421eb7286eceef77
-          fi
-          curl -fsSL "$url" -o tool.dmg
-          echo "$hash  tool.dmg" | shasum -a 256 -c
           mkdir mount
           hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" tool.dmg
           app=$(basename mount/*.app)
@@ -79,7 +81,7 @@ jobs:
           "$app/Contents/MacOS/$exe" >/tmp/app.log 2>&1 &
           pid=$!
           sleep 7
-          screencapture -x "$GITHUB_WORKSPACE/before.png"
+
           osascript <<OSA
           tell application "System Events"
             tell (first process whose unix id is $pid)
@@ -90,11 +92,13 @@ jobs:
           end tell
           OSA
           sleep 12
-          defaults read "$id" | grep -Ei 'onboard|tutorial|first|welcome|shortcut|area|hotkey|launch' || true
-          screencapture -x "$GITHUB_WORKSPACE/first.png"
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ${{ matrix.tool }}-setup
-          path: "*.png"
-          retention-days: 1
+          osascript <<OSA
+          tell application "System Events"
+            tell (first process whose unix id is $pid)
+              log (get count of windows)
+              repeat with w in windows
+                log (get name of buttons of w)
+              end repeat
+            end tell
+          end tell
+          OSA

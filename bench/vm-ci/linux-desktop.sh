@@ -15,4 +15,5 @@ for i in {1..50}; do
   sleep .1
 done
 xprop -root _NET_CLIENT_LIST_STACKING | grep "0x"
+(sleep 20; for _ in {1..13}; do scrot "trial/screen-$SECONDS.png"; xwininfo -root -tree | grep -i shutter | head -8; sleep 1; done) &
 exec "$@"
