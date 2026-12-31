@@ -9,9 +9,9 @@ copying pixels internally.
 
 1. The fixture draws a new numbered marker for each read. On the 64 Hz
    desktop the observer starts at most one read per 15.625 ms. A slow
-   desktop read consumes that interval so it can sample again immediately. Before pressing
-   the shortcut, the observer must see the fixture in front and at least
-   two changes in the last 150 ms.
+   desktop read consumes that interval so it can sample again immediately.
+   Before pressing the shortcut, the observer must see the fixture in front
+   and at least two changes in the last 150 ms.
 2. The clock starts immediately before the key-down events. An independent
    thread keeps drawing and reading the desktop while the keys are held.
 3. The same capture window must cover both test points throughout a read.
