@@ -176,6 +176,23 @@ impl SoftwareRenderer {
         }
     }
 
+    #[cfg(all(not(target_os = "windows"), feature = "x11"))]
+    pub(crate) fn x11_mapped(&mut self) -> anyhow::Result<()> {
+        use surface::FirstFrame;
+        use x11rb::{connection::Connection, protocol::xproto::ConnectionExt};
+
+        if let Surface::X11 { connection, window, gc, first_frame, .. } = &mut self.surface
+            && let FirstFrame::Ready(pixmap) = std::mem::replace(first_frame, FirstFrame::Mapped)
+        {
+            // CopyArea clips to both drawables if the window manager changed the size.
+            connection.copy_area(pixmap, *window, *gc, 0, 0, 0, 0,
+                self.size.width.0 as u16, self.size.height.0 as u16)?;
+            connection.free_pixmap(pixmap)?;
+            connection.flush()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
         #[cfg(target_os = "windows")]
         if self.size != size {

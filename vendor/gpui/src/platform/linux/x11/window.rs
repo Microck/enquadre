@@ -957,6 +957,10 @@ impl X11WindowStatePtr {
         }
     }
 
+    pub(super) fn mapped(&self) {
+        self.state.borrow_mut().renderer.x11_mapped().log_err();
+    }
+
     pub fn refresh(&self, request_frame_options: RequestFrameOptions) {
         let mut cb = self.callbacks.borrow_mut();
         if let Some(ref mut fun) = cb.request_frame {
