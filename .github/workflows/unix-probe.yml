@@ -1,0 +1,90 @@
+name: Unix desktop qualification
+on:
+  push:
+    branches: [ci/rgb24-qualification]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [flameshot, ksnip, kde-spectacle, shutter]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    env:
+      TOOL: ${{ matrix.tool }}
+      PYTHONDONTWRITEBYTECODE: 1
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify Neoverse N2 before installing
+        run: |
+          lscpu | grep -E '^Model name: +Neoverse-N2$'
+      - run: bash bench/vm-ci/setup-linux.sh
+      - run: bash bench/vm-ci/linux-series.sh "$TOOL"
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ matrix.tool }}-linux
+          path: |
+            trial
+            *.json
+          retention-days: 7
+  full:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    env:
+      VERSION: 0.1.23
+      BENCH_SHA: 1d99c09b9aa0d711ffe566cefacf366a52400132
+    steps:
+      - name: Verify Neoverse N2 before installing
+        run: |
+          lscpu | grep -E '^Model name: +Neoverse-N2$'
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bench-linux-arm64
+          path: pkg
+          run-id: 53046648937
+          github-token: ${{ github.token }}
+      - run: bash bench/vm-ci/run-unix.sh linux
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-candidate
+          path: bench-out
+          retention-days: 7
+  long-series:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    env:
+      VERSION: 0.1.23
+      BENCH_SHA: 1d99c09b9aa0d711ffe566cefacf366a52400132
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bench-linux-arm64
+          path: pkg
+          run-id: 53046648937
+          github-token: ${{ github.token }}
+      - run: |
+          bash bench/vm-ci/setup-linux.sh
+          mkdir app
+          tar -xf pkg/*.tar.xz -C app
+          printf 'onboarded on\n' > "$RUNNER_TEMP/settings.txt"
+          export ENQUADRE_SETTINGS_DIR="$RUNNER_TEMP"
+          xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash bench/vm-ci/linux-desktop.sh bash -ec '
+            app/*/Enquadre &
+            sleep 3
+            "$RUNNER_TEMP/linux-latency" editor --procs Enquadre --keys ctrl+shift+F9 --action shift+Tab,return --runs 43 --out timings
+            tail -3 timings
+          '
+          jq -es 'length == 43 and .[42].run == 42 and all(.how == "pixels" and .closed and .ms > 0)' timings
