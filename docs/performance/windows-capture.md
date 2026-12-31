@@ -64,6 +64,11 @@ updates. Its results cannot be rescored under this protocol. Refresh the
 whole Windows baseline when the observer changes. The macOS and Linux
 observers have separate baselines.
 
+Lightshot’s Inno Setup installer writes a new uninstall log on each VM.
+The baseline records all three hashes for `unins000.dat` and counts its
+full size. Its path and byte count must match on every VM. All other
+installed files must also have identical hashes.
+
 ## Refresh the stored Windows baseline
 
 Routine CI runs only enquadre. Refresh all competitors once after a change

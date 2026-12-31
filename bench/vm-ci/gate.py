@@ -146,7 +146,7 @@ def validate_windows_series(tool, environment, name):
             f"{name}: expected {WINDOWS_RUNS} independent Windows runs using {CAPTURE_PROTOCOL}. "
             "Remeasure with the current observer.")
     owners = {Path(file["path"]).name.casefold() for file in tool["package"]["installed_files"]
-              if file["sha256"] == tool["executable_sha256"]}
+              if file.get("sha256") == tool["executable_sha256"]}
     expected_job = "qualify-enquadre" if name == "enquadre" else "benchmark"
     jobs, machines = set(), set()
     for run in runs:
@@ -213,7 +213,12 @@ def measurements(tool, platform, name):
     require(files and len({f["path"] for f in files}) == len(files),
             "missing or duplicate installed file inventory")
     for file in files:
-        sha256(file["sha256"], file["path"])
+        if platform == "windows" and name == "Lightshot" and file["path"] == "unins000.dat" and "run_hashes" in file:
+            require(len(file["run_hashes"]) == WINDOWS_RUNS, "missing uninstall log hash")
+            for digest in file["run_hashes"]:
+                sha256(digest, file["path"])
+        else:
+            sha256(file["sha256"], file["path"])
         require(type(file["bytes"]) is int and file["bytes"] >= 0,
                 "invalid installed file size")
     values["installed_bytes"] = [positive(sum(f["bytes"] for f in files), "installed bytes")]

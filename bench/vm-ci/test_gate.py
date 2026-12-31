@@ -149,6 +149,10 @@ class PublicationTests(unittest.TestCase):
                         path = receipts / job / "windows-candidate.json"
                     else:
                         path = rivals / name / job / "receipt.json"
+                    if name == "Lightshot":
+                        tool["package"]["installed_files"][1:] = [
+                            {"path": "unins000.dat", "bytes": 12, "sha256": str(index) * 64}
+                        ]
                     path.parent.mkdir(parents=True)
                     path.write_text(json.dumps({"environment": environment, "run_environments": [environment],
                                                 "tool": {**tool, "runs": [run], "capture_sources": capture_sources()}, "metrics": {"first_ms": 999}}))
@@ -157,6 +161,10 @@ class PublicationTests(unittest.TestCase):
             series = [sys.executable, Path(__file__).with_name("windows-series.py")]
             subprocess.run([*series, "--baseline", rivals, "--runner", runner, "--output", stored], check=True)
             subprocess.run([*series, "--check-baseline", stored], check=True)
+            lightshot = load_json(stored)["platforms"]["windows"]["competitors"]["Lightshot"]
+            self.assertEqual(lightshot["package"]["installed_files"][1]["run_hashes"],
+                             [str(i) * 64 for i in range(3)])
+            self.assertEqual(measurements(lightshot, "windows", "Lightshot")["installed_bytes"], 32)
             combine = [*series, "--candidate", receipts, "--output", receipts / "windows-candidate.json"]
             subprocess.run(combine, check=True)
             summary = root / "summary.md"

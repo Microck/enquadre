@@ -13,6 +13,7 @@ from gate import (
     load_json,
     measurements,
     require,
+    sha256,
     validate_windows_series,
 )
 
@@ -23,6 +24,7 @@ def combine(folder, name, filename):
     paths = sorted(folder.glob(f"*/{filename}"))
     require(len(paths) == WINDOWS_RUNS, f"{name}: expected {WINDOWS_RUNS} receipts in {folder}")
     runs = []
+    uninstall_hashes = []
     for path in paths:
         receipt = load_json(path)
         environment = receipt["environment"]
@@ -33,6 +35,13 @@ def combine(folder, name, filename):
         require(receipt["run_environments"] == [environment] and len(tool["runs"]) == 1,
                 f"{path}: expected one VM per receipt")
         tool["package"]["installed_files"].sort(key=lambda file: file["path"])
+        # Inno Setup generates the uninstall log during installation.
+        for file in tool["package"]["installed_files"]:
+            if name == "Lightshot" and file["path"] == "unins000.dat":
+                digest = file.pop("sha256")
+                sha256(digest, file["path"])
+                uninstall_hashes.append(digest)
+                file["run_hashes"] = uninstall_hashes
         run, = tool.pop("runs")
         if not runs:
             identity, reference = tool, environment
