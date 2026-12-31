@@ -44,7 +44,7 @@ static BOOL same_rect(RECT a, RECT b) {
     return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
 }
 
-static BOOL enumerate_dxgi(MONITORINFOEXW monitor_info) {
+static BOOL enumerate_dxgi(MONITORINFOEXW monitor_info, LUID source_id) {
     IDXGIFactory1 *factory;
     if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return fail(L"CreateDXGIFactory1 failed");
     UINT matches = 0;
@@ -64,9 +64,8 @@ static BOOL enumerate_dxgi(MONITORINFOEXW monitor_info) {
                             d.AttachedToDesktop, r.left, r.top, r.right, r.bottom, d.Rotation, adapter_desc.Description);
                     if (d.AttachedToDesktop && !wcscmp(d.DeviceName, monitor_info.szDevice) &&
                         same_rect(r, monitor_info.rcMonitor) &&
-                        luid_high(adapter_desc.AdapterLuid) == luid_high(pinned_path.sourceInfo.adapterId) &&
-                        adapter_desc.AdapterLuid.LowPart == pinned_path.sourceInfo.adapterId.LowPart &&
-                        !wcscmp(pinned_target.monitorFriendlyDeviceName, L"HyperVMonitor") &&
+                        luid_high(adapter_desc.AdapterLuid) == luid_high(source_id) &&
+                        adapter_desc.AdapterLuid.LowPart == source_id.LowPart &&
                         !wcscmp(adapter_desc.Description, L"Microsoft Basic Render Driver")) {
                         wprintf(L"adapter\t%08x:%08lx\t%04x\t%04x\t%08x\t%u\t%u\t%ls\n",
                                 luid_high(adapter_desc.AdapterLuid), adapter_desc.AdapterLuid.LowPart,
@@ -146,7 +145,8 @@ static BOOL enumerate_paths(void) {
         wprintf(L"monitor-pin\t%ls\t%ls\t%u\t%04x\t%04x\t%u\n", pinned_monitor.szDevice,
                 pinned_target.monitorDevicePath, pinned_target.flags.edidIdsValid,
                 pinned_target.edidManufactureId, pinned_target.edidProductCodeId, pinned_target.connectorInstance);
-        ok = enumerate_dxgi(pinned_monitor);
+        ok = !wcscmp(pinned_target.monitorFriendlyDeviceName, L"HyperVMonitor") &&
+             enumerate_dxgi(pinned_monitor, pinned_path.sourceInfo.adapterId);
     }
 done:
     free(modes);
