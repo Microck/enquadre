@@ -17,7 +17,7 @@
 //                                                a scripted session for checking a capture screen
 //                                                by hand; drag and click take points, top-left
 //   clip  --out <file>                           the clipboard image's size in pixels, or none
-//   editor --app <bundle> --keys <chord> --action release|overlay|thumbnail|keys [--runs 11] --out <file>
+//   editor --app <bundle> --keys <chord> --action release|release-resize|overlay|thumbnail|keys [--runs 11] --out <file>
 //   pattern --app <bundle> --keys <chord> [--runs 21] [--gap 1500] --out <file>
 //                                                content-checked timing over the harness's own
 //                                                test pattern (see patternRuns)
@@ -405,6 +405,7 @@ struct VisibleWindow {
     let id: Int
     let pid: pid_t
     let bounds: CGRect
+    let dockBackdrop: Bool
 }
 
 func visibleWindows() -> [VisibleWindow] {
@@ -419,8 +420,69 @@ func visibleWindows() -> [VisibleWindow] {
               // window. They are system overlays, not windows that cover the pattern or a tool's editor.
               w[kCGWindowOwnerName as String] as? String != "Window Server",
               rect.intersects(displayBounds), rect.width > 1, rect.height > 1 else { return nil }
-        return VisibleWindow(id: id, pid: pid, bounds: rect)
+        // The Dock's full-display backing window can sit above a normal editor
+        // even when the Dock itself is hidden. Its bounds do not imply occlusion.
+        let dockBackdrop = rect.equalTo(displayBounds)
+            && w[kCGWindowOwnerName as String] as? String == "Dock"
+            && w[kCGWindowName as String] as? String == "Dock"
+            && w[kCGWindowLayer as String] as? Int == 20
+        return VisibleWindow(id: id, pid: pid, bounds: rect, dockBackdrop: dockBackdrop)
     }
+}
+
+func axAttribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil
+}
+
+func axWindows(_ pid: pid_t) -> [AXUIElement] {
+    axAttribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? []
+}
+
+func axBounds(_ element: AXUIElement) -> CGRect? {
+    guard let position = axAttribute(element, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+          let size = axAttribute(element, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID()
+    else { return nil }
+    var origin = CGPoint.zero
+    var dimensions = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
+    return CGRect(origin: origin, size: dimensions)
+}
+
+func closeEditor(_ editor: VisibleWindow) {
+    // AppKit reports the frame including window chrome. WindowServer can
+    // report the smaller content bounds for the same editor.
+    let matches = axWindows(editor.pid).filter { window in
+        guard let bounds = axBounds(window) else { return false }
+        return bounds.contains(editor.bounds)
+            && bounds.insetBy(dx: 16, dy: 16).intersection(editor.bounds)
+                .equalTo(bounds.insetBy(dx: 16, dy: 16))
+    }
+    guard matches.count == 1, let button = axAttribute(matches[0], kAXCloseButtonAttribute),
+          CFGetTypeID(button) == AXUIElementGetTypeID(),
+          AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
+    else { fail("could not close the measured editor via its window button") }
+}
+
+// CleanShot's preview cards are accessibility dialogs with the bounds of the whole
+// Quick Access column. Identify the card by its controls and the pencil by its corner.
+func previewCard(_ window: AXUIElement) -> (annotate: CGRect, dismiss: AXUIElement)? {
+    let children = axAttribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    let buttons = children.compactMap { element -> (title: String, bounds: CGRect, element: AXUIElement)? in
+        guard axAttribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+              let bounds = axBounds(element) else { return nil }
+        return (axAttribute(element, kAXTitleAttribute) as? String ?? "", bounds, element)
+    }
+    let corners = buttons.filter { $0.title.isEmpty }
+    guard buttons.count == 6, corners.count == 4,
+          let copy = buttons.first(where: { $0.title == "Copy" })?.bounds,
+          let save = buttons.first(where: { $0.title == "Save" })?.bounds,
+          copy.midY < save.midY else { return nil }
+    let lowerLeft = corners.filter { $0.bounds.midX < copy.midX && $0.bounds.midY > save.midY }
+    let upperLeft = corners.filter { $0.bounds.midX < copy.midX && $0.bounds.midY < copy.midY }
+    guard lowerLeft.count == 1, upperLeft.count == 1 else { return nil }
+    return (lowerLeft[0].bounds, upperLeft[0].element)
 }
 
 // ksnip on macOS has no global hotkey. Record its native region command separately.
@@ -440,6 +502,10 @@ func editorRun(_ run: Int, _ bundles: [String], _ keys: String, _ pattern: NSWin
         return visibleWindows().filter { pids.contains($0.pid) }
     }
     func memory() -> Double { Double(toolPids(bundles).map(footprint).reduce(0, +)) / 1_048_576 }
+    func editorInFront(_ window: VisibleWindow) -> Bool {
+        let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        return visibleWindows().first { !$0.dockBackdrop && $0.bounds.contains(center) }?.id == window.id
+    }
     let before = Set(owned().map(\.id))
     let action = opt("action") ?? "release"
     let pressed = try startCapture(keys)
@@ -464,7 +530,10 @@ func editorRun(_ run: Int, _ bundles: [String], _ keys: String, _ pattern: NSWin
     }
     sleepMs(30)
     // Keep the opaque cover raised across release: some tools capture on mouse-up.
-    var up = before.union(owned().map(\.id))
+    let beforeRelease = owned()
+    var up = before.union(beforeRelease.map(\.id))
+    let previewsBefore = action == "thumbnail"
+        ? axWindows(capture.pid).compactMap(previewCard).map(\.annotate) : []
     var first = log.count
     var asked = mach_absolute_time()
     mouse(.leftMouseUp, point(0.6))
@@ -472,26 +541,31 @@ func editorRun(_ run: Int, _ bundles: [String], _ keys: String, _ pattern: NSWin
     var sampleFrom = asked
     var latency = "null"
     var method = "overlay"
+    var clickedPreview: CGRect?
     if action == "overlay" {
         editing = capture
     } else {
         if action == "thumbnail" {
             let released = asked
-            var thumbnail: VisibleWindow?
+            var annotate: CGRect?
             while ms(released, mach_absolute_time()) < 3000 {
-                thumbnail = owned().first { !up.contains($0.id) && $0.bounds.width >= 80 && $0.bounds.height >= 50 &&
-                    $0.bounds.width < displayBounds.width / 3 && $0.bounds.height < displayBounds.height / 3 }
-                if thumbnail != nil { break }; sleepMs(5)
+                let newButtons = axWindows(capture.pid).compactMap(previewCard).map(\.annotate)
+                    .filter { !previewsBefore.contains($0) }
+                if newButtons.count == 1 { annotate = newButtons[0]; break }
+                sleepMs(5)
             }
-            guard let thumbnail else { fail("no preview thumbnail") }
-            let point = CGPoint(x: thumbnail.bounds.midX, y: thumbnail.bounds.midY)
+            guard let annotate else { fail("no new preview with an Annotate control") }
+            let point = CGPoint(x: annotate.midX, y: annotate.midY)
             mouse(.mouseMoved, point); sleepMs(50)
-            guard visibleWindows().first(where: { $0.bounds.contains(point) })?.id == thumbnail.id else { fail("preview covered") }
+            guard visibleWindows().first(where: { !$0.dockBackdrop && $0.bounds.contains(point) })?.pid == capture.pid,
+                  axWindows(capture.pid).compactMap(previewCard).contains(where: { $0.annotate == annotate })
+            else { fail("preview covered or moved before annotation") }
+            clickedPreview = annotate
             up.formUnion(owned().map(\.id)); first = log.count
             mouse(.leftMouseDown, point); sleepMs(30)
             asked = mach_absolute_time()
             mouse(.leftMouseUp, point)
-        } else if action != "release" {
+        } else if action != "release" && action != "release-resize" {
             sleepMs(400)
             let steps = action.split(separator: ",")
             for (i, key) in steps.enumerated() {
@@ -504,11 +578,19 @@ func editorRun(_ run: Int, _ bundles: [String], _ keys: String, _ pattern: NSWin
         }
         var editorWindow: VisibleWindow?
         while ms(asked, mach_absolute_time()) < 10000 {
-            if let candidate = owned().first(where: { !up.contains($0.id) && $0.bounds.width >= 280 && $0.bounds.height >= 220 }) {
+            if let candidate = owned().first(where: { window in
+                guard window.bounds.width >= 280, window.bounds.height >= 220 else { return false }
+                if action != "release-resize" { return !up.contains(window.id) }
+                // Shottr can resize its existing startup window into the editor.
+                // The capture overlay and the smaller startup bounds are never eligible.
+                guard window.id != capture.id, window.bounds.width >= 800 else { return false }
+                if !up.contains(window.id) { return true }
+                guard let placeholder = beforeRelease.first(where: { $0.id == window.id }) else { return false }
+                return placeholder.bounds.width < 800
+            }) {
                 // The tool has created the editor. Only now may it uncover the saved crop.
                 DispatchQueue.main.sync { pattern.level = .normal }
-                let center = CGPoint(x: candidate.bounds.midX, y: candidate.bounds.midY)
-                if visibleWindows().first(where: { $0.bounds.contains(center) })?.id == candidate.id {
+                if editorInFront(candidate) {
                     editorWindow = candidate
                     break
                 }
@@ -530,14 +612,29 @@ func editorRun(_ run: Int, _ bundles: [String], _ keys: String, _ pattern: NSWin
         latency = String(format: "%.1f", ms(asked, presented))
     }
     sleepMs(max(0, Int(3000 - ms(sampleFrom, mach_absolute_time()))))
-    guard visibleWindows().first(where: { $0.bounds.contains(CGPoint(x: editing.bounds.midX, y: editing.bounds.midY)) })?.id == editing.id else { fail("editing window lost foreground") }
+    guard editorInFront(editing) else { fail("editing window lost foreground") }
     let editingMB = memory()
-    press(action == "overlay" ? "esc" : "cmd+w", to: editing.pid)
+    if action == "overlay" { press("esc", to: editing.pid) } else { closeEditor(editing) }
     let closing = mach_absolute_time()
     while owned().contains(where: { $0.id == editing.id }) && ms(closing, mach_absolute_time()) < 5000 { sleepMs(25) }
     guard !owned().contains(where: { $0.id == editing.id }) else { fail("editing window still open") }
     sleepMs(3000)
-    emit(String(format: "{\"run\":%d,\"ms\":%@,\"how\":\"%@\",\"editor_mb\":%.1f,\"after_mb\":%.1f,\"closed\":true}", run, latency, method, editingMB, memory()))
+    let afterMB = memory()
+    if let clickedPreview,
+       let preview = axWindows(capture.pid).compactMap(previewCard).first(where: { $0.annotate == clickedPreview }) {
+        guard AXUIElementPerformAction(preview.dismiss, kAXPressAction as CFString) == .success
+        else { fail("preview did not dismiss after memory sampling") }
+        let dismissing = mach_absolute_time()
+        while axWindows(capture.pid).compactMap(previewCard).contains(where: { $0.annotate == clickedPreview }) {
+            guard ms(dismissing, mach_absolute_time()) < 1500 else { fail("preview remained open") }
+            sleepMs(20)
+        }
+    }
+    if clickedPreview != nil {
+        // The pencil tooltip lives above the fixture until the pointer leaves.
+        mouse(.mouseMoved, point(0.5))
+    }
+    emit(String(format: "{\"run\":%d,\"ms\":%@,\"how\":\"%@\",\"editor_mb\":%.1f,\"after_mb\":%.1f,\"closed\":true}", run, latency, method, editingMB, afterMB))
 }
 
 /// The content-checked timing. The harness covers the whole screen with its own test pattern
@@ -597,10 +694,16 @@ func patternRuns(_ bundles: [String], editor: Bool) async throws {
         guard CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { fail("display is asleep") }
         let screens = DispatchQueue.main.sync(execute: { NSScreen.screens.count })
         guard screens == 1 else { fail("\(screens) displays are active") }
-        let first = visibleWindows().first
-        guard let first, first.id == DispatchQueue.main.sync(execute: { window.windowNumber }), first.bounds.equalTo(screen) else {
-            let owner = first.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName } ?? "nothing"
-            fail("pattern does not cover the display: top window belongs to \(owner), bounds \(first?.bounds ?? .zero), screen \(screen)")
+        let fixtureID = DispatchQueue.main.sync { window.windowNumber }
+        let checking = mach_absolute_time()
+        while true {
+            let first = visibleWindows().first
+            if first?.id == fixtureID && first?.bounds.equalTo(screen) == true { return }
+            if ms(checking, mach_absolute_time()) >= 1500 {
+                let owner = first.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName } ?? "nothing"
+                fail("pattern does not cover the display: top window belongs to \(owner), bounds \(first?.bounds ?? .zero), screen \(screen)")
+            }
+            sleepMs(20)
         }
     }
     checkCoverage()

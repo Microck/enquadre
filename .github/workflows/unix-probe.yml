@@ -10,38 +10,61 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [flameshot, ksnip, kde-spectacle, shutter, enquadre]
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 22
+        tool: [enquadre, Shottr]
+    runs-on: macos-26
+    timeout-minutes: 18
     env:
       TOOL: ${{ matrix.tool }}
-      PYTHONDONTWRITEBYTECODE: 1
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - run: bash bench/vm-ci/setup-linux.sh
       - if: matrix.tool == 'enquadre'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: bench-linux-arm64
+          name: bench-${{ runner.os == 'macOS' && 'macos' || 'linux' }}-arm64
           path: pkg
           run-id: 53026925885
           github-token: ${{ github.token }}
-      - if: matrix.tool == 'enquadre'
+      - if: runner.os == 'macOS'
         run: |
-          mkdir app
-          tar -xf pkg/*.tar.xz -C app
-          xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash bench/vm-ci/linux-desktop.sh \
-            python3 bench/vm-ci/unix.py --harness "$RUNNER_TEMP/linux-latency" --output trial --keys ctrl+shift+F9 --app app/*/Enquadre --action shift+Tab,return
-          python3 bench/vm-ci/receipts.py linux enquadre 0.1.23 arm64 --package pkg/*.tar.xz --installed app --output enquadre.json trial
-      - if: matrix.tool != 'enquadre'
-        run: bash bench/vm-ci/linux-series.sh "$TOOL"
+          bash bench/mac-latency/build.sh
+          if [[ $TOOL = Shottr ]]; then
+            mkdir pkg
+            curl -fsSL https://shottr.cc/dl/Shottr-1.10.0b.dmg -o pkg/Shottr.dmg
+            echo "2294be936928096f328fae2f82583c765cf5352c28b6942eabaed1cbf61369b4  pkg/Shottr.dmg" | shasum -a 256 -c
+            app=Shottr.app
+            keys=cmd+shift+2
+            action=release-resize
+          else
+            app=Enquadre.app
+            keys=cmd+shift+1
+            action=shift+tab,return
+          fi
+          mkdir mount
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" pkg/*.dmg
+          ditto "mount/$app" "$app"
+          hdiutil detach "$PWD/mount"
+          harness=bench/mac-latency/MacBench.app/Contents/MacOS/mac-latency
+          shasum -a 256 "$harness"
+          if [[ $TOOL = Shottr ]]; then
+            Shottr.app/Contents/MacOS/Shottr > /tmp/shottr-log 2>&1 &
+            pid=$!
+            sleep 7
+            "$harness" input --steps 'keys:cmd+shift+2 wait:800 drag:310,240,620,470 wait:1200' --out input.json
+            screencapture -x probe-first.png
+            defaults read cc.ffitch.shottr | grep -Ei 'action|editor|onboard|capture|open|window|first' || true
+            kill "$pid"
+            wait "$pid" || true
+          fi
+          ( for i in {1..10}; do sleep 3; screencapture -x "probe-$i.png"; done ) &
+          python3 bench/vm-ci/unix.py --app "$app" --harness bench/mac-latency/MacBench.app --output trial --keys "$keys" --action "$action" --probe-only
       - if: always()
+        run: |
+          for f in trial/*txt trial/*.log trial/*.jsonl; do if test -f "$f"; then head -25 "$f"; fi; done
+      - if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ${{ matrix.tool }}-linux
-          path: |
-            trial
-            *.json
-          retention-days: 7
+          name: ${{ matrix.tool }}-shots
+          path: probe-*.png
+          retention-days: 1
