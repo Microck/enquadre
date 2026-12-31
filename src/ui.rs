@@ -54,7 +54,7 @@ impl AssetSource for Assets {
             .find(|(name, _)| *name == path)
             .map(|(_, range)| {
                 let bytes = ICON_BYTES.get_or_init(|| {
-                    crate::fonts::inflate(include_bytes!(concat!(env!("OUT_DIR"), "/icons.deflate")))
+                    crate::fonts::inflate(include_bytes!(concat!(env!("OUT_DIR"), "/icons.lzma")))
                 });
                 Cow::Borrowed(&bytes[range.clone()])
             }))
