@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         tool: [enquadre]
-        trace: [1, 2, 3]
+        trace: [1, 2, 3, 4]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 22
     env:
@@ -26,6 +26,23 @@ jobs:
           lscpu | grep -E '^Model name: +Neoverse-N2$'
       - run: |
           sed -i '/double shown;/i\        struct timespec stamp; clock_gettime(CLOCK_REALTIME, \&stamp); fprintf(stderr, "asked %ld %f\\n", stamp.tv_sec * 1000000L + stamp.tv_nsec/1000, now_ms() - asked);' bench/linux-latency/editor.h
+          cat > "$RUNNER_TEMP/diagnostics.c" <<'EOF'
+          Window parent, root_return, *kids;
+          unsigned n;
+          XQueryTree(d, root, &root_return, &parent, &kids, &n);
+          for (unsigned j = 0; j < n; ++j) {
+              XWindowAttributes attr;
+              if (XGetWindowAttributes(d, kids[j], &attr) && attr.map_state == IsUnmapped && attr.width > 500 && is_tool(owner_pid(d, kids[j]), names)) {
+                  fprintf(stderr, "prepared %dx%d\n", attr.width, attr.height);
+                  Atom motif = XInternAtom(d, "_MOTIF_WM_HINTS", False);
+                  unsigned long hints[] = {2,0,0,0,0};
+                  XChangeProperty(d, kids[j], motif, motif, 32, PropModeReplace, (unsigned char *)hints, 5);
+              }
+          }
+          XFree(kids);
+          XSync(d, False);
+          EOF
+          sed -i "/char \*steps = strdup(action)/r $RUNNER_TEMP/diagnostics.c" bench/linux-latency/editor.h
           bash bench/vm-ci/setup-linux.sh
       - if: matrix.tool == 'enquadre'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
