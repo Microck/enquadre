@@ -6,45 +6,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: [shutter]
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 22
-    env:
-      TOOL: ${{ matrix.tool }}
-      PYTHONDONTWRITEBYTECODE: 1
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - run: bash bench/vm-ci/setup-linux.sh
-      - if: matrix.tool == 'enquadre'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: bench-linux-arm64
-          path: pkg
-          run-id: 53026925885
-          github-token: ${{ github.token }}
-      - if: matrix.tool == 'enquadre'
-        run: |
-          mkdir app
-          tar -xf pkg/*.tar.xz -C app
-          xvfb-run -s '-screen 0 1920x1080x24' dbus-run-session -- bash bench/vm-ci/linux-desktop.sh \
-            python3 bench/vm-ci/unix.py --harness "$RUNNER_TEMP/linux-latency" --output trial --keys ctrl+shift+F9 --app app/*/Enquadre --action shift+Tab,return
-          python3 bench/vm-ci/receipts.py linux enquadre 0.1.23 arm64 --package pkg/*.tar.xz --installed app --output enquadre.json trial
-      - if: matrix.tool != 'enquadre'
-        run: bash bench/vm-ci/linux-series.sh "$TOOL"
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ${{ matrix.tool }}-linux
-          path: |
-            trial
-            *.json
-          retention-days: 7
   mac:
     strategy:
       fail-fast: false
@@ -76,12 +37,14 @@ jobs:
           echo "$id"
           exe=$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)
           "$app/Contents/MacOS/$exe" >/tmp/app.log 2>&1 &
+          pid=$!
           sleep 7
-          osascript <<'OSA'
+          screencapture -x before.png
+          osascript <<OSA
           tell application "System Events"
-            tell (first process whose frontmost is true)
-              log name
-              if name does not contain "CleanShot" then error "unexpected application"
+            tell (first process whose unix id is $pid)
+              log (get name)
+              log (get name of buttons of front window)
               click button "Agree" of front window
             end tell
           end tell
@@ -89,8 +52,9 @@ jobs:
           sleep 12
           defaults read "$id" | grep -Ei 'onboard|tutorial|first|welcome|shortcut|area|hotkey|launch' || true
           screencapture -x first.png
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ${{ matrix.tool }}-setup
-          path: first.png
+          path: "*.png"
           retention-days: 1
