@@ -245,6 +245,7 @@ pub struct X11WindowState {
     pub(crate) counter_id: sync::Counter,
     pub(crate) last_sync_counter: Option<sync::Int64>,
     bounds: Bounds<Pixels>,
+    size_hints: WmSizeHints,
     scale_factor: f32,
     renderer: SoftwareRenderer,
     display: Rc<dyn PlatformDisplay>,
@@ -456,8 +457,8 @@ impl X11WindowState {
                 ),
             )?;
 
+            let mut size_hints = WmSizeHints::new();
             if let Some(size) = params.window_min_size {
-                let mut size_hints = WmSizeHints::new();
                 let min_size = (size.width.0 as i32, size.height.0 as i32);
                 size_hints.min_size = Some(min_size);
                 check_reply(
@@ -622,6 +623,7 @@ impl X11WindowState {
                 display,
                 x_root_window: visual_set.root,
                 bounds: bounds.to_pixels(scale_factor),
+                size_hints,
                 scale_factor,
                 renderer,
                 atoms: *atoms,
@@ -1325,7 +1327,8 @@ impl PlatformWindow for X11Window {
 
     fn show_at(&mut self, bounds: Bounds<Pixels>, input_time: u32) -> anyhow::Result<()> {
         let bounds = bounds.to_device_pixels(self.0.state.borrow().scale_factor);
-        let mut size_hints = WmSizeHints::get_normal_hints(&*self.0.xcb, self.0.x_window)?.reply()?.unwrap_or_default();
+        // GPUI owns WM_NORMAL_HINTS. Keep the minimum size without a server round trip during reveal.
+        let mut size_hints = self.0.state.borrow().size_hints;
         let specified = x11rb::properties::WmSizeHintsSpecification::ProgramSpecified;
         size_hints.position = Some((specified, bounds.origin.x.0, bounds.origin.y.0));
         size_hints.size = Some((specified, bounds.size.width.0 as i32, bounds.size.height.0 as i32));
