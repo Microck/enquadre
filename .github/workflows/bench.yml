@@ -53,11 +53,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - id: outline
-            flags: -C llvm-args=-enable-machine-outliner=always
-          - id: merge
-            flags: -C llvm-args=-enable-machine-outliner=always -C llvm-args=-enable-merge-functions -C llvm-args=-machine-outliner-reruns=2
-          - id: compact
+          - id: serial
+            flags: ''
+          - id: serial-compact
             flags: -C llvm-args=-enable-machine-outliner=always -C llvm-args=-enable-merge-functions -C llvm-args=-machine-outliner-reruns=2 -C llvm-args=-inline-threshold=0
     needs: evaluator
     runs-on: windows-latest
@@ -117,23 +115,3 @@ jobs:
           path: bench-dist/*
           if-no-files-found: error
           retention-days: 7
-
-  qualify-enquadre:
-    needs: [evaluator, build-windows-x64]
-    runs-on: windows-2025
-    timeout-minutes: 18
-    env:
-      VERSION: ${{ needs.evaluator.outputs.version }}
-      RUSTFLAGS: -C target-feature=+crt-static ${{ matrix.flags }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: bench-windows-x64-${{ matrix.id }}
-          path: artifact
-      - run: ./bench/vm-ci/windows/run.ps1 -Tool enquadre -ProbeOnly
-      - if: always()
-        run: |
-          Get-ChildItem "$env:RUNNER_TEMP/benchmark/evidence" -File -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ }

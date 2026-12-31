@@ -158,6 +158,12 @@ package = "gpui_http_client"
 
 [dependencies.image]
 version = "0.25.1"
+default-features = false
+features = ["default-formats"]
+
+[target.'cfg(not(windows))'.dependencies.image]
+version = "0.25.1"
+features = ["rayon"]
 
 [dependencies.inventory]
 version = "0.3.19"
