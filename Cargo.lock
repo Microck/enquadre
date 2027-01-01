@@ -1664,7 +1664,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "dappi"
 version = "0.1.0"
-source = "git+https://github.com/Microck/dappi?rev=f7ecd1d9361283b0cadcd5a8667517e5eff7cb9f#f7ecd1d9361283b0cadcd5a8667517e5eff7cb9f"
+source = "git+https://github.com/Microck/dappi?rev=eb4ec90828a54f533d6283458199af4369d1025e#eb4ec90828a54f533d6283458199af4369d1025e"
 dependencies = [
  "block2",
  "libc",

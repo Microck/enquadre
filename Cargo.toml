@@ -29,7 +29,7 @@ lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "e
 
 [dependencies]
 bsdiff = "0.2.1"
-dappi = { git = "https://github.com/Microck/dappi", rev = "f7ecd1d9361283b0cadcd5a8667517e5eff7cb9f", features = ["tray-ipc"] }
+dappi = { git = "https://github.com/Microck/dappi", rev = "eb4ec90828a54f533d6283458199af4369d1025e", features = ["tray-ipc"] }
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std"] }
 serde_json = "1"
 sha2 = "0.10"

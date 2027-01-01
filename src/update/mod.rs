@@ -138,6 +138,10 @@ pub fn wait_for_pid(pid: u32) {
 pub static TRAY: LazyLock<ipc::TrayIpcConfig> = LazyLock::new(|| {
     let config = UPDATER.config();
     ipc::TrayIpcConfig {
+        // Windows event names are case-sensitive. Settings waits on Local\Enquadre.Update.<id>.
+        #[cfg(windows)]
+        app_id: "Enquadre".into(),
+        #[cfg(unix)]
         app_id: config.app_id.clone(),
         state_dir: config.state_dir.clone(),
         releases_page_url: config.source.releases_page_url(),
