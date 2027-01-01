@@ -1,7 +1,8 @@
 # Changelog
 
-### 0.1.24
+### 0.2.0
 
+- On Linux, update checks can use the system libcurl library even when the curl command is missing.
 - Choose Auto PII in the Redact toolbar to find sensitive information on your device and cover it with black boxes. Review the capture before you copy or save it. You can adjust each box or undo the whole scan at once.
 - The basic scan finds email addresses and phone numbers. Download the optional model to also find names and street addresses. On Linux, use the AppImage or tarball for Auto PII.
 - On narrow screens, scroll sideways in Settings to reach controls that fell outside the window.

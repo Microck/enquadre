@@ -161,7 +161,7 @@ fn update_label(macos: bool) -> String {
         return if macos { "Updating…".into() } else { "Updating...".into() };
     }
     match &guard.available_update {
-        Some(release) if release.can_install() => format!("Update to v{}", release.version),
+        Some(release) if crate::update::UPDATER.can_install(release) => format!("Update to v{}", release.version),
         Some(release) if macos => format!("Update Available (v{})…", release.version),
         Some(release) => format!("Update available (v{})...", release.version),
         None if macos => "Check for Updates".into(),
@@ -205,10 +205,10 @@ fn activate(item: Item) {
             if updating {
                 // Already installing on a worker thread.
             } else if let Some(release) = existing {
-                if release.can_install() {
+                if crate::update::UPDATER.can_install(&release) {
                     begin_update(release, None);
                 } else {
-                    crate::update::open_release_page(&release.url);
+                    crate::update::UPDATER.open_release_page(&release.notes_url);
                 }
             } else {
                 let mut guard = state().lock().unwrap();
@@ -227,7 +227,7 @@ fn activate(item: Item) {
                         match outcome {
                             Ok(crate::update::CheckResult::UpdateAvailable(release)) => {
                                 refresh();
-                                if release.can_install() {
+                                if crate::update::UPDATER.can_install(&release) {
                                     notify(&format!(
                                         "Enquadre v{} is available. Choose Update to v{} from the menu.",
                                         release.version, release.version
@@ -374,9 +374,9 @@ fn begin_update(
     refresh();
     notify(&format!("Updating to Enquadre v{}...", release.version));
     std::thread::spawn(move || match crate::update::install_update(&release) {
-        Ok(installed) => match crate::update::spawn_after_exit(&installed.outcome, std::process::id()) {
+        Ok(installed) => match crate::update::spawn_after_exit(&installed.outcome) {
             Ok(()) => {
-                crate::update::remove_tray_socket();
+                dappi::ipc::remove_tray_socket(&crate::update::TRAY);
                 if let Some(req) = request {
                     req.reply(Ok(()));
                 }
@@ -410,11 +410,13 @@ fn start_tray() -> Option<std::fs::File> {
         crate::debug::mark("tray.already_running");
         return None;
     };
-    crate::update::cleanup_after_update();
-    crate::update::start_tray_ipc(|req| {
+    crate::update::UPDATER.cleanup_after_update(&[]);
+    if let Err(error) = dappi::ipc::start_tray_ipc(crate::update::TRAY.clone(), |req| {
         let release = req.release.clone();
         begin_update(release, Some(req));
-    });
+    }) {
+        eprintln!("Could not start tray update listener: {error}");
+    }
     {
         let mut state = state().lock().unwrap();
         state.tray = true;
@@ -437,7 +439,7 @@ fn start_tray() -> Option<std::fs::File> {
     crate::update::spawn_background_check(|release| {
         state().lock().unwrap().available_update = Some(release.clone());
         refresh();
-        if release.can_install() {
+        if crate::update::UPDATER.can_install(&release) {
             notify(&format!(
                 "Enquadre v{} is available. Choose Update to v{} from the menu.",
                 release.version, release.version
