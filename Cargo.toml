@@ -4,7 +4,7 @@ default-members = ["."]
 
 [package]
 name = "enquadre"
-version = "0.1.23"
+version = "0.1.24"
 edition = "2024"
 description = "Lightweight screenshot tool for Windows, macOS and Linux: select, annotate, copy"
 license = "AGPL-3.0-only"

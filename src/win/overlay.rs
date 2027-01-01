@@ -503,6 +503,17 @@ pub(super) fn snap_targets(desktop: RECT) -> Vec<RECT> {
             if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
                 return 1;
             }
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 {
+                return 1;
+            }
+            // Monitor targets already cover the desktop. Skip it before querying DWM.
+            let mut class = [0u16; 16];
+            let length = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+            let class = &class[..length.max(0) as usize];
+            let matches = |name: &[u8]| class.iter().copied().eq(name.iter().copied().map(u16::from));
+            if matches(b"Progman") || matches(b"WorkerW") {
+                return 1;
+            }
             let mut cloaked = 0u32;
             DwmGetWindowAttribute(
                 hwnd,
@@ -510,18 +521,7 @@ pub(super) fn snap_targets(desktop: RECT) -> Vec<RECT> {
                 (&mut cloaked as *mut u32).cast(),
                 size_of::<u32>() as u32,
             );
-            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            let mut class = [0u16; 16];
-            let length = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
-            let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
-            // Hidden, minimized, cloaked (other virtual desktops, suspended apps) and
-            // click-through windows are not what the pointer is over; the desktop itself is
-            // covered by the monitor targets.
-            if cloaked != 0
-                || ex & WS_EX_TRANSPARENT != 0
-                || class == "Progman"
-                || class == "WorkerW"
-            {
+            if cloaked != 0 {
                 return 1;
             }
             // The extended frame bounds leave out the invisible resize borders.

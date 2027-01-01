@@ -2,8 +2,6 @@
 
 Each release publishes `benchmark-results.json` beside its packages. The release workflow collects complete Unix and Windows gate artifacts from a successful `bench.yml` run, checks that their source trees match the release, and evaluates the raw receipts again with the canonical gate. Missing or failing evidence stops publication. A successful wrapper that skipped Windows measurement is not evidence.
 
-`BENCHMARK_WAIVED_VERSION` in `release.yml` names the one version that may publish without evidence. It is set to 0.1.23, which ships without `benchmark-results.json` because the Linux and Windows benchmark runs are broken. Remove the waiver once they work.
-
 The website workflow downloads this asset from the newest release that has one, verifies its GitHub asset digest and source tree, and generates the Enquadre rows, headline measurements and documentation tables from it. Download links and the update manifest always use the latest release. The manifest is pinned to the release ID read at the start of the build, so a newer release appearing during the build cannot mix versions.
 
 ## Competitor comparisons

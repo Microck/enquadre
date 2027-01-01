@@ -1,5 +1,12 @@
 # Changelog
 
+### 0.1.24
+
+- Choose Auto PII in the Redact toolbar to find sensitive information on your device and cover it with black boxes. Review the capture before you copy or save it. You can adjust each box or undo the whole scan at once.
+- The basic scan finds email addresses and phone numbers. Download the optional model to also find names and street addresses. On Linux, use the AppImage or tarball for Auto PII.
+- On narrow screens, scroll sideways in Settings to reach controls that fell outside the window.
+- On X11, the editor shows the capture as the window opens. On Openbox, you can drag the editor by its header and resize it from the edges.
+
 ### 0.1.23
 
 - Draw circles and straight lines from the square button in the editor, or press 5 or U. Hold Shift while dragging a rectangle to draw a square.
