@@ -215,13 +215,13 @@ impl Package {
     }
 
     fn download_helper(&self, cancel: Option<&AtomicBool>) -> io::Result<PathBuf> {
-        let pubkey = crate::update::embedded_public_key().ok_or_else(|| {
-            io::Error::other(
+        let config = crate::update::UPDATER.config();
+        if config.public_keys.is_empty() {
+            return Err(io::Error::other(
                 "PII helper is missing beside Enquadre and this build has no release signing key. Place enquadre-pii next to Enquadre or switch to Basic scan.",
-            )
-        })?;
-        let version = crate::update::Version::parse(env!("CARGO_PKG_VERSION"))
-            .ok_or_else(|| io::Error::other("Invalid Enquadre version. Reinstall Enquadre or switch to Basic scan."))?;
+            ));
+        }
+        let version = &config.current_version;
         let folder = self.helper_folder();
         let bin_name = format!("enquadre-pii{}", std::env::consts::EXE_SUFFIX);
         let installed_bin = folder.join(&bin_name);
@@ -245,8 +245,15 @@ impl Package {
 
         let ext = if cfg!(windows) { "zip" } else { "tar.gz" };
         let asset = format!("{}.{ext}", self.helper_stem());
-        let expected_sha = crate::update::verify_signed_sums(pubkey, &version, &sums_text, &sig_text, &asset)
-            .map_err(io::Error::other)?;
+        let expected_sha = dappi::verify_signed_sums(
+            &config.public_keys,
+            &config.signature_policy,
+            version,
+            &sums_text,
+            &sig_text,
+            &asset,
+            dappi::unix_now(),
+        ).map_err(io::Error::other)?;
 
         let archive = root.join(&asset);
         download_verified(

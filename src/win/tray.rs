@@ -268,7 +268,7 @@ pub(super) unsafe fn handle_update_copydata(lp: LPARAM) -> LRESULT {
         return 0;
     }
     let bytes = unsafe { std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize) };
-    let Some((reply_id, release)) = crate::update::parse_win_update_request(bytes) else {
+    let Some((reply_id, release)) = dappi::ipc::parse_win_update_request(&crate::update::TRAY, bytes) else {
         return 0;
     };
     if start_update_install(release, Some(reply_id)) {
@@ -289,7 +289,7 @@ fn finish_update_outcome(
     // Remove the tray icon before spawning Setup.exe or the relaunched process so no stale icon
     // remains in the notification area.
     tray_icon(tray, NIM_DELETE);
-    if let Err(err) = crate::update::spawn_after_exit(&installed.outcome, std::process::id()) {
+    if let Err(err) = crate::update::spawn_after_exit(&installed.outcome) {
         tray_icon(tray, NIM_ADD);
         return Err(err);
     }
@@ -316,7 +316,7 @@ pub(super) fn drain_update_installs() {
                 }
                 notify_update(
                     &format!("Could not update Enquadre: {error} Click to open the release page."),
-                    NotificationTarget::Url(release.url),
+                    NotificationTarget::Url(release.notes_url),
                 );
             }
         }
@@ -359,7 +359,7 @@ fn handle_update_result(
     match outcome {
         Ok(crate::update::CheckResult::UpdateAvailable(release)) => {
             APP.with(|app| app.borrow_mut().available_update = Some(release.clone()));
-            if release.can_install() {
+            if crate::update::UPDATER.can_install(&release) {
                 notify_update(
                     &format!("Enquadre v{} is available. Click to update.", release.version),
                     NotificationTarget::Update(release),
@@ -367,7 +367,7 @@ fn handle_update_result(
             } else {
                 notify_update(
                     &format!("Enquadre v{} is available. Click to open the download page.", release.version),
-                    NotificationTarget::Url(release.url),
+                    NotificationTarget::Url(release.notes_url),
                 );
             }
         }
@@ -486,7 +486,7 @@ pub(super) fn tray_menu(hwnd: HWND) {
                 ("Updating...".to_owned(), MF_STRING | MF_GRAYED)
             } else {
                 match &available_update {
-                    Some(release) if release.can_install() => {
+                    Some(release) if crate::update::UPDATER.can_install(release) => {
                         (format!("Update to v{}", release.version), MF_STRING)
                     }
                     Some(release) => (format!("Update available (v{})...", release.version), MF_STRING),
@@ -547,10 +547,10 @@ pub(super) fn tray_menu(hwnd: HWND) {
                 if updating {
                     // Already installing on a worker thread.
                 } else if let Some(release) = available_update {
-                    if release.can_install() {
+                    if crate::update::UPDATER.can_install(&release) {
                         let _ = start_update_install(release, None);
                     } else {
-                        crate::update::open_release_page(&release.url);
+                        crate::update::UPDATER.open_release_page(&release.notes_url);
                     }
                 } else {
                     let start = APP.with(|app| {
@@ -672,7 +672,7 @@ pub(super) fn run_tray() {
         }
         mutex
     };
-    crate::update::cleanup_after_update();
+    crate::update::UPDATER.cleanup_after_update(&[]);
     let ok = {
         let _span = crate::debug::span("win.init_tray");
         init_tray()

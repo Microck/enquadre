@@ -644,7 +644,7 @@ impl SettingsView {
         if matches!(self.update_status, UpdateStatus::Installing(_)) {
             return;
         }
-        let fallback_url = release.url.clone();
+        let fallback_url = release.notes_url.clone();
         self.update_status = UpdateStatus::Installing(release.clone());
         cx.notify();
         self.run_background(
@@ -654,7 +654,7 @@ impl SettingsView {
                 crate::update::TrayDispatch::NoTray => {
                     let _guard = StandaloneUpdateGuard::enter();
                     let installed = crate::update::install_update(&release)?;
-                    crate::update::spawn_after_exit(&installed.outcome, std::process::id())?;
+                    crate::update::spawn_after_exit(&installed.outcome)?;
                     // Keep the exclusive update lock held until the OS reaps this process.
                     std::mem::forget(installed);
                     crate::debug::shutdown();
@@ -861,7 +861,7 @@ impl Render for SettingsView {
                     .text_color(rgb(SUBTLE))
                     .child(format!("Updates are managed by {manager}.")),
             );
-            if let Some(command) = self.install.upgrade_command() {
+            if let Some(command) = self.install.upgrade_command("enquadre", Some(crate::update::BUNDLE_ID)) {
                 section = section.child(
                     div()
                         .mx(px(10.))
@@ -887,10 +887,9 @@ impl Render for SettingsView {
                 OpenUrl { label: &'static str, url: String },
             }
 
-            let transport_ok = crate::update::transport_available();
             let (status_text, status_color, action_kind): (SharedString, u32, UpdateAction) =
                 match &self.update_status {
-                    UpdateStatus::Idle if !transport_ok => (
+                    UpdateStatus::Idle if !crate::update::transport_available() => (
                         "Install curl to check for updates.".into(),
                         0xff8a8a,
                         UpdateAction::Check { busy: false },
@@ -915,7 +914,7 @@ impl Render for SettingsView {
                         SUBTLE,
                         UpdateAction::Check { busy: false },
                     ),
-                    UpdateStatus::Available(release) if release.can_install() => (
+                    UpdateStatus::Available(release) if crate::update::UPDATER.can_install(release) => (
                         format!("Version {} is available.", release.version).into(),
                         TEXT,
                         UpdateAction::Install(release.clone()),
@@ -925,7 +924,7 @@ impl Render for SettingsView {
                         TEXT,
                         UpdateAction::OpenUrl {
                             label: "Download",
-                            url: release.url.clone(),
+                            url: release.notes_url.clone(),
                         },
                     ),
                     UpdateStatus::Installing(release) => (

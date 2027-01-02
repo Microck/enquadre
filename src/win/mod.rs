@@ -538,7 +538,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             if let Some(target) = target {
                                 match target {
                                     NotificationTarget::File(path) => reveal(&path),
-                                    NotificationTarget::Url(url) => crate::update::open_release_page(&url),
+                                    NotificationTarget::Url(url) => crate::update::UPDATER.open_release_page(&url),
                                     NotificationTarget::Update(release) => {
                                         let _ = start_update_install(release, None);
                                     }

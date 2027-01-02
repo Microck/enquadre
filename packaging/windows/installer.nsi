@@ -1,5 +1,5 @@
 ; Per-user installer for Enquadre (no admin rights), built by the release workflow:
-;   makensis -DVERSION=<x.y.z> -DARCH=<x64|arm64> -DEXE=<Enquadre.exe> -DLICENSE=<LICENSE> -DICON=<enquadre.ico> -DOUTPUT=<Setup.exe> installer.nsi
+;   makensis -DVERSION=<x.y.z> -DARCH=<x64|arm64> -DEXE=<Enquadre.exe> -DLICENSE_ZIP=<LICENSE.zip> -DICON=<enquadre.ico> -DOUTPUT=<Setup.exe> installer.nsi
 ; The portable zip holds the same Enquadre.exe; settings live in %LOCALAPPDATA%\Enquadre either way
 ; and are kept on uninstall.
 Unicode true
@@ -65,7 +65,11 @@ Section "Enquadre"
   !insertmacro StopEnquadre
   SetOutPath "$INSTDIR"
   File "/oname=Enquadre.exe" "${EXE}"
-  File "/oname=LICENSE.txt" "${LICENSE}"
+  File "/oname=LICENSE.zip" "${LICENSE_ZIP}"
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $0 == $INSTDIR
+    Delete "$INSTDIR\LICENSE.txt"
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Enquadre.lnk" "$INSTDIR\Enquadre.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Enquadre"
@@ -91,7 +95,7 @@ Section "Uninstall"
   SetRegView 64
   !insertmacro StopEnquadre
   Delete "$INSTDIR\Enquadre.exe"
-  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\LICENSE.zip"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Enquadre.lnk"

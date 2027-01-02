@@ -102,7 +102,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --profile dist-windows --locked
       - run: cargo test -p enquadre-pii --profile dist-windows --locked
-      - run: cargo build --profile dist-windows --locked --target ${{ matrix.target }}
+      - run: ./packaging/windows/build.ps1 -Target ${{ matrix.target }}
       - run: cargo build -p enquadre-pii --profile dist-windows --locked --target ${{ matrix.target }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -190,6 +190,7 @@ jobs:
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
           $env:PATH += ";${env:ProgramFiles(x86)}\NSIS"
           $license = (Resolve-Path LICENSE).Path
+          $licenseZip = ./packaging/windows/license.ps1
           $icon = (Resolve-Path assets/logo/enquadre.ico).Path
           foreach ($arch in @("x64", "arm64")) {
             $prefix = "enquadre-$env:VERSION-windows-$arch"
@@ -201,7 +202,7 @@ jobs:
             Copy-Item $license "$portable/LICENSE.txt"
             Compress-Archive "$portable/*" "dist/$prefix-portable.zip"
             Compress-Archive $pii "dist/enquadre-pii-$env:VERSION-windows-$arch.zip"
-            makensis -V3 "-DVERSION=$env:VERSION" "-DARCH=$arch" "-DEXE=$exe" "-DLICENSE=$license" `
+            makensis -V3 "-DVERSION=$env:VERSION" "-DARCH=$arch" "-DEXE=$exe" "-DLICENSE_ZIP=$licenseZip" `
               "-DICON=$icon" "-DOUTPUT=$PWD\unsigned-setup\$prefix-Setup.exe" `
               packaging/windows/installer.nsi
             if ($LASTEXITCODE -ne 0) { throw "makensis failed for $arch (exit $LASTEXITCODE)" }
